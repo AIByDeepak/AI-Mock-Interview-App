@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# InterviewOS AI
 
-## Getting Started
+Interview practice app with a Next.js frontend, Java 21 Spring Boot API, and PostgreSQL-backed interview sessions.
 
-First, run the development server:
+## Run locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Copy `.env.example` to `.env` and choose a provider. Never commit the populated `.env` file.
+2. Start the data services and backend: `docker compose --profile app up -d --build backend`.
+3. Start the frontend in another terminal: `npm install && npm run dev`.
+4. Open [http://localhost:3000](http://localhost:3000). The API listens on `http://localhost:8080`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The backend starts without AI credentials. In that mode, database-backed interview history works, while generation endpoints respond with HTTP 503 instead of returning fabricated content.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## AI provider configuration
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Spring AI's OpenAI-compatible chat adapter can be pointed at providers that implement the Chat Completions API. Set `SPRING_PROFILES_ACTIVE=ai`, `AI_API_KEY`, `AI_BASE_URL`, `AI_CHAT_COMPLETIONS_PATH`, `AI_MODEL`, and `AI_PROVIDER` in `.env`, then recreate the backend container. The values in `AI_PROVIDER` are reported in health metadata; the base URL, path, model, and key configure the actual adapter.
 
-## Learn More
+Example endpoint settings are in `.env.example`:
 
-To learn more about Next.js, take a look at the following resources:
+- OpenAI: base URL `https://api.openai.com`, path `/v1/chat/completions`.
+- Groq: base URL `https://api.groq.com/openai/v1`, path `/chat/completions`.
+- Gemini compatibility: base URL `https://generativelanguage.googleapis.com/v1beta/openai`, path `/chat/completions`. Check Google's current compatibility limits before relying on API-specific features.
+- Ollama in the Compose network: base URL `http://ollama:11434/v1`, path `/chat/completions`, and `AI_API_KEY=ollama` (ignored by Ollama). Start its optional service with `docker compose --profile local-ai up -d ollama` and pull a model with `docker compose exec ollama ollama pull qwen3:0.6b`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Provider requests have not been exercised against a live cloud credential or downloaded Ollama model in this checkout. Do not use the listed compatible endpoints as proof that provider-specific features such as tool calls are supported.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Checks
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Frontend: `npm run lint` and `npm run build`.
+- Backend image and unit tests: `docker compose --profile app build backend`.
+- Local health: `curl http://127.0.0.1:8080/api/health`.
+- Implementation status and evidence: [BUILD_STATUS.md](BUILD_STATUS.md) and [REQUIREMENT_TRACEABILITY.md](REQUIREMENT_TRACEABILITY.md).

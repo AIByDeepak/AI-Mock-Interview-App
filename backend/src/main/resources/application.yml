@@ -9,6 +9,9 @@ spring:
   jpa.open-in-view: false
   flyway.enabled: true
   data.redis.host: ${REDIS_HOST:localhost}
-  ai.openai.api-key: ${OPENAI_API_KEY:}
+  ai.openai.api-key: ${AI_API_KEY:${OPENAI_API_KEY:}}
+  ai.openai.base-url: ${AI_BASE_URL:https://api.openai.com}
+  ai.openai.chat.completions-path: ${AI_CHAT_COMPLETIONS_PATH:/v1/chat/completions}
+  ai.openai.chat.options.model: ${AI_MODEL:gpt-4o-mini}
 management.endpoints.web.exposure.include: health,info,metrics,prometheus
 spring.autoconfigure.exclude: org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration

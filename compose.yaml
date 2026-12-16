@@ -7,7 +7,12 @@ services:
       DATABASE_USERNAME: interviewos
       DATABASE_PASSWORD: interviewos
       REDIS_HOST: redis
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AI_API_KEY: ${AI_API_KEY:-${OPENAI_API_KEY:-}}
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com}
+      AI_CHAT_COMPLETIONS_PATH: ${AI_CHAT_COMPLETIONS_PATH:-/v1/chat/completions}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,6 +54,12 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-ai"]
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: ["ollamadata:/root/.ollama"]
 volumes:
   pgdata:
   qdrantdata:
+  ollamadata:

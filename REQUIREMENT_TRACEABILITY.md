@@ -20,7 +20,7 @@ This matrix consolidates both Master Build Prompts, the follow-up implementation
 | CAREER-02 | Resume PDF/DOCX import and export | Not implemented | Pending |
 | CAREER-03 | Company research and web search | Not implemented | Pending |
 | CAREER-04 | Personalized learning plans and performance reports | Placeholder UI only; no recommendation or report pipeline | Pending |
-| AI-01 | Spring AI plus real OpenAI/Groq/Gemini/Ollama providers | Spring AI OpenAI adapter exists; no key configured, so calls return 503; alternate provider routing absent | Partial |
+| AI-01 | Spring AI plus real OpenAI/Groq/Gemini/Ollama providers | Spring AI OpenAI-compatible chat adapter accepts configurable base URL, completions path, model, and key; OpenAI/Groq/Gemini/Ollama endpoint recipes are documented. The `ai` profile starts and exposes the chat client in a no-network smoke test. No provider inference was run; no credential or Ollama model is configured locally. | Partial |
 | AI-02 | 50 specialized skills, each executable and tested | 50 discoverable manifests and one shared provider-gated Spring AI execution path; registry tests verify unique manifest ids and safe no-key behavior; live inference is not configured | Partial |
 | AI-03 | Agentic/multi-agent AI, LangGraph4j, function/tool calling and MCP | Not implemented | Pending |
 | AI-04 | Advanced, hybrid and agentic RAG; BGE-M3, Qdrant, reranking, source citations | Qdrant service is available only; no ingestion/retrieval/embedding/reranker/citations | Pending |
@@ -37,4 +37,4 @@ This matrix consolidates both Master Build Prompts, the follow-up implementation
 | TEST-01 | Frontend lint and production build | Latest `npm run lint` and `npm run build` passed | Verified |
 | TEST-02 | Backend unit/integration/security test suites | Two skill-registry JUnit tests pass; API persistence/validation has manual HTTP smoke coverage; full integration/security suites remain absent | Partial |
 | TEST-03 | Frontend-backend and browser E2E testing | Browser confirmed API Connected, saved sessions and a loaded transcript; no automated E2E suite | Partial |
-| DELIVERY-01 | Authorized GitHub access and milestone pushes | GitHub CLI authorized as AIByDeepak with ADMIN permission; session/database/dashboard, History/transcript, and Resume Studio commits `3d0b211bb23fd7be54d81a232cb77e89a7755bb7`, `4bb56d493c0611efb162e363cfb996bf8ef5bb0f`, and `a301f1dc24d502e7484c766de33647c1774d5648` are visible on `main` | Verified |
+| DELIVERY-01 | Authorized GitHub access and milestone pushes | GitHub CLI authorized as AIByDeepak with ADMIN permission; session/database/dashboard, History/transcript, Resume Studio commits `3d0b211bb23fd7be54d81a232cb77e89a7755bb7`, `4bb56d493c0611efb162e363cfb996bf8ef5bb0f`, `a301f1dc24d502e7484c766de33647c1774d5648`, and its status update `f8775b754d9334152f278ce609732b0dc18c6eff` are visible on `main`. Provider configuration milestone is pending verification and push. | Verified |

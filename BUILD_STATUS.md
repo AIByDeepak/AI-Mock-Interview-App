@@ -2,10 +2,19 @@
 
 Updated: 2026-12-16 (Asia/Kolkata)
 
+## Latest provider configuration milestone (in progress; not yet pushed)
+
+- Added Spring AI OpenAI-compatible provider configuration: API key, base URL, chat completions path, and model can be supplied from environment variables. OpenAI, Groq, Gemini compatibility, and Ollama examples are documented in `.env.example` and README.
+- Default Spring profile continues to disable provider chat auto-configuration. The opt-in `ai` profile enables the Spring AI chat adapter while leaving audio, embeddings, images, and moderation auto-configuration disabled.
+- Compose can optionally start Ollama under `local-ai`. The image pull was stopped after Docker reported a 3.305 GB layer; Homebrew installation was also stopped after its dry-run indicated 23 formulae would need source builds on this host. No Ollama install/model was left running or installed.
+- Provider profile smoke test: backend started with `SPRING_PROFILES_ACTIVE=ai`, non-secret Ollama placeholder key, and Ollama endpoint settings; health reported `aiConfigured=true`, provider `ollama`, database `UP`. A deliberate unknown skill request returned 404, confirming the configured Spring AI client was available before skill lookup. No actual inference was attempted because the model endpoint was not running.
+- Default backend remains running on Docker with no AI key and returns healthy status.
+
+
 ## Verified in this checkout
 
 - Frontend: Next.js 16 App Router, React, TypeScript, Tailwind, responsive InterviewOS dashboard and mode picker. The dashboard fetches the API mode list and persisted session list. Session setup posts to Spring Boot, candidate turns are persisted before the AI request, and History opens saved transcripts from PostgreSQL. Resume Studio submits resume/JD text to a provider-gated Spring AI analysis endpoint; it forbids fabricated candidate facts and numeric ATS scores. The UI labels scores and practice time as unavailable rather than showing invented values.
-- Backend: Spring Boot 3.4.5 on Java 21, built in the official Maven/Temurin Docker build image. Spring AI OpenAI chat integration is implemented behind `OPENAI_API_KEY`; endpoints return HTTP 503 when no provider credential is configured, not a fabricated answer.
+- Backend: Spring Boot 3.4.5 on Java 21, built in the official Maven/Temurin Docker build image. Spring AI OpenAI-compatible chat integration is configurable through `AI_API_KEY`, `AI_BASE_URL`, `AI_CHAT_COMPLETIONS_PATH`, `AI_MODEL`, and `AI_PROVIDER`; chat auto-configuration is enabled only in the opt-in `ai` profile. Requests return HTTP 503 in the default no-credential profile, not fabricated answers. Compatible endpoint recipes are documented for OpenAI, Groq, Gemini, and Ollama; live inference remains unverified.
 - Persistence: PostgreSQL/Flyway migration creates interview sessions and turns. Session create/list, turn write/list are implemented. Turn writes validate the speaker and 20,000-character limit, confirm the parent session, and serialize index allocation with a session row lock.
 - Catalogs: the backend returns 30 selectable interview modes and dynamically discovers 50 skill instruction manifests. Skills have a provider-gated execution endpoint; inference has not been exercised without a key.
 - Local stack: Docker Compose services PostgreSQL, Redis, Qdrant and Kafka are available; published dev ports are loopback-only (Redis stays private to Compose). Backend health checks PostgreSQL and returns `UP`.
@@ -15,8 +24,10 @@ Updated: 2026-12-16 (Asia/Kolkata)
 
 - `npm run lint` — passed after the latest frontend change.
 - `npm run build` — passed after the latest frontend change; static `/` and `/_not-found` routes generated.
-- `docker compose --profile app build backend` — passed with `mvn -B test package` on Java 21; two skill-registry JUnit tests pass (unique 50-skill discovery and no-key refusal). The final backend image is built and running after the health/validation changes.
-- `GET /api/health` — `200`, `status=UP`, `database=UP`, `modes=30`, `aiConfigured=false`.
+- `docker compose config --quiet` — passed after provider and optional Ollama configuration.
+- `docker compose --profile app build backend` — passed with `mvn -B test package` on Java 21; two skill-registry JUnit tests pass (unique 50-skill discovery and no-key refusal).
+- Default profile `GET /api/health` — `200`, `status=UP`, `database=UP`, `modes=30`, `aiProvider=openai`, `aiConfigured=false`.
+- Opt-in `ai` profile startup — passed with non-secret Ollama placeholder key and compatible endpoint settings; health was `UP` and a deliberate unknown-skill request returned 404 after the AI client availability check. This verifies adapter wiring only, not remote/local inference.
 - `GET /api/modes` — 30 entries; `GET /api/skills` — 50 entries.
 - Session smoke: create session, write a candidate turn, list turns — passed against PostgreSQL. Resume analysis rejects missing inputs with 400 and returns 503 without an AI provider key.
 - Invalid speaker — HTTP 400; unknown session turn list — HTTP 404.
@@ -29,7 +40,7 @@ Updated: 2026-12-16 (Asia/Kolkata)
 - Repository: `https://github.com/AIByDeepak/AI-Mock-Interview-App.git`, branch `main`.
 - GitHub CLI authenticated as the authorized personal account `AIByDeepak`; repository permission is ADMIN; initial commits and skill infrastructure have already been pushed.
 - Verified remote commits: `951e5e9`, `e40c5d6`, `8b77131`, `3d0b211bb23fd7be54d81a232cb77e89a7755bb7`, `4bb56d493c0611efb162e363cfb996bf8ef5bb0f`, `a301f1dc24d502e7484c766de33647c1774d5648`.
-- Current session/database/UI integration milestone is locally verified; commit/push is the next action in this turn.
+- Provider configuration changes are uncommitted and require final frontend lint/build, secret scan, commit, push, and remote verification.
 
 ## Honest implementation gaps
 
@@ -50,7 +61,7 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 ## Next implementation order
 
 1. Add backend automated tests around API validation, persistence, and no-key AI behavior; add database ownership/auth boundaries before using sessions outside local development.
-2. Configure a real provider credential locally (without committing it), verify Spring AI inference, and build provider-neutral Groq/Gemini/Ollama selection.
+2. Configure a real provider credential or download a local Ollama model (without committing secrets), run actual inference, and validate provider-specific behavior.
 3. Implement actual mode strategies and executable skill tests, then interview evaluations and memory.
 4. Add document ingestion and grounded RAG retrieval/citations over Qdrant.
 5. Implement resume analysis/export, coding and design workspaces, voice, and reference pages.
