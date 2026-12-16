@@ -1,31 +1,57 @@
-# Build status — 2026-12-16
+# InterviewOS AI build status
 
-## Implemented this milestone
-- Next.js 16 App Router + TypeScript + Tailwind scaffold.
-- Responsive InterviewOS dashboard with CSS animated AI orb, navigation, 30 searchable interview modes, session setup modal, local interview room, text answers, and starter Resume/Insights/Learning/History views.
-- A registry of 50 versioned skill instruction manifests under `backend/src/main/resources/skills/`.
-- Spring Boot 3.4.5 / Java 21 Maven project outline with Spring AI OpenAI starter, health/modes/interview-turn endpoint, configurable API credential (no silent mock response), JPA/Postgres/Redis/Actuator dependencies, Java 21 Maven Dockerfile.
-- Compose configuration for Postgres, Redis, Qdrant, Kafka.
+Updated: 2026-12-16 (Asia/Kolkata)
 
-## Verification
-- `npm run lint`: passed cleanly.
-- `npm run build`: passed; Next static route `/` generated.
-- `npm run lint`: passed clean after cleanup.
-- Frontend visual/browser test: not performed.
-- Backend compile/test/run: not performed; Docker daemon unavailable.
-- No AI provider, LiveKit, or external integrations connected. Interview room currently uses local UI interactions and does not claim live AI.
-- GitHub account `AIByDeepak` verified as ADMIN on target repo. Initial code pushed to `main` (commit `951e5e9`). Skill registry/service stack pushed (commit `e40c5d6`).
+## Verified in this checkout
 
-## Environment and repository
-- Checkout: nested `AI-Mock-Interview-App`, branch `main`, origin is specified public repository, currently no commits/files upstream at initial check.
-- SSH authentication succeeded for `deepak-kumar62_ola`; repository read/write has not been verified. `gh auth login --web` is pending user device authorization (code previously issued; obtain a new code if expired).
-- Docker CLI/Compose installed. Docker daemon is now running; service image pulls and Java 21 Maven backend image build are in progress.
-- Java/Maven not installed locally. Use provided Java 21 Maven container when Docker daemon is running.
-- UI reference was fully readable and reviewed.
+- Frontend: Next.js 16 App Router, React, TypeScript, Tailwind, responsive InterviewOS dashboard and mode picker. The dashboard fetches the API mode list and persisted session list. Session setup posts to Spring Boot, and candidate turns are persisted before the AI request. The UI labels scores and practice time as unavailable rather than showing invented values.
+- Backend: Spring Boot 3.4.5 on Java 21, built in the official Maven/Temurin Docker build image. Spring AI OpenAI chat integration is implemented behind `OPENAI_API_KEY`; endpoints return HTTP 503 when no provider credential is configured, not a fabricated answer.
+- Persistence: PostgreSQL/Flyway migration creates interview sessions and turns. Session create/list, turn write/list are implemented. Turn writes validate the speaker and 20,000-character limit, confirm the parent session, and serialize index allocation with a session row lock.
+- Catalogs: the backend returns 30 selectable interview modes and dynamically discovers 50 skill instruction manifests. Skills have a provider-gated execution endpoint; inference has not been exercised without a key.
+- Local stack: Docker Compose services PostgreSQL, Redis, Qdrant and Kafka are available; published dev ports are loopback-only (Redis stays private to Compose). Backend health checks PostgreSQL and returns `UP`.
+- Browser: inspected `http://127.0.0.1:3000/`. The browser showed `API Connected`, the explicit missing AI provider state, persisted PostgreSQL session rows, 30 modes, and honest empty score/time states.
 
-## Next work
-1. Start Docker Desktop; run compose and backend container build, resolve dependency/version or migration issues.
-2. Verify GitHub repo read/write with the authorized identity, commit and push only after checks.
-3. Persist interview sessions/turns; implement auth/security, provider routing, AI-backed turn workflow and real citations.
-4. Build explicit skill registry with all 50 skill manifests and tests; agent orchestration and RAG ingestion/retrieval.
-5. Implement voice, resume analysis, coding sandbox, design workspace, evaluation, metrics, operational docs, and UI browser checks/screenshots.
+## Checks run and results
+
+- `npm run lint` — passed after the latest frontend change.
+- `npm run build` — passed after the latest frontend change; static `/` and `/_not-found` routes generated.
+- `docker compose --profile app build backend` — passed with `mvn -B test package` on Java 21; two skill-registry JUnit tests pass (unique 50-skill discovery and no-key refusal). The final backend image is built and running after the health/validation changes.
+- `GET /api/health` — `200`, `status=UP`, `database=UP`, `modes=30`, `aiConfigured=false`.
+- `GET /api/modes` — 30 entries; `GET /api/skills` — 50 entries.
+- Session smoke: create session, write a candidate turn, list turns — passed against PostgreSQL.
+- Invalid speaker — HTTP 400; unknown session turn list — HTTP 404.
+- `POST /api/interview/turn` without provider credentials — HTTP 503 as designed.
+- Browser verification confirmed frontend-to-backend connectivity and session rows.
+- Secret review: no provider keys are configured or committed; Compose host ports are restricted to loopback. Continue secret scanning before every push.
+
+## Git and delivery
+
+- Repository: `https://github.com/AIByDeepak/AI-Mock-Interview-App.git`, branch `main`.
+- GitHub CLI authenticated as the authorized personal account `AIByDeepak`; repository permission is ADMIN; initial commits and skill infrastructure have already been pushed.
+- Previously verified remote commits: `951e5e9`, `e40c5d6`, `8b77131`.
+- Current session/database/UI integration milestone is locally verified; commit/push is the next action in this turn.
+
+## Honest implementation gaps
+
+The following requirements remain incomplete. Dependencies, manifests, screen labels, and running service containers do not count as feature completion.
+
+- Authentication, JWT, OAuth2, RBAC, account ownership, tenant boundaries, rate limiting and production security are not implemented. Session routes are currently unauthenticated and suitable only for local development.
+- No AI provider credential is configured. Only the Spring AI OpenAI adapter is wired. Groq/Gemini/Ollama provider routing and live inference tests are pending.
+- Skill manifests are not yet 50 independently tested skills; only a shared manifest-backed Spring AI execution path exists.
+- No LangGraph4j workflow, multi-agent coordination, tool/MCP integrations, memory, robust guardrails or evaluation/scoring pipeline.
+- No RAG ingestion/retrieval, BGE-M3 embeddings, hybrid/agentic retrieval, reranker, citations or validated 100,000-question corpus. Qdrant is infrastructure only.
+- Interview modes are selectable categories; specialized hiring-manager/HR/company personas and adaptive mode-specific strategies remain incomplete.
+- No LiveKit, Whisper/STT, TTS or actual voice interview. The UI is text-only.
+- No functioning coding sandbox, HLD/LLD workspace, resume/JD optimization, PDF/DOCX export, company research or personalized learning/report flows. Several pages are still explanatory placeholders.
+- The orb is CSS animation, not Three.js/React Three Fiber. UI needs the remaining reference pages and deeper interaction/accessibility/mobile checks.
+- Monitoring/AI observability, Kubernetes, CI/CD and production hardening remain pending.
+- Two backend registry unit tests pass. Persistence/security integration suites and browser end-to-end suites remain absent; manual HTTP/browser smoke checks are not substitutes.
+
+## Next implementation order
+
+1. Add backend automated tests around API validation, persistence, and no-key AI behavior; add database ownership/auth boundaries before using sessions outside local development.
+2. Configure a real provider credential locally (without committing it), verify Spring AI inference, and build provider-neutral Groq/Gemini/Ollama selection.
+3. Implement actual mode strategies and executable skill tests, then interview evaluations and memory.
+4. Add document ingestion and grounded RAG retrieval/citations over Qdrant.
+5. Implement resume analysis/export, coding and design workspaces, voice, and reference pages.
+6. Replace CSS orb with accessible R3F scene, add browser/mobile E2E, then observability/deployment hardening.
