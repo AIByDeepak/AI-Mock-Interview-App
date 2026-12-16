@@ -1,6 +1,16 @@
 # InterviewOS AI build status
 
-Updated: 2026-12-16 (Asia/Kolkata)
+Updated: 2026-12-17 (Asia/Kolkata)
+
+## Authentication and API error milestone (verified 2026-12-17)
+
+- Added email/password registration and login with BCrypt password hashes, signed eight-hour JWTs, `/api/auth/me`, USER/ADMIN role checks, admin summary access, and account ownership on interview sessions and turns. The frontend now provides sign-in/registration and authenticated API calls.
+- Added structured `application/problem+json` errors for security failures and application validation/provider errors. The frontend safely parses empty, JSON, and error responses so it can display backend details rather than throwing a JSON parse exception.
+- Docker Maven/Temurin Java 21 build passed with `mvn -B test package`. The backend container started; PostgreSQL migrations V1/V2 validated; `/actuator/health` returned `{"status":"UP"}`.
+- Live HTTP checks passed: unauthenticated protected requests returned 401; user signup/token issuance and authenticated session/turn persistence succeeded; a second account received 404 on the first account’s transcript; USER access to the admin summary returned 403. Interview, resume, and skill requests returned explicit structured 503 responses because no AI provider credentials/model are configured. Temporary test accounts and their test data were deleted.
+- `npm run lint` and `npm run build` passed after the response parsing/auth UI change. Backend suite currently contains two JUnit skill-registry tests; broader automated security/controller integration tests remain to be added.
+- This milestone does not implement external Google/GitHub OAuth login, email verification/recovery, refresh/revocation, persistent production JWT key provisioning, rate limiting, or production session storage hardening. Local JWT signing key is ephemeral unless `JWT_SECRET_BASE64` is set.
+- No live AI generation was claimed or tested. The missing provider credential/model remains a hard integration dependency; the UI and APIs report this accurately.
 
 ## Latest provider configuration milestone (`9acf7badbb96f1d0228ffb6038faa1833464e027`, pushed to `main`)
 
@@ -46,7 +56,7 @@ Updated: 2026-12-16 (Asia/Kolkata)
 
 The following requirements remain incomplete. Dependencies, manifests, screen labels, and running service containers do not count as feature completion.
 
-- Authentication, JWT, OAuth2, RBAC, account ownership, tenant boundaries, rate limiting and production security are not implemented. Session routes are currently unauthenticated and suitable only for local development.
+- Email/password, BCrypt, JWT, USER/ADMIN RBAC, and account-scoped session/turn access are implemented and smoke-tested. External Google/GitHub OAuth, email verification/recovery, refresh/revocation, rate limiting, durable production signing-key management, and broader tenant isolation remain incomplete.
 - No AI provider credential is configured. Only the Spring AI OpenAI adapter is wired. Groq/Gemini/Ollama provider routing and live inference tests are pending.
 - Skill manifests are not yet 50 independently tested skills; only a shared manifest-backed Spring AI execution path exists.
 - No LangGraph4j workflow, multi-agent coordination, tool/MCP integrations, memory, robust guardrails or evaluation/scoring pipeline.
@@ -56,11 +66,11 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 - Resume/JD analysis is wired to Spring AI but cannot run until a provider key is configured. PDF/DOCX export, company research and personalized learning/report flows are still pending. No functioning coding sandbox or HLD/LLD workspace; several pages remain explanatory placeholders.
 - The orb is CSS animation, not Three.js/React Three Fiber. UI needs the remaining reference pages and deeper interaction/accessibility/mobile checks.
 - Monitoring/AI observability, Kubernetes, CI/CD and production hardening remain pending.
-- Two backend registry unit tests pass. Persistence/security integration suites and browser end-to-end suites remain absent; manual HTTP/browser smoke checks are not substitutes.
+- Two backend registry unit tests pass. Live HTTP checks exercised anonymous denial, registration, owned persistence, cross-account denial, admin denial, and explicit provider-unavailable errors. Automated persistence/security integration and browser end-to-end suites remain absent; manual checks are not substitutes.
 
 ## Next implementation order
 
-1. Add backend automated tests around API validation, persistence, and no-key AI behavior; add database ownership/auth boundaries before using sessions outside local development.
+1. Add automated backend API/security integration tests, then connect a genuine AI provider and exercise actual inference.
 2. Configure a real provider credential or download a local Ollama model (without committing secrets), run actual inference, and validate provider-specific behavior.
 3. Implement actual mode strategies and executable skill tests, then interview evaluations and memory.
 4. Add document ingestion and grounded RAG retrieval/citations over Qdrant.

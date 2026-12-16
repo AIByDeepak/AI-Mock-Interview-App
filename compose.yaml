@@ -13,6 +13,7 @@ services:
       AI_CHAT_COMPLETIONS_PATH: ${AI_CHAT_COMPLETIONS_PATH:-/v1/chat/completions}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+      JWT_SECRET_BASE64: ${JWT_SECRET_BASE64:-}
     depends_on:
       postgres:
         condition: service_healthy
