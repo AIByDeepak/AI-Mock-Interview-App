@@ -1,0 +1,11 @@
+server.port: 8080
+spring:
+  application.name: interviewos-api
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/interviewos}
+    username: ${DATABASE_USERNAME:interviewos}
+    password: ${DATABASE_PASSWORD:interviewos}
+  jpa.hibernate.ddl-auto: update
+  data.redis.host: ${REDIS_HOST:localhost}
+  ai.openai.api-key: ${OPENAI_API_KEY:}
+management.endpoints.web.exposure.include: health,info,metrics,prometheus
