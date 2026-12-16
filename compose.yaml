@@ -1,4 +1,19 @@
 services:
+  backend:
+    build: ./backend
+    ports: ["8080:8080"]
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/interviewos
+      DATABASE_USERNAME: interviewos
+      DATABASE_PASSWORD: interviewos
+      REDIS_HOST: redis
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    profiles: ["app"]
   postgres:
     image: postgres:17-alpine
     environment:
