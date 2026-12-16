@@ -2,7 +2,7 @@
 
 Updated: 2026-12-16 (Asia/Kolkata)
 
-## Latest provider configuration milestone (in progress; not yet pushed)
+## Latest provider configuration milestone (`9acf7badbb96f1d0228ffb6038faa1833464e027`, pushed to `main`)
 
 - Added Spring AI OpenAI-compatible provider configuration: API key, base URL, chat completions path, and model can be supplied from environment variables. OpenAI, Groq, Gemini compatibility, and Ollama examples are documented in `.env.example` and README.
 - Default Spring profile continues to disable provider chat auto-configuration. The opt-in `ai` profile enables the Spring AI chat adapter while leaving audio, embeddings, images, and moderation auto-configuration disabled.
@@ -38,9 +38,9 @@ Updated: 2026-12-16 (Asia/Kolkata)
 ## Git and delivery
 
 - Repository: `https://github.com/AIByDeepak/AI-Mock-Interview-App.git`, branch `main`.
-- GitHub CLI authenticated as the authorized personal account `AIByDeepak`; repository permission is ADMIN; initial commits and skill infrastructure have already been pushed.
+- GitHub CLI authenticated as the authorized personal account `AIByDeepak`; repository permission is ADMIN; verified milestones are pushed to `main`, most recently provider configuration `9acf7badbb96f1d0228ffb6038faa1833464e027`.
 - Verified remote commits: `951e5e9`, `e40c5d6`, `8b77131`, `3d0b211bb23fd7be54d81a232cb77e89a7755bb7`, `4bb56d493c0611efb162e363cfb996bf8ef5bb0f`, `a301f1dc24d502e7484c766de33647c1774d5648`.
-- Provider configuration changes are uncommitted and require final frontend lint/build, secret scan, commit, push, and remote verification.
+- Provider configuration commit `9acf7badbb96f1d0228ffb6038faa1833464e027` is pushed to `main`; GitHub API confirmed it is the remote head. Frontend lint/build, backend container tests, provider profile smoke, default API health, and staged secret-pattern scan passed.
 
 ## Honest implementation gaps
 
