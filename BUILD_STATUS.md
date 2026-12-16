@@ -14,12 +14,12 @@
 - Frontend visual/browser test: not performed.
 - Backend compile/test/run: not performed; Docker daemon unavailable.
 - No AI provider, LiveKit, or external integrations connected. Interview room currently uses local UI interactions and does not claim live AI.
-- No commits or pushes yet.
+- GitHub account `AIByDeepak` verified as ADMIN on target repo. Initial code pushed to `main` (commit `951e5e9`). Skill registry/service stack pushed (commit `e40c5d6`).
 
 ## Environment and repository
 - Checkout: nested `AI-Mock-Interview-App`, branch `main`, origin is specified public repository, currently no commits/files upstream at initial check.
 - SSH authentication succeeded for `deepak-kumar62_ola`; repository read/write has not been verified. `gh auth login --web` is pending user device authorization (code previously issued; obtain a new code if expired).
-- Docker CLI/Compose installed; attempted to start Docker Desktop, but daemon remains unreachable.
+- Docker CLI/Compose installed. Docker daemon is now running; service image pulls and Java 21 Maven backend image build are in progress.
 - Java/Maven not installed locally. Use provided Java 21 Maven container when Docker daemon is running.
 - UI reference was fully readable and reviewed.
 
