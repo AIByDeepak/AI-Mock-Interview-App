@@ -37,4 +37,4 @@ This matrix consolidates both Master Build Prompts, the follow-up implementation
 | TEST-01 | Frontend lint and production build | Latest `npm run lint` and `npm run build` passed | Verified |
 | TEST-02 | Backend unit/integration/security test suites | Two skill-registry JUnit tests pass; API persistence/validation has manual HTTP smoke coverage; full integration/security suites remain absent | Partial |
 | TEST-03 | Frontend-backend and browser E2E testing | Browser confirmed API Connected, saved sessions and a loaded transcript; no automated E2E suite | Partial |
-| DELIVERY-01 | Authorized GitHub access and milestone pushes | GitHub CLI authorized as AIByDeepak with ADMIN permission; session/database/dashboard commit `3d0b211bb23fd7be54d81a232cb77e89a7755bb7` is visible on `main`; History/transcript changes are awaiting their milestone push | Partial |
+| DELIVERY-01 | Authorized GitHub access and milestone pushes | GitHub CLI authorized as AIByDeepak with ADMIN permission; session/database/dashboard and History/transcript commits `3d0b211bb23fd7be54d81a232cb77e89a7755bb7`, `4bb56d493c0611efb162e363cfb996bf8ef5bb0f` are visible on `main` | Verified |
