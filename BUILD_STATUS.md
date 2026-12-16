@@ -4,12 +4,12 @@ Updated: 2026-12-16 (Asia/Kolkata)
 
 ## Verified in this checkout
 
-- Frontend: Next.js 16 App Router, React, TypeScript, Tailwind, responsive InterviewOS dashboard and mode picker. The dashboard fetches the API mode list and persisted session list. Session setup posts to Spring Boot, candidate turns are persisted before the AI request, and History opens saved transcripts from PostgreSQL. The UI labels scores and practice time as unavailable rather than showing invented values.
+- Frontend: Next.js 16 App Router, React, TypeScript, Tailwind, responsive InterviewOS dashboard and mode picker. The dashboard fetches the API mode list and persisted session list. Session setup posts to Spring Boot, candidate turns are persisted before the AI request, and History opens saved transcripts from PostgreSQL. Resume Studio submits resume/JD text to a provider-gated Spring AI analysis endpoint; it forbids fabricated candidate facts and numeric ATS scores. The UI labels scores and practice time as unavailable rather than showing invented values.
 - Backend: Spring Boot 3.4.5 on Java 21, built in the official Maven/Temurin Docker build image. Spring AI OpenAI chat integration is implemented behind `OPENAI_API_KEY`; endpoints return HTTP 503 when no provider credential is configured, not a fabricated answer.
 - Persistence: PostgreSQL/Flyway migration creates interview sessions and turns. Session create/list, turn write/list are implemented. Turn writes validate the speaker and 20,000-character limit, confirm the parent session, and serialize index allocation with a session row lock.
 - Catalogs: the backend returns 30 selectable interview modes and dynamically discovers 50 skill instruction manifests. Skills have a provider-gated execution endpoint; inference has not been exercised without a key.
 - Local stack: Docker Compose services PostgreSQL, Redis, Qdrant and Kafka are available; published dev ports are loopback-only (Redis stays private to Compose). Backend health checks PostgreSQL and returns `UP`.
-- Browser: inspected `http://127.0.0.1:3000/`. The browser showed `API Connected`, the explicit missing AI provider state, three persisted PostgreSQL sessions, and a selected transcript containing its saved candidate answer. Dashboard scores/time remain correctly unavailable.
+- Browser: inspected `http://127.0.0.1:3000/`. The browser showed `API Connected`, the explicit missing AI provider state, three persisted PostgreSQL sessions, a selected transcript with its saved candidate answer, and the Resume Studio form correctly showing unavailable analysis when unconfigured. Dashboard scores/time remain correctly unavailable.
 
 ## Checks run and results
 
@@ -18,7 +18,7 @@ Updated: 2026-12-16 (Asia/Kolkata)
 - `docker compose --profile app build backend` — passed with `mvn -B test package` on Java 21; two skill-registry JUnit tests pass (unique 50-skill discovery and no-key refusal). The final backend image is built and running after the health/validation changes.
 - `GET /api/health` — `200`, `status=UP`, `database=UP`, `modes=30`, `aiConfigured=false`.
 - `GET /api/modes` — 30 entries; `GET /api/skills` — 50 entries.
-- Session smoke: create session, write a candidate turn, list turns — passed against PostgreSQL.
+- Session smoke: create session, write a candidate turn, list turns — passed against PostgreSQL. Resume analysis rejects missing inputs with 400 and returns 503 without an AI provider key.
 - Invalid speaker — HTTP 400; unknown session turn list — HTTP 404.
 - `POST /api/interview/turn` without provider credentials — HTTP 503 as designed.
 - Browser verification confirmed frontend-to-backend connectivity and session rows.
@@ -42,7 +42,7 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 - No RAG ingestion/retrieval, BGE-M3 embeddings, hybrid/agentic retrieval, reranker, citations or validated 100,000-question corpus. Qdrant is infrastructure only.
 - Interview modes are selectable categories; specialized hiring-manager/HR/company personas and adaptive mode-specific strategies remain incomplete.
 - No LiveKit, Whisper/STT, TTS or actual voice interview. The UI is text-only.
-- No functioning coding sandbox, HLD/LLD workspace, resume/JD optimization, PDF/DOCX export, company research or personalized learning/report flows. Several pages are still explanatory placeholders.
+- Resume/JD analysis is wired to Spring AI but cannot run until a provider key is configured. PDF/DOCX export, company research and personalized learning/report flows are still pending. No functioning coding sandbox or HLD/LLD workspace; several pages remain explanatory placeholders.
 - The orb is CSS animation, not Three.js/React Three Fiber. UI needs the remaining reference pages and deeper interaction/accessibility/mobile checks.
 - Monitoring/AI observability, Kubernetes, CI/CD and production hardening remain pending.
 - Two backend registry unit tests pass. Persistence/security integration suites and browser end-to-end suites remain absent; manual HTTP/browser smoke checks are not substitutes.
