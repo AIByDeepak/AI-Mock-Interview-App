@@ -8,7 +8,7 @@ This matrix consolidates both Master Build Prompts, the follow-up implementation
 |---|---|---|---|
 | UI-01 | Premium Next.js, React, TypeScript responsive application | App Router dashboard, responsive styling, modal, searchable modes, interview text room | Partial |
 | UI-02 | Actual Three.js / React Three Fiber 3D experience | CSS orb/orbits only; no R3F scene | Pending |
-| UI-03 | Every page from UI reference (overview, modes, setup, room, resume, coding, HLD/LLD, AI insights, reports, job/company, learning, history, admin) | Overview, mode picker, text room, placeholder career/insight/learning/history screens; coding/design/admin and several pages absent | Partial |
+| UI-03 | Every page from UI reference (overview, modes, setup, room, resume, coding, HLD/LLD, AI insights, reports, job/company, learning, history, admin) | Overview, mode picker, text room, functional saved-session History/transcripts, placeholder career/insight/learning screens; coding/design/admin and several pages absent | Partial |
 | UI-04 | Browser testing, accessibility, mobile QA, visual refinements | Desktop browser confirmed API status and session rows; no automated browser, accessibility or mobile test | Partial |
 | INT-01 | 30+ interview modes | API reports 30; frontend fetches list and lets users select modes; labels do not imply specialized interview logic | Partial |
 | INT-02 | Adaptive multi-turn interviews | Answer is persisted and sent to Spring AI endpoint; no credentials configured and mode-specific adaptation not implemented | Partial |
@@ -36,5 +36,5 @@ This matrix consolidates both Master Build Prompts, the follow-up implementation
 | SCALE-01 | Architecture for 100,000+ registered users | Not load-tested or production-hardened | Pending |
 | TEST-01 | Frontend lint and production build | Latest `npm run lint` and `npm run build` passed | Verified |
 | TEST-02 | Backend unit/integration/security test suites | Two skill-registry JUnit tests pass; API persistence/validation has manual HTTP smoke coverage; full integration/security suites remain absent | Partial |
-| TEST-03 | Frontend-backend and browser E2E testing | Browser confirmed API Connected and persisted sessions; no automated E2E suite | Partial |
-| DELIVERY-01 | Authorized GitHub access and milestone pushes | GitHub CLI authorized as AIByDeepak with ADMIN permission; current session/database/UI milestone commit `3d0b211bb23fd7be54d81a232cb77e89a7755bb7` is visible on `main` | Verified |
+| TEST-03 | Frontend-backend and browser E2E testing | Browser confirmed API Connected, saved sessions and a loaded transcript; no automated E2E suite | Partial |
+| DELIVERY-01 | Authorized GitHub access and milestone pushes | GitHub CLI authorized as AIByDeepak with ADMIN permission; session/database/dashboard commit `3d0b211bb23fd7be54d81a232cb77e89a7755bb7` is visible on `main`; History/transcript changes are awaiting their milestone push | Partial |

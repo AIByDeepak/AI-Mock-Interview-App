@@ -4,12 +4,12 @@ Updated: 2026-12-16 (Asia/Kolkata)
 
 ## Verified in this checkout
 
-- Frontend: Next.js 16 App Router, React, TypeScript, Tailwind, responsive InterviewOS dashboard and mode picker. The dashboard fetches the API mode list and persisted session list. Session setup posts to Spring Boot, and candidate turns are persisted before the AI request. The UI labels scores and practice time as unavailable rather than showing invented values.
+- Frontend: Next.js 16 App Router, React, TypeScript, Tailwind, responsive InterviewOS dashboard and mode picker. The dashboard fetches the API mode list and persisted session list. Session setup posts to Spring Boot, candidate turns are persisted before the AI request, and History opens saved transcripts from PostgreSQL. The UI labels scores and practice time as unavailable rather than showing invented values.
 - Backend: Spring Boot 3.4.5 on Java 21, built in the official Maven/Temurin Docker build image. Spring AI OpenAI chat integration is implemented behind `OPENAI_API_KEY`; endpoints return HTTP 503 when no provider credential is configured, not a fabricated answer.
 - Persistence: PostgreSQL/Flyway migration creates interview sessions and turns. Session create/list, turn write/list are implemented. Turn writes validate the speaker and 20,000-character limit, confirm the parent session, and serialize index allocation with a session row lock.
 - Catalogs: the backend returns 30 selectable interview modes and dynamically discovers 50 skill instruction manifests. Skills have a provider-gated execution endpoint; inference has not been exercised without a key.
 - Local stack: Docker Compose services PostgreSQL, Redis, Qdrant and Kafka are available; published dev ports are loopback-only (Redis stays private to Compose). Backend health checks PostgreSQL and returns `UP`.
-- Browser: inspected `http://127.0.0.1:3000/`. The browser showed `API Connected`, the explicit missing AI provider state, persisted PostgreSQL session rows, 30 modes, and honest empty score/time states.
+- Browser: inspected `http://127.0.0.1:3000/`. The browser showed `API Connected`, the explicit missing AI provider state, three persisted PostgreSQL sessions, and a selected transcript containing its saved candidate answer. Dashboard scores/time remain correctly unavailable.
 
 ## Checks run and results
 
