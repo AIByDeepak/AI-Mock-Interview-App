@@ -2,6 +2,14 @@
 
 Updated: 2026-12-17 (Asia/Kolkata)
 
+## Browser camera and microphone setup (implemented, build-verified 2026-12-17)
+
+- Added opt-in device setup to the authenticated interview room. Camera access uses `getUserMedia()` with a local muted video preview, device selection when multiple inputs are available, and stopped tracks when toggled off or when leaving/unmounting the room. Video is not uploaded or recorded.
+- Microphone access uses `getUserMedia()` plus Web Audio `AnalyserNode` for a real live input meter. Echo cancellation, noise suppression, and automatic gain control are requested. Audio is not recorded, sent, or speech-recognized.
+- Permission denied, missing device, device-in-use, and unsupported/secure-context failures are surfaced as actionable messages. Device changes refresh the input lists.
+- Replaced the fake mic/camera buttons with these controls and removed hard-coded Deepak workspace/greeting labels. Room navigation and logout unmount the setup and clean media streams.
+- `npm run lint` and `npm run build` pass. Actual physical camera/microphone permissions and device switching were not exercised in this browser session; speech recognition, LiveKit/WebRTC transport, TTS, and spoken AI replies remain unimplemented.
+
 ## Public backend deployment and live authentication milestone (verified 2026-12-17)
 
 - Render Blueprint `InterviewOS AI` is running a free Docker web service at `https://interviewos-api-04a6.onrender.com` with its Render PostgreSQL database. Live `GET /api/health` returned `200` with `status=UP`, `database=UP`, and 30 modes. The deployed commit is `838d7c1`.

@@ -1,0 +1,194 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
+
+type DeviceOption = { deviceId: string; label: string };
+
+function deviceError(error: unknown, label: string) {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError" || error.name === "SecurityError") return `${label} permission was denied. Allow access in your browser settings and try again.`;
+    if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") return `No ${label.toLowerCase()} device was found.`;
+    if (error.name === "NotReadableError" || error.name === "TrackStartError") return `${label} is unavailable or already in use by another app.`;
+    if (error.name === "OverconstrainedError") return `The selected ${label.toLowerCase()} is unavailable. Choose another device.`;
+  }
+  return `Could not start the ${label.toLowerCase()}. Check browser permissions and device availability.`;
+}
+
+export default function InterviewDeviceSetup() {
+  const [cameraOn, setCameraOn] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [cameraDevices, setCameraDevices] = useState<DeviceOption[]>([]);
+  const [micDevices, setMicDevices] = useState<DeviceOption[]>([]);
+  const [cameraId, setCameraId] = useState("");
+  const [micId, setMicId] = useState("");
+  const [level, setLevel] = useState(0);
+  const [deviceNotice, setDeviceNotice] = useState("");
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const cameraStream = useRef<MediaStream | null>(null);
+  const micStream = useRef<MediaStream | null>(null);
+  const audioContext = useRef<AudioContext | null>(null);
+  const animationFrame = useRef<number | null>(null);
+  const mounted = useRef(false);
+  const cameraRequest = useRef(false);
+  const micRequest = useRef(false);
+
+  async function refreshDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cameras = devices.filter((device) => device.kind === "videoinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Camera ${index + 1}` }));
+    const microphones = devices.filter((device) => device.kind === "audioinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microphone ${index + 1}` }));
+    setCameraDevices(cameras);
+    setMicDevices(microphones);
+    setCameraId((current) => current && cameras.some((device) => device.deviceId === current) ? current : cameras[0]?.deviceId ?? "");
+    setMicId((current) => current && microphones.some((device) => device.deviceId === current) ? current : microphones[0]?.deviceId ?? "");
+  }
+
+  function stopCamera() {
+    const stream = cameraStream.current;
+    cameraStream.current = null;
+    stream?.getTracks().forEach((track) => track.stop());
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOn(false);
+  }
+
+  function stopMic() {
+    if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+    animationFrame.current = null;
+    const stream = micStream.current;
+    micStream.current = null;
+    stream?.getTracks().forEach((track) => track.stop());
+    void audioContext.current?.close();
+    audioContext.current = null;
+    setMicOn(false);
+    setLevel(0);
+  }
+
+  async function toggleCamera() {
+    setDeviceNotice("");
+    if (cameraOn) { stopCamera(); return; }
+    if (cameraRequest.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) { setDeviceNotice("Camera access requires a secure HTTPS page and a supported browser."); return; }
+    cameraRequest.current = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { ...(cameraId ? { deviceId: { exact: cameraId } } : { facingMode: "user" }), width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
+      if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      cameraStream.current = stream;
+      if (videoRef.current) { videoRef.current.srcObject = stream; void videoRef.current.play().catch(() => undefined); }
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStream.current === stream) stopCamera(); }, { once: true });
+      setCameraOn(true);
+      await refreshDevices();
+    } catch (error) { if (mounted.current) setDeviceNotice(deviceError(error, "Camera")); }
+    finally { cameraRequest.current = false; }
+  }
+
+  async function toggleMic() {
+    setDeviceNotice("");
+    if (micOn) { stopMic(); return; }
+    if (micRequest.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) { setDeviceNotice("Microphone access requires a secure HTTPS page and a supported browser."); return; }
+    micRequest.current = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(micId ? { deviceId: { exact: micId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      micStream.current = stream;
+      const context = new AudioContext();
+      audioContext.current = context;
+      await context.resume();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      const measure = () => {
+        analyser.getByteTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; }
+        setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4));
+        animationFrame.current = requestAnimationFrame(measure);
+      };
+      animationFrame.current = requestAnimationFrame(measure);
+      stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) stopMic(); }, { once: true });
+      setMicOn(true);
+      await refreshDevices();
+    } catch (error) {
+      micStream.current?.getTracks().forEach((track) => track.stop());
+      micStream.current = null;
+      void audioContext.current?.close();
+      audioContext.current = null;
+      if (mounted.current) setDeviceNotice(deviceError(error, "Microphone"));
+    }
+    finally { micRequest.current = false; }
+  }
+
+  async function changeCamera(deviceId: string) {
+    setCameraId(deviceId);
+    if (cameraOn) { stopCamera(); await Promise.resolve(); void toggleCameraFor(deviceId); }
+  }
+
+  async function toggleCameraFor(deviceId: string) {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    if (cameraRequest.current) return;
+    cameraRequest.current = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
+      if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      cameraStream.current = stream;
+      if (videoRef.current) { videoRef.current.srcObject = stream; void videoRef.current.play().catch(() => undefined); }
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStream.current === stream) stopCamera(); }, { once: true });
+      setCameraOn(true);
+    } catch (error) { if (mounted.current) setDeviceNotice(deviceError(error, "Camera")); }
+    finally { cameraRequest.current = false; }
+  }
+
+  async function changeMic(deviceId: string) {
+    setMicId(deviceId);
+    if (!micOn) return;
+    if (micRequest.current) return;
+    micRequest.current = true;
+    stopMic();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      micStream.current = stream;
+      const context = new AudioContext(); audioContext.current = context;
+      await context.resume();
+      const analyser = context.createAnalyser(); analyser.fftSize = 512; context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      const measure = () => { analyser.getByteTimeDomainData(samples); let sum = 0; for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; } setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4)); animationFrame.current = requestAnimationFrame(measure); };
+      animationFrame.current = requestAnimationFrame(measure); setMicOn(true);
+      stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) stopMic(); }, { once: true });
+    } catch (error) { micStream.current?.getTracks().forEach((track) => track.stop()); micStream.current = null; if (mounted.current) setDeviceNotice(deviceError(error, "Microphone")); }
+    finally { micRequest.current = false; }
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    void Promise.resolve().then(refreshDevices).catch(() => undefined);
+    const onDeviceChange = () => { void refreshDevices().catch(() => undefined); };
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+    return () => {
+      mounted.current = false;
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
+      const camera = cameraStream.current; cameraStream.current = null;
+      const microphone = micStream.current; micStream.current = null;
+      camera?.getTracks().forEach((track) => track.stop());
+      microphone?.getTracks().forEach((track) => track.stop());
+      if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+      void audioContext.current?.close();
+    };
+    // Device references are owned by this component; cleanup must run only when the room leaves.
+  }, []);
+
+  return <section className="device-setup" aria-label="Camera and microphone setup">
+    <div className="device-setup-head"><div><strong>Device check</strong><small>Camera preview stays on this device. Microphone audio only drives the live input meter.</small></div></div>
+    <div className="device-controls">
+      <button className={`device-toggle ${cameraOn ? "device-active" : ""}`} type="button" onClick={() => void toggleCamera()} aria-pressed={cameraOn}><span>{cameraOn ? <Camera size={15}/> : <CameraOff size={15}/>}</span>{cameraOn ? "Camera on" : "Turn camera on"}</button>
+      <button className={`device-toggle ${micOn ? "device-active" : ""}`} type="button" onClick={() => void toggleMic()} aria-pressed={micOn}><span>{micOn ? <Mic size={15}/> : <MicOff size={15}/>}</span>{micOn ? "Microphone on" : "Test microphone"}</button>
+      {cameraDevices.length > 1 && <label className="device-select">Camera<select value={cameraId} onChange={(event) => void changeCamera(event.target.value)}>{cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
+      {micDevices.length > 1 && <label className="device-select">Microphone<select value={micId} onChange={(event) => void changeMic(event.target.value)}>{micDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
+      {micOn && <div className="mic-level" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}><span style={{ width: `${Math.round(level * 100)}%` }}/></div>}
+    </div>
+    {cameraOn && <div className="camera-preview"><video ref={videoRef} autoPlay muted playsInline aria-label="Local camera preview"/><span>Preview only · not recorded or sent</span></div>}
+    {deviceNotice && <p className="device-error" role="alert">{deviceNotice}</p>}
+  </section>;
+}
