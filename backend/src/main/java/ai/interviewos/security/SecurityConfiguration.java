@@ -2,6 +2,7 @@ package ai.interviewos.security;
 
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -38,9 +39,12 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @EnableWebSecurity
 public class SecurityConfiguration {
     @Bean
-    SecretKey jwtSigningKey(@Value("${JWT_SECRET_BASE64:}") String configuredSecret) {
+    SecretKey jwtSigningKey(@Value("${JWT_SECRET_BASE64:}") String configuredSecret,
+                            @Value("${spring.profiles.active:}") String activeProfiles) {
         byte[] secret;
         if (configuredSecret == null || configuredSecret.isBlank()) {
+            if (Arrays.stream(activeProfiles.split(",")).map(String::trim).anyMatch("prod"::equals))
+                throw new IllegalStateException("JWT_SECRET_BASE64 must be configured when the prod profile is active");
             // Local development only. Set JWT_SECRET_BASE64 to a persistent random 32+ byte key in deployment.
             secret = new byte[32];
             new SecureRandom().nextBytes(secret);
@@ -73,9 +77,11 @@ public class SecurityConfiguration {
     PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(12); }
 
     @Bean
-    CorsConfigurationSource corsConfigurationSource() {
+    CorsConfigurationSource corsConfigurationSource(
+        @Value("${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}") String allowedOrigins) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of("http://localhost:3000", "http://127.0.0.1:3000"));
+        config.setAllowedOrigins(Arrays.stream(allowedOrigins.split(","))
+            .map(String::trim).filter(origin -> !origin.isEmpty()).toList());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setExposedHeaders(List.of("Authorization"));

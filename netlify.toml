@@ -1,0 +1,9 @@
+[build]
+command = "npm run build"
+publish = ".next"
+
+[build.environment]
+NODE_VERSION = "22"
+
+# Netlify detects Next.js and installs its maintained OpenNext adapter automatically.
+# Set NEXT_PUBLIC_API_URL to the deployed HTTPS Spring Boot API URL in the site settings.

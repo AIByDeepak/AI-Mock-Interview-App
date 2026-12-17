@@ -11,6 +11,12 @@ Interview practice app with a Next.js frontend, Java 21 Spring Boot API, and Pos
 
 The backend starts without AI credentials. In that mode, authenticated database-backed interview history works, while generation endpoints respond with HTTP 503 instead of returning fabricated content. New local installs get an ephemeral JWT signing key unless `JWT_SECRET_BASE64` is set; tokens expire after eight hours and do not survive a backend restart unless a stable key is configured. Email/password authentication is implemented; external Google/GitHub OAuth sign-in is not configured.
 
+## Public preview
+
+[Open the current Netlify draft preview](https://6b23615ab409bc0f2dd758c9--interviewos-ai-382.netlify.app). This is a frontend preview only: registration, sign-in, interview persistence, and AI generation remain disabled until the public Spring Boot API is deployed and `NEXT_PUBLIC_API_URL` is configured. The preview displays this state rather than depending on localhost.
+
+Netlify site: `interviewos-ai-382`. Render backend and Postgres setup is described in `render.yaml`; it requires a Gemini API key stored as a server-side secret. The Render free tier is suitable only for a temporary demo, not production persistence: free web services sleep when idle and free Postgres expires after 30 days.
+
 ## AI provider configuration
 
 Spring AI's OpenAI-compatible chat adapter can be pointed at providers that implement the Chat Completions API. Set `SPRING_PROFILES_ACTIVE=ai`, `AI_API_KEY`, `AI_BASE_URL`, `AI_CHAT_COMPLETIONS_PATH`, `AI_MODEL`, and `AI_PROVIDER` in `.env`, then recreate the backend container. The values in `AI_PROVIDER` are reported in health metadata; the base URL, path, model, and key configure the actual adapter.
