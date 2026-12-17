@@ -7,7 +7,7 @@ Updated: 2026-12-17 (Asia/Kolkata)
 - Fixed the login screen's stale “Java API is not deployed yet” message. An initial backend/network failure now shows a temporary reconnect notice, keeps sign-in enabled, and retries the API health/mode endpoints every eight seconds so a sleeping Render instance can recover without a page reload.
 - Verification: `npm run lint`, `npm run build`, and `git diff --check` pass after this change. Live `curl` checks returned HTTP 200 from the Netlify root and Render `/api/health`; health reported `status=UP`, `database=UP`, `aiConfigured=false`, and 30 modes.
 - Existing browser verification confirms the public Netlify app can sign in and reach the account workspace. This latest change has not yet been deployed at the time of this status entry. Netlify CLI status could not be retrieved in this environment; HTTP 200 confirms the site responds, not which commit is currently published.
-- The camera/microphone implementation is included in pushed commit `4dbf41c`; the device media permission flow has not been physically exercised. No cloud AI key is configured, so AI generation remains unavailable on the public service.
+- Login reconnect fix is pushed to GitHub `main` as `08d0209` (frontend lint/build passed). Netlify's automatic deployment is expected from the connected branch, but the published commit is not verified yet. The camera/microphone implementation is included in pushed commit `4dbf41c`; the device media permission flow has not been physically exercised. No cloud AI key is configured, so AI generation remains unavailable on the public service.
 
 ## Browser camera and microphone setup (implemented, build-verified 2026-12-17)
 
