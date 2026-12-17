@@ -152,9 +152,11 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 5. Replace CSS orb with accessible R3F scene, add browser/mobile E2E, then observability/deployment hardening.
 
 
-## Mode-specific interview slice and master checklist (current uncommitted work)
+## Mode-specific interview slice and master checklist (`28aaf20`, pushed to main)
 
 - Added a strategy for each of the 30 backend interview modes, a session-owned opening-question endpoint, and recent saved transcript context for follow-up questions. The frontend now requests and displays the opening question when the user has an active provider. No provider key is included in source.
 - Created `MASTER_TASK_CHECKLIST.md` with stable `RQ-*` IDs, status and acceptance evidence columns. It is a working ledger and must continue to be expanded/reconciled against all prior prompts; it does not indicate 100% completion.
 - Verified: Docker Desktop 27.5.1 and Compose 2.32.4 available; `docker build -t interviewos-mode-interview-check ./backend` passed with Java 21; Maven reports 19 tests, 0 failures/errors/skips. `npm run lint`, `npm run build`, and `git diff --check` passed.
-- Pending: commit/push/deploy the current verified slice, verify server deployment hash and live routes. Public opening-question generation needs a configured user provider; latest public health reported `aiConfigured=false`.
+- Pushed code commit `28aaf20` to GitHub main. Netlify root responds HTTP 200 after push. GitHub deployment metadata now confirms Render deployment SHA `28aaf2084f9afed06f2727f706bb91d93caff057` succeeded (deployment `8630186724`). Public `/api/health` returned 200 with PostgreSQL UP; however an authenticated new-user call to `/api/interview/start` returns 403, so public interview access is not correct yet. Public opening-question generation also needs an authorized user provider; the last successful health response reported `aiConfigured=false`.
+
+- Local end-to-end AI text loop verified using Ollama Qwen2.5 1.5B at no cloud API cost: opening question returned HTTP 200, a synthetic candidate answer was persisted, contextual Java concurrency follow-up returned HTTP 200, and transcript readback contained interviewer/candidate turns. This verifies local behavior only; public Render still returns 403 for the new opening route, and public AI has no provider key.
