@@ -150,3 +150,11 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 3. Add document ingestion and grounded RAG retrieval/citations over Qdrant.
 4. Implement resume analysis/export, coding and design workspaces, voice, and reference pages.
 5. Replace CSS orb with accessible R3F scene, add browser/mobile E2E, then observability/deployment hardening.
+
+
+## Mode-specific interview slice and master checklist (current uncommitted work)
+
+- Added a strategy for each of the 30 backend interview modes, a session-owned opening-question endpoint, and recent saved transcript context for follow-up questions. The frontend now requests and displays the opening question when the user has an active provider. No provider key is included in source.
+- Created `MASTER_TASK_CHECKLIST.md` with stable `RQ-*` IDs, status and acceptance evidence columns. It is a working ledger and must continue to be expanded/reconciled against all prior prompts; it does not indicate 100% completion.
+- Verified: Docker Desktop 27.5.1 and Compose 2.32.4 available; `docker build -t interviewos-mode-interview-check ./backend` passed with Java 21; Maven reports 19 tests, 0 failures/errors/skips. `npm run lint`, `npm run build`, and `git diff --check` passed.
+- Pending: commit/push/deploy the current verified slice, verify server deployment hash and live routes. Public opening-question generation needs a configured user provider; latest public health reported `aiConfigured=false`.
