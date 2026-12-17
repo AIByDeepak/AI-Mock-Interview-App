@@ -2,6 +2,13 @@
 
 Updated: 2026-12-17 (Asia/Kolkata)
 
+## Login reconnect and current live checks (verified 2026-12-17)
+
+- Fixed the login screen's stale “Java API is not deployed yet” message. An initial backend/network failure now shows a temporary reconnect notice, keeps sign-in enabled, and retries the API health/mode endpoints every eight seconds so a sleeping Render instance can recover without a page reload.
+- Verification: `npm run lint`, `npm run build`, and `git diff --check` pass after this change. Live `curl` checks returned HTTP 200 from the Netlify root and Render `/api/health`; health reported `status=UP`, `database=UP`, `aiConfigured=false`, and 30 modes.
+- Existing browser verification confirms the public Netlify app can sign in and reach the account workspace. This latest change has not yet been deployed at the time of this status entry. Netlify CLI status could not be retrieved in this environment; HTTP 200 confirms the site responds, not which commit is currently published.
+- The camera/microphone implementation is included in pushed commit `4dbf41c`; the device media permission flow has not been physically exercised. No cloud AI key is configured, so AI generation remains unavailable on the public service.
+
 ## Browser camera and microphone setup (implemented, build-verified 2026-12-17)
 
 - Added opt-in device setup to the authenticated interview room. Camera access uses `getUserMedia()` with a local muted video preview, device selection when multiple inputs are available, and stopped tracks when toggled off or when leaving/unmounting the room. Video is not uploaded or recorded.
@@ -13,7 +20,7 @@ Updated: 2026-12-17 (Asia/Kolkata)
 ## Public backend deployment and live authentication milestone (verified 2026-12-17)
 
 - Render Blueprint `InterviewOS AI` is running a free Docker web service at `https://interviewos-api-04a6.onrender.com` with its Render PostgreSQL database. Live `GET /api/health` returned `200` with `status=UP`, `database=UP`, and 30 modes. The deployed commit is `838d7c1`.
-- The Netlify project has `NEXT_PUBLIC_API_URL=https://interviewos-api-04a6.onrender.com` configured and its GitHub source is connected to `AIByDeepak/AI-Mock-Interview-App`, branch `main`. Production deploy of `main@838d7c1` published successfully; the follow-up copy/docs change on `main@ced254f` also deployed automatically. A prior manual dashboard rebuild failed because the then CLI-only site had no source checkout; the source-linked deployment fixed this.
+- The Netlify project has `NEXT_PUBLIC_API_URL=https://interviewos-api-04a6.onrender.com` configured and its GitHub source is connected to `AIByDeepak/AI-Mock-Interview-App`, branch `main`. Production deploy of `main@838d7c1` published successfully; the follow-up copy/docs change on `main@ced254f` also deployed automatically. Later source commits are on `main`; the exact current published commit has not been verified. A prior manual dashboard rebuild failed because the then CLI-only site had no source checkout; the source-linked deployment fixed this.
 - Browser-tested the public site: register dedicated smoke-test account, receive JWT, load dashboard, create an interview session, refresh and preserve sign-in, find the session in History, sign out, reject an incorrect password with “Invalid email or password,” then sign in again and see persisted history. Session writes/readback and login are served by the deployed PostgreSQL-backed API. The dedicated account `codex-smoke-1797487607807@example.com` remains in the free demo database for repeat verification; it contains only generated test data.
 - Browser checks confirmed the site now shows the real dashboard and `API Connected` instead of the public preview warning. Frontend copy was corrected to say account/database persistence rather than incorrectly calling deployed data “local”.
 - Final HTTP checks returned backend health `200` with database UP, Netlify-origin CORS preflight `200` with the exact allowed origin, and unauthenticated `/api/sessions` `401`.
