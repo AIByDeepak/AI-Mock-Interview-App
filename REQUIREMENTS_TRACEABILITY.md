@@ -20,7 +20,7 @@ This matrix consolidates both Master Build Prompts, the follow-up implementation
 | CAREER-02 | Resume PDF/DOCX import and export | Not implemented | Pending |
 | CAREER-03 | Company research and web search | Not implemented | Pending |
 | CAREER-04 | Personalized learning plans and performance reports | Placeholder UI only; no recommendation or report pipeline | Pending |
-| AI-01 | Spring AI plus real OpenAI/Groq/Gemini/Ollama providers | Spring AI OpenAI-compatible chat adapter accepts configurable base URL, completions path, model, and key; OpenAI/Groq/Gemini/Ollama endpoint recipes are documented. The `ai` profile starts and exposes the chat client in a no-network smoke test. No provider inference was run; no credential or Ollama model is configured locally. | Partial |
+| AI-01 | Spring AI plus real OpenAI/Groq/Gemini/OpenRouter/Ollama providers | Spring AI OpenAI-compatible adapter accepts provider-specific secret env vars, base URL, path and model; current setup/key links are documented. Profile startup was smoke-tested earlier; no cloud credential is present, Ollama's 3.377 GiB image pull stalled at ~1.39 GiB, and no inference was run. | Partial |
 | AI-02 | 50 specialized skills, each executable and tested | 50 discoverable manifests and one shared provider-gated Spring AI execution path; registry tests verify unique manifest ids and safe no-key behavior; live inference is not configured | Partial |
 | AI-03 | Agentic/multi-agent AI, LangGraph4j, function/tool calling and MCP | Not implemented | Pending |
 | AI-04 | Advanced, hybrid and agentic RAG; BGE-M3, Qdrant, reranking, source citations | Qdrant service is available only; no ingestion/retrieval/embedding/reranker/citations | Pending |

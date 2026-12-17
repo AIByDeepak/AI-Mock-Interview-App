@@ -13,6 +13,15 @@ Updated: 2026-12-17 (Asia/Kolkata)
 - This milestone does not implement external Google/GitHub OAuth login, email verification/recovery, refresh/revocation, persistent production JWT key provisioning, rate limiting, or production session storage hardening. Local JWT signing key is ephemeral unless `JWT_SECRET_BASE64` is set.
 - No live AI generation was claimed or tested. The missing provider credential/model remains a hard integration dependency; the UI and APIs report this accurately.
 
+## Provider credential and local-model readiness (in progress 2026-12-17)
+
+- Added server-side credential aliases for `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, and `OPENAI_API_KEY`. Compose maps the selected provider key into Spring AI's adapter key without exposing it to the frontend. A dummy-value Compose resolution check passed; no secret was used.
+- Added official API-key setup links and `.env` instructions for Groq, Gemini, and OpenRouter. No cloud provider credentials are present in the current host environment or local `.env`.
+- Host hardware: x86_64 Intel Mac, 12 CPU cores, 16 GiB RAM, Intel UHD 630 and Radeon Pro 5300M. Docker Desktop exposes 12 CPUs and ~7.66 GiB RAM; Ollama on Intel macOS/Docker will be CPU-bound. Host disk has ~222 GiB free.
+- Attempted the official `ollama/ollama:latest` Docker image. Its 3.377 GiB layer stalled at ~1.39 GiB for multiple minutes, so the pull was stopped. No Ollama model was downloaded and no inference ran. Retry once network throughput is stable, or configure one of the cloud keys in the ignored `.env`.
+- Latest backend image build passed Maven packaging with 6 JUnit tests after provider credential routing changes. Compose configuration and key-variable mapping checks passed. Actual provider inference remains unverified.
+- `npx --yes netlify-cli status` was attempted but produced no output while waiting for package resolution; it was stopped. Netlify authentication/deployment remains unverified.
+
 ## Latest provider configuration milestone (`9acf7badbb96f1d0228ffb6038faa1833464e027`, pushed to `main`)
 
 - Added Spring AI OpenAI-compatible provider configuration: API key, base URL, chat completions path, and model can be supplied from environment variables. OpenAI, Groq, Gemini compatibility, and Ollama examples are documented in `.env.example` and README.

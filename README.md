@@ -18,9 +18,13 @@ Spring AI's OpenAI-compatible chat adapter can be pointed at providers that impl
 Example endpoint settings are in `.env.example`:
 
 - OpenAI: base URL `https://api.openai.com`, path `/v1/chat/completions`.
-- Groq: base URL `https://api.groq.com/openai/v1`, path `/chat/completions`.
+- Groq: set `GROQ_API_KEY`, base URL `https://api.groq.com/openai/v1`, path `/chat/completions`. Create a key at [Groq Console](https://console.groq.com/keys); see [Groq OpenAI compatibility docs](https://console.groq.com/docs/openai).
 - Gemini compatibility: base URL `https://generativelanguage.googleapis.com/v1beta/openai`, path `/chat/completions`. Check Google's current compatibility limits before relying on API-specific features.
-- Ollama in the Compose network: base URL `http://ollama:11434/v1`, path `/chat/completions`, and `AI_API_KEY=ollama` (ignored by Ollama). Start its optional service with `docker compose --profile local-ai up -d ollama` and pull a model with `docker compose exec ollama ollama pull qwen3:0.6b`.
+- Gemini: set `GEMINI_API_KEY`; create one in [Google AI Studio](https://aistudio.google.com/app/apikey) and review [Gemini API setup](https://ai.google.dev/gemini-api/docs/api-key). Its OpenAI-compatible endpoint is beta; check the [compatibility guide](https://ai.google.dev/gemini-api/docs/openai).
+- OpenRouter: set `OPENROUTER_API_KEY`, base URL `https://openrouter.ai/api`, path `/v1/chat/completions`, and model `openrouter/free`. Create a key at [OpenRouter Keys](https://openrouter.ai/settings/keys); check its [current free models and limits](https://openrouter.ai/collections/free-models).
+- Ollama in the Compose network: base URL `http://ollama:11434/v1`, path `/chat/completions`, and `AI_API_KEY=ollama` (ignored by Ollama). Start its optional service with `docker compose --profile local-ai up -d ollama` and pull a model with `docker compose exec ollama ollama pull qwen2.5:1.5b`. On this Intel Mac, inference is CPU-bound; Docker is allocated about 7.7 GiB RAM. See [Ollama's macOS support notes](https://github.com/ollama/ollama/blob/main/docs/macos.mdx).
+
+Put the chosen key in the matching variable in the ignored local `.env` file, set `SPRING_PROFILES_ACTIVE=ai`, `AI_PROVIDER`, `AI_BASE_URL`, `AI_CHAT_COMPLETIONS_PATH`, and `AI_MODEL`, then recreate the backend. The API key stays server-side and must never be put in frontend settings, client-side variables, commits, or screenshots. OpenRouter free models are quota-limited and can change; verify the provider's current pricing and terms before selecting a model.
 
 Provider requests have not been exercised against a live cloud credential or downloaded Ollama model in this checkout. Do not use the listed compatible endpoints as proof that provider-specific features such as tool calls are supported.
 

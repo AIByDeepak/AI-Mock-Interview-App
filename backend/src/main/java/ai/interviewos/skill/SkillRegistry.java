@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class SkillRegistry {
     private final ObjectProvider<ChatClient.Builder> builders;
-    @Value("${AI_API_KEY:${OPENAI_API_KEY:}}") private String apiKey;
+    @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") private String apiKey;
 
     public SkillRegistry(ObjectProvider<ChatClient.Builder> builders) { this.builders = builders; }
 

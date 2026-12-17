@@ -7,7 +7,12 @@ services:
       DATABASE_USERNAME: interviewos
       DATABASE_PASSWORD: interviewos
       REDIS_HOST: redis
-      AI_API_KEY: ${AI_API_KEY:-${OPENAI_API_KEY:-}}
+      AI_API_KEY: ${AI_API_KEY:-${GROQ_API_KEY:-${GEMINI_API_KEY:-${OPENROUTER_API_KEY:-${GOOGLE_API_KEY:-${OPENAI_API_KEY:-}}}}}}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AI_PROVIDER: ${AI_PROVIDER:-openai}
       AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com}
       AI_CHAT_COMPLETIONS_PATH: ${AI_CHAT_COMPLETIONS_PATH:-/v1/chat/completions}

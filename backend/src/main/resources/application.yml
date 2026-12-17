@@ -9,7 +9,7 @@ spring:
   jpa.open-in-view: false
   flyway.enabled: true
   data.redis.host: ${REDIS_HOST:localhost}
-  ai.openai.api-key: ${AI_API_KEY:${OPENAI_API_KEY:}}
+  ai.openai.api-key: ${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}
   ai.openai.base-url: ${AI_BASE_URL:https://api.openai.com}
   ai.openai.chat.completions-path: ${AI_CHAT_COMPLETIONS_PATH:/v1/chat/completions}
   ai.openai.chat.options.model: ${AI_MODEL:gpt-4o-mini}
