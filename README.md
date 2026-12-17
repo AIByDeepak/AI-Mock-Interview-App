@@ -13,7 +13,7 @@ The backend starts without AI credentials. In that mode, authenticated database-
 
 ## Public preview
 
-[Open the current Netlify draft preview](https://6b23615ab409bc0f2dd758c9--interviewos-ai-382.netlify.app). This is a frontend preview only: registration, sign-in, interview persistence, and AI generation remain disabled until the public Spring Boot API is deployed and `NEXT_PUBLIC_API_URL` is configured. The preview displays this state rather than depending on localhost.
+[Open InterviewOS AI](https://interviewos-ai-382.netlify.app). The Netlify production URL serves the frontend. Registration, sign-in, interview persistence, and AI generation remain disabled until the public Spring Boot API is deployed and `NEXT_PUBLIC_API_URL` is configured. The site displays this state rather than depending on localhost.
 
 Netlify site: `interviewos-ai-382`. Render backend and Postgres setup is described in `render.yaml`; it requires a Gemini API key stored as a server-side secret. The Render free tier is suitable only for a temporary demo, not production persistence: free web services sleep when idle and free Postgres expires after 30 days.
 
