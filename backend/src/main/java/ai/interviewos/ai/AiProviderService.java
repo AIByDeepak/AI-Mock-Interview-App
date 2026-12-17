@@ -1,0 +1,149 @@
+package ai.interviewos.ai;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import javax.crypto.SecretKey;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class AiProviderService {
+    private final JdbcTemplate jdbc;
+    private final CredentialCipher cipher;
+    private final RestClient http;
+
+    public AiProviderService(JdbcTemplate jdbc, SecretKey jwtSigningKey, RestClient.Builder restClientBuilder) {
+        this.jdbc = jdbc;
+        this.cipher = new CredentialCipher(jwtSigningKey);
+        this.http = restClientBuilder.build();
+    }
+
+    public record Provider(String id, String name, String baseUrl, String modelsPath, String chatBaseUrl, String chatPath, String defaultModel, String family) {}
+    public record StoredProvider(String provider, String model, boolean active, String encryptedApiKey) {}
+
+    private static final List<Provider> CATALOG = List.of(
+        new Provider("openai", "OpenAI", "https://api.openai.com", "/v1/models", "https://api.openai.com", "/v1/chat/completions", "gpt-4o-mini", "openai"),
+        new Provider("gemini", "Google Gemini", "https://generativelanguage.googleapis.com", "/v1beta/models", "https://generativelanguage.googleapis.com/v1beta/openai", "/chat/completions", "gemini-2.0-flash", "gemini"),
+        new Provider("groq", "Groq", "https://api.groq.com/openai", "/v1/models", "https://api.groq.com/openai", "/v1/chat/completions", "llama-3.3-70b-versatile", "openai"),
+        new Provider("openrouter", "OpenRouter", "https://openrouter.ai/api", "/v1/models", "https://openrouter.ai/api", "/v1/chat/completions", "openai/gpt-4o-mini", "openai"),
+        new Provider("anthropic", "Anthropic Claude", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-3-5-haiku-latest", "anthropic"),
+        new Provider("deepseek", "DeepSeek", "https://api.deepseek.com", "/v1/models", "https://api.deepseek.com", "/v1/chat/completions", "deepseek-chat", "openai"),
+        new Provider("mistral", "Mistral", "https://api.mistral.ai", "/v1/models", "https://api.mistral.ai", "/v1/chat/completions", "mistral-small-latest", "openai")
+    );
+
+    public List<Map<String, Object>> list(UUID ownerId) {
+        Map<String, StoredProvider> configured = jdbc.query(
+            "SELECT provider,model,active,encrypted_api_key FROM user_ai_provider WHERE owner_id=?",
+            (rs) -> {
+                Map<String, StoredProvider> values = new java.util.HashMap<>();
+                while (rs.next()) {
+                    String id = rs.getString("provider");
+                    values.put(id, new StoredProvider(id, rs.getString("model"), rs.getBoolean("active"), rs.getString("encrypted_api_key")));
+                }
+                return values;
+            }, ownerId);
+        return CATALOG.stream().map(p -> {
+            StoredProvider row = configured.get(p.id());
+            return Map.<String,Object>of("id", p.id(), "name", p.name(), "model", row == null ? p.defaultModel() : row.model(),
+                "configured", row != null, "active", row != null && row.active(), "family", p.family());
+        }).toList();
+    }
+
+    public void save(UUID ownerId, String providerId, String apiKey, String model) {
+        Provider provider = catalog(providerId);
+        if (apiKey == null || apiKey.isBlank() || apiKey.length() > 4096) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid provider API key");
+        String selectedModel = model == null || model.isBlank() ? provider.defaultModel() : model.trim();
+        if (selectedModel.length() > 160 || selectedModel.contains("\n")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid model name");
+        String encrypted = cipher.encrypt(ownerId, provider.id(), apiKey.trim());
+        jdbc.update("INSERT INTO user_ai_provider(owner_id,provider,encrypted_api_key,model,active) VALUES (?,?,?,?,FALSE) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted_api_key=EXCLUDED.encrypted_api_key,model=EXCLUDED.model,updated_at=now()",
+            ownerId, provider.id(), encrypted, selectedModel);
+    }
+
+    public void activate(UUID ownerId, String providerId, boolean active) {
+        catalog(providerId);
+        int found = jdbc.queryForObject("SELECT COUNT(*) FROM user_ai_provider WHERE owner_id=? AND provider=?", Integer.class, ownerId, providerId);
+        if (found == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before activating it");
+        if (active) jdbc.update("UPDATE user_ai_provider SET active=FALSE,updated_at=now() WHERE owner_id=?", ownerId);
+        jdbc.update("UPDATE user_ai_provider SET active=?,updated_at=now() WHERE owner_id=? AND provider=?", active, ownerId, providerId);
+    }
+
+    public void delete(UUID ownerId, String providerId) {
+        catalog(providerId);
+        jdbc.update("DELETE FROM user_ai_provider WHERE owner_id=? AND provider=?", ownerId, providerId);
+    }
+
+    public List<String> discoverModels(UUID ownerId, String providerId) {
+        Provider provider = catalog(providerId);
+        String apiKey = getApiKey(ownerId, providerId);
+        try {
+            JsonNode result;
+            if (provider.family().equals("gemini")) {
+                result = http.get().uri(provider.baseUrl() + provider.modelsPath()).header("x-goog-api-key", apiKey).retrieve().body(JsonNode.class);
+                return values(result, "models", "name");
+            }
+            RestClient.RequestHeadersSpec<?> request = http.get().uri(provider.baseUrl() + provider.modelsPath());
+            if (provider.family().equals("anthropic")) {
+                result = request.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01").retrieve().body(JsonNode.class);
+            } else {
+                result = request.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey).retrieve().body(JsonNode.class);
+            }
+            return values(result, "data", "id");
+        } catch (Exception exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Provider connection failed. Check the key and try again.");
+        }
+    }
+
+    public String activeModel(UUID ownerId) {
+        List<String> models = jdbc.query("SELECT model FROM user_ai_provider WHERE owner_id=? AND active=TRUE", (rs, row) -> rs.getString(1), ownerId);
+        if (models.isEmpty()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure and activate an AI provider in AI Providers & API Keys");
+        return models.getFirst();
+    }
+
+    public Map<String, Object> status(UUID ownerId) {
+        StoredProvider provider = activeProvider(ownerId);
+        return provider == null ? Map.of("configured", false) : Map.of("configured", true, "provider", provider.provider(), "model", provider.model());
+    }
+
+    public void selectModel(UUID ownerId, String providerId, String model) {
+        catalog(providerId);
+        if (model == null || model.isBlank() || model.length() > 160) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a valid model");
+        int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", model.trim(), ownerId, providerId);
+        if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
+    }
+
+    public StoredProvider activeProvider(UUID ownerId) {
+        return jdbc.query("SELECT provider,model,active,encrypted_api_key FROM user_ai_provider WHERE owner_id=? AND active=TRUE",
+            rs -> rs.next() ? new StoredProvider(rs.getString(1), rs.getString(2), rs.getBoolean(3), rs.getString(4)) : null, ownerId);
+    }
+
+    public String decrypt(StoredProvider provider, UUID ownerId) {
+        return cipher.decrypt(ownerId, provider.provider(), provider.encryptedApiKey());
+    }
+
+    public Provider catalog(String providerId) {
+        return CATALOG.stream().filter(provider -> provider.id().equalsIgnoreCase(providerId)).findFirst()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported provider"));
+    }
+
+    private String getApiKey(UUID ownerId, String providerId) {
+        return jdbc.query("SELECT encrypted_api_key FROM user_ai_provider WHERE owner_id=? AND provider=?",
+            rs -> rs.next() ? cipher.decrypt(ownerId, providerId, rs.getString(1)) : null, ownerId, providerId);
+    }
+
+    private static List<String> values(JsonNode root, String arrayName, String valueName) {
+        if (root == null || !root.path(arrayName).isArray()) return List.of();
+        List<String> values = new java.util.ArrayList<>();
+        root.path(arrayName).forEach(item -> { String value = item.path(valueName).asText(""); if (!value.isBlank() && values.size() < 100) values.add(value); });
+        return List.copyOf(values);
+    }
+}
