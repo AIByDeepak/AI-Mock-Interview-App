@@ -8,7 +8,7 @@ Updated: 2026-12-17 (Asia/Kolkata)
 - Added the visible **AI Providers & API Keys** page and navigation item. The UI build, lint, TypeScript, and static Next.js production build pass.
 - Fresh no-cache Docker Java 21 `mvn -B test package` passed: 12 tests, 0 failures/errors. Backend container started against local PostgreSQL; Flyway validated and applied V3. `/api/health` returned 200 with database UP. A newly registered local account loaded seven provider records, status returned unconfigured, and unauthenticated provider access returned 401.
 - The milestone is **not deployed**. No cloud provider key was provided, so no real cloud model request was made and the public Render service still has AI generation unavailable until a provider key is saved after deployment. Ollama/custom endpoints, provider fallback chains, usage limits/cost controls, per-provider integration tests, external OAuth, live provider compatibility, automated browser tests, and cloud rollout remain pending. Llama/Qwen are model families, not standalone API providers.
-- This verified milestone is being committed and pushed to GitHub `main`; hosting rollout and public smoke checks remain pending until the deployment systems finish.
+- This verified milestone was committed and pushed to GitHub `main` as `a6528f6`. Post-push checks show Netlify home and Render `/api/health` return HTTP 200, but rollout is **not verified**: a fresh public account can use `/api/auth/me` and `/api/sessions`, while `/api/ai/status` and `/api/ai/providers` return 403; the public frontend does not yet display the provider navigation. Continue checking host deployment pipelines before claiming this feature is live.
 
 ## Login reconnect and current live checks (verified 2026-12-17)
 
