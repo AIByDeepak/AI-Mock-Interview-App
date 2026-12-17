@@ -4,6 +4,8 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Collection;
+import java.util.Locale;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -19,6 +21,8 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -29,7 +33,6 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
-import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -92,11 +95,8 @@ public class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ApiSecurityErrors securityErrors) throws Exception {
-        JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
-        authorities.setAuthoritiesClaimName("roles");
-        authorities.setAuthorityPrefix("");
         JwtAuthenticationConverter jwtConverter = new JwtAuthenticationConverter();
-        jwtConverter.setJwtGrantedAuthoritiesConverter(authorities);
+        jwtConverter.setJwtGrantedAuthoritiesConverter(jwt -> roleAuthorities(jwt.getClaim("roles")));
 
         http.csrf(csrf -> csrf.disable())
             .exceptionHandling(errors -> errors
@@ -109,6 +109,7 @@ public class SecurityConfiguration {
                 .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health", "/api/modes", "/api/skills", "/actuator/health").permitAll()
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/skills/**").permitAll()
+                .requestMatchers("/api/ai/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/sessions", "/api/sessions/**", "/api/interview/**", "/api/resume/**", "/api/skills/*/execute")
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
@@ -118,5 +119,24 @@ public class SecurityConfiguration {
                 .anyRequest().denyAll())
             .oauth2ResourceServer(resourceServer -> resourceServer.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)));
         return http.build();
+    }
+
+    static Collection<GrantedAuthority> roleAuthorities(Object roleClaim) {
+        Collection<?> roles;
+        if (roleClaim instanceof Collection<?> claimRoles) roles = claimRoles;
+        else if (roleClaim instanceof String role) roles = List.of(role);
+        else return List.of();
+        return roles.stream()
+            .filter(String.class::isInstance)
+            .map(String.class::cast)
+            .map(String::trim)
+            .filter(role -> !role.isEmpty())
+            .map(role -> role.toUpperCase(Locale.ROOT))
+            .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
+            .filter(role -> role.equals("ROLE_USER") || role.equals("ROLE_ADMIN"))
+            .distinct()
+            .map(SimpleGrantedAuthority::new)
+            .map(GrantedAuthority.class::cast)
+            .toList();
     }
 }
