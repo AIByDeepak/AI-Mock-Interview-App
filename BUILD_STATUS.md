@@ -237,3 +237,10 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Added Micrometer's Prometheus registry and restricted Prometheus, metrics and info actuator routes to administrator role. Public health remains available; operator endpoints are not opened to anonymous or regular user accounts.
 - Verification and deployment pending.
 - Verification: Java 21 Docker/Maven build passed (41 tests, 0 failures/errors/skips). The security test confirms anonymous monitoring requests are unauthorized and regular users are forbidden. Deployment pending.
+
+## Checklist expansion and alignment (2026-12-18)
+
+- Read the full strict final completion prompt and decomposed 30 omitted provider, voice service, provider operations, infrastructure, security, privacy, knowledge-base and scale acceptance requirements into RQ-197–RQ-226. Existing rows were preserved.
+- Repaired 106 older summary rows that had one missing table cell by adding an explicit unknown deployment cell; all 226 rows now have the same 13-column schema. This is bookkeeping only and does not mark implementation complete.
+- Current status is recorded at the end of `MASTER_TASK_CHECKLIST.md`. RQ-037 remains in progress until the exact Render deployment reports success and the live monitoring endpoint is verified.
+- Post-deploy check found `/api/health` UP but public `/actuator/health` 503: Render does not deploy Redis, while Spring's optional Redis health contributor targets localhost. The application does not currently use Redis. Disable only that unused indicator and permit liveness/readiness probe paths; the real PostgreSQL/API health check remains enabled. Re-test and redeploy before marking RQ-037 complete.

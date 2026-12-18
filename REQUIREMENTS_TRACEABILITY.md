@@ -96,3 +96,7 @@ Commit `c5d0d38` is published to Netlify as `6b24c3d230efe274c16ea314` and deplo
 ### Resume export follow-up (2026-12-18)
 
 RQ-022 is verified by authenticated PDF and DOCX export endpoints and Resume Studio download controls. Public files returned valid PDF and DOCX signatures. Detailed code, test, commit, and deployment evidence is recorded in `MASTER_TASK_CHECKLIST.md` and `BUILD_STATUS.md`; this does not claim completion of the broader resume-optimization requirement.
+
+### Additional individual acceptance rows from the complete master prompt
+
+The broad parent rows are retained. `MASTER_TASK_CHECKLIST.md` now decomposes omitted provider integrations, voice services, provider operations, infrastructure components, account lifecycle and privacy controls, knowledge ingestion/corpus quality, and measured capacity into RQ-197 through RQ-226. These are mandatory unstarted rows until separately implemented, tested, deployed and accepted.

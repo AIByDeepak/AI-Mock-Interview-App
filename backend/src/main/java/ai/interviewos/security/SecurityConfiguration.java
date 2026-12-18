@@ -110,7 +110,7 @@ public class SecurityConfiguration {
                 // container ERROR dispatches; direct requests to /error remain denied.
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health", "/api/modes", "/api/skills", "/actuator/health").permitAll()
+                .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health", "/api/modes", "/api/skills", "/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers("/actuator/prometheus", "/actuator/metrics", "/actuator/info").hasAuthority("ROLE_ADMIN")
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/skills/**").permitAll()
