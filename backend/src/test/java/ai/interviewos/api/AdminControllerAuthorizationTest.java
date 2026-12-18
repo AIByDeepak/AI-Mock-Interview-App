@@ -1,0 +1,73 @@
+package ai.interviewos.api;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import ai.interviewos.security.ApiSecurityErrors;
+import ai.interviewos.security.SecurityConfiguration;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+
+@WebMvcTest(AdminController.class)
+@AutoConfigureMockMvc
+@Import({SecurityConfiguration.class, ApiSecurityErrors.class, AdminControllerAuthorizationTest.MetricsTestConfiguration.class})
+class AdminControllerAuthorizationTest {
+    @Autowired MockMvc mvc;
+    @MockBean JdbcTemplate jdbc;
+
+    @TestConfiguration
+    static class MetricsTestConfiguration {
+        @Bean
+        MeterRegistry meterRegistry() { return new SimpleMeterRegistry(); }
+    }
+
+    @Test
+    void summaryRejectsAnonymousAndRegularUsersWithoutQueryingAdminData() throws Exception {
+        mvc.perform(get("/api/admin/summary")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/admin/summary").with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()))
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isForbidden());
+
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void administratorCanReadSummary() throws Exception {
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM app_user"), eq(Long.class))).thenReturn(7L);
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM interview_session"), eq(Long.class))).thenReturn(12L);
+        when(jdbc.queryForList("SELECT role,COUNT(*) AS count FROM app_user GROUP BY role ORDER BY role"))
+            .thenReturn(List.of(Map.of("role", "ADMIN", "count", 1L), Map.of("role", "USER", "count", 6L)));
+
+        mvc.perform(get("/api/admin/summary").with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.users").value(7))
+            .andExpect(jsonPath("$.sessions").value(12))
+            .andExpect(jsonPath("$.roles[0].role").value("ADMIN"));
+
+        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM app_user"), eq(Long.class));
+        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM interview_session"), eq(Long.class));
+        verify(jdbc).queryForList("SELECT role,COUNT(*) AS count FROM app_user GROUP BY role ORDER BY role");
+    }
+}
