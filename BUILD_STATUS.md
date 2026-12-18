@@ -274,3 +274,8 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Pushed `061c174` adding authenticated `GET /api/privacy/export` JSON attachment. It uses the JWT subject, returns the caller’s profile, owned sessions/transcripts and provider metadata, and omits password hashes and encrypted API keys. Bounds are 1,000 sessions, 2 MiB of transcript text, and 16 MiB encoded JSON.
 - Privacy export focused tests passed 5/5; full clean Java 21 suite passed 71/71. Account deletion is intentionally still pending access-token revocation; consent records and audit logging are also not yet implemented.
 - Render deployment `8656589609` for SHA `061c174` was `in_progress` at the latest check. Public health still reported UP and database UP during rollout; verify the deployment reaches success and exercise an authenticated export before marking the route deployed/verified.
+
+## Anthropic BYOK setup observed in user screenshot (2026-12-18)
+
+- The user-provided screenshot shows Anthropic marked Connected and a successful discovery message for 14 models. This clears the previous missing-credential blocker as a setup milestone; the model is not yet visibly active and no interview inference is shown.
+- Next public acceptance: select a discovered model, activate it, then start an interview and verify the opening and follow-up answers. Do not mark live inference complete until that workflow returns actual provider output. The key itself is not included in this report.

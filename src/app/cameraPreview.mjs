@@ -1,4 +1,8 @@
-/** Attach a local MediaStream to the preview and report playback/track failures. */
+/** Attach a local MediaStream to the preview and report playback/track failures.
+ * @param {HTMLVideoElement} video
+ * @param {MediaStream} stream
+ * @param {(message: string) => void} report
+ */
 export function attachCameraPreview(video, stream, report = () => {}) {
   if (!video || !stream) return () => {};
 

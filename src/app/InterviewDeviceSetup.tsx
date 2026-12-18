@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { RefObject, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
 import { releaseMediaResources } from "./mediaCleanup.mjs";
 import { attachCameraPreview } from "./cameraPreview.mjs";
@@ -17,10 +17,11 @@ function deviceError(error: unknown, label: string) {
   return `Could not start the ${label.toLowerCase()}. Check browser permissions and device availability.`;
 }
 
-export default function InterviewDeviceSetup() {
+export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: { videoRef: RefObject<HTMLVideoElement | null>; onCameraStateChange: (active: boolean) => void }) {
   const [cameraOn, setCameraOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraStreamVersion, setCameraStreamVersion] = useState(0);
   const [micBusy, setMicBusy] = useState(false);
   const [cameraDevices, setCameraDevices] = useState<DeviceOption[]>([]);
   const [micDevices, setMicDevices] = useState<DeviceOption[]>([]);
@@ -28,7 +29,6 @@ export default function InterviewDeviceSetup() {
   const [micId, setMicId] = useState("");
   const [level, setLevel] = useState(0);
   const [deviceNotice, setDeviceNotice] = useState("");
-  const videoRef = useRef<HTMLVideoElement>(null);
   const cameraStream = useRef<MediaStream | null>(null);
   const micStream = useRef<MediaStream | null>(null);
   const audioContext = useRef<AudioContext | null>(null);
@@ -81,6 +81,7 @@ export default function InterviewDeviceSetup() {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { ...(cameraId ? { deviceId: { exact: cameraId } } : { facingMode: "user" }), width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
       if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
       cameraStream.current = stream;
+      setCameraStreamVersion((value) => value + 1);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStream.current === stream) stopCamera(); }, { once: true });
       setCameraOn(true);
       await refreshDevices();
@@ -141,6 +142,7 @@ export default function InterviewDeviceSetup() {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
       if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
       cameraStream.current = stream;
+      setCameraStreamVersion((value) => value + 1);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStream.current === stream) stopCamera(); }, { once: true });
       setCameraOn(true);
     } catch (error) { if (mounted.current) setDeviceNotice(deviceError(error, "Camera")); }
@@ -187,6 +189,8 @@ export default function InterviewDeviceSetup() {
     // Device references are owned by this component; cleanup must run only when the room leaves.
   }, []);
 
+  useEffect(() => { onCameraStateChange(cameraOn); }, [cameraOn, onCameraStateChange]);
+
   useEffect(() => {
     const video = videoRef.current;
     const stream = cameraStream.current;
@@ -194,7 +198,7 @@ export default function InterviewDeviceSetup() {
     return attachCameraPreview(video, stream, (message: string) => {
       if (mounted.current) setDeviceNotice(message);
     });
-  }, [cameraOn]);
+  }, [cameraOn, cameraStreamVersion, videoRef]);
 
   return <section className="device-setup" aria-label="Camera and microphone setup">
     <div className="device-setup-head"><div><strong>Device check</strong><small>Camera preview stays on this device. Microphone audio only drives the live input meter.</small></div></div>
@@ -205,7 +209,6 @@ export default function InterviewDeviceSetup() {
       {micDevices.length > 1 && <label className="device-select">Microphone<select value={micId} disabled={micBusy} onChange={(event) => void changeMic(event.target.value)}>{micDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
       {micOn && <div className="mic-level" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}><span style={{ width: `${Math.round(level * 100)}%` }}/></div>}
     </div>
-    <div className="camera-preview" hidden={!cameraOn}><video ref={videoRef} autoPlay muted playsInline aria-label="Local camera preview"/><span>Preview only · not recorded or sent</span></div>
     {deviceNotice && <p className="device-error" role="alert">{deviceNotice}</p>}
   </section>;
 }
