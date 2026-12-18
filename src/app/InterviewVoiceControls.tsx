@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
+import { isTerminalSpeechError } from "./voiceLifecycle.mjs";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
 type RecognitionEvent = Event & { resultIndex: number; results: ArrayLike<RecognitionResult> };
@@ -73,7 +74,14 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
       instance.onerror = (event) => {
         setVoiceNotice(event.error === "not-allowed"
           ? "Microphone permission was denied. Allow microphone access or type your answer."
+          : event.error === "audio-capture"
+            ? "No usable microphone was found. Connect or select a microphone, then retry."
           : `Speech input stopped (${event.error}). You can retry or type your answer.`);
+        if (isTerminalSpeechError(event.error) && recognition.current === instance) {
+          recognition.current = null;
+          setListening(false);
+          instance.abort();
+        }
       };
       instance.onend = () => {
         if (recognition.current === instance) {
