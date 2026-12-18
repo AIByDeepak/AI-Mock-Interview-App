@@ -15,6 +15,7 @@ import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 class ResumeDocumentParserTest {
@@ -82,6 +83,19 @@ class ResumeDocumentParserTest {
         assertThatThrownBy(() -> parser.parse(file("resume.txt", "text/plain", " \n  ".getBytes(StandardCharsets.UTF_8))))
             .isInstanceOf(ResponseStatusException.class)
             .hasMessageContaining("No readable text");
+    }
+
+    @Test
+    void enforcesActualByteLimitWhenMultipartMetadataUnderreportsSize() throws Exception {
+        MultipartFile file = org.mockito.Mockito.mock(MultipartFile.class);
+        org.mockito.Mockito.when(file.isEmpty()).thenReturn(false);
+        org.mockito.Mockito.when(file.getSize()).thenReturn(1L);
+        org.mockito.Mockito.when(file.getOriginalFilename()).thenReturn("resume.txt");
+        org.mockito.Mockito.when(file.getBytes()).thenReturn(new byte[(int) ResumeDocumentParser.MAX_FILE_BYTES + 1]);
+
+        assertThatThrownBy(() -> parser.parse(file))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("5 MB");
     }
 
     @Test

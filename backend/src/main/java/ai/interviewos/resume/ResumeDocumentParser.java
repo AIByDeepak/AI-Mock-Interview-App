@@ -38,6 +38,10 @@ public class ResumeDocumentParser {
         String extension = extension(filename);
         try {
             byte[] bytes = file.getBytes();
+            // Do not rely only on metadata supplied by a MultipartFile implementation.
+            if (bytes.length > MAX_FILE_BYTES) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Resume files must be 5 MB or smaller.");
+            }
             String text = switch (extension) {
                 case "pdf" -> parsePdf(bytes);
                 case "docx" -> parseDocx(bytes);
