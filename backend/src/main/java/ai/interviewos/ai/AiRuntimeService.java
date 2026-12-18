@@ -14,6 +14,7 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -39,6 +40,7 @@ public class AiRuntimeService {
         String generate(AiProviderService.Provider provider, String key, String model, String system, String prompt);
     }
 
+    @Autowired
     public AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients,
                             @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") String globalApiKey,
                             AiRequestQuotaService quota, AiProviderCircuitBreaker circuitBreaker) {
