@@ -4,6 +4,7 @@ import { RefObject, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
 import { releaseMediaResources } from "./mediaCleanup.mjs";
 import { attachCameraPreview } from "./cameraPreview.mjs";
+import { resumeAudioContextWhileCurrent } from "./deviceSetupLifecycle.mjs";
 
 type DeviceOption = { deviceId: string; label: string };
 
@@ -102,7 +103,12 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
       micStream.current = stream;
       const context = new AudioContext();
       audioContext.current = context;
-      await context.resume();
+      const resumed = await resumeAudioContextWhileCurrent(context, stream, () => mounted.current && micStream.current === stream && audioContext.current === context);
+      if (!resumed) {
+        if (micStream.current === stream) micStream.current = null;
+        if (audioContext.current === context) audioContext.current = null;
+        return;
+      }
       const analyser = context.createAnalyser();
       analyser.fftSize = 512;
       context.createMediaStreamSource(stream).connect(analyser);
@@ -161,13 +167,18 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
       if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
       micStream.current = stream;
       const context = new AudioContext(); audioContext.current = context;
-      await context.resume();
+      const resumed = await resumeAudioContextWhileCurrent(context, stream, () => mounted.current && micStream.current === stream && audioContext.current === context);
+      if (!resumed) {
+        if (micStream.current === stream) micStream.current = null;
+        if (audioContext.current === context) audioContext.current = null;
+        return;
+      }
       const analyser = context.createAnalyser(); analyser.fftSize = 512; context.createMediaStreamSource(stream).connect(analyser);
       const samples = new Uint8Array(analyser.fftSize);
       const measure = () => { analyser.getByteTimeDomainData(samples); let sum = 0; for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; } setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4)); animationFrame.current = requestAnimationFrame(measure); };
       animationFrame.current = requestAnimationFrame(measure); setMicOn(true);
       stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) stopMic(); }, { once: true });
-    } catch (error) { stopMic(); if (mounted.current) setDeviceNotice(deviceError(error, "Microphone")); }
+    } catch (error) { if (mounted.current) { stopMic(); setDeviceNotice(deviceError(error, "Microphone")); } }
     finally { micRequest.current = false; if (mounted.current) setMicBusy(false); }
   }
 
