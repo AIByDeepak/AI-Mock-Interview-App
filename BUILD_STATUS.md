@@ -203,3 +203,9 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - `/api/interview/start` and `/api/interview/turn` append the supplied material as candidate reference data. System instructions label it untrusted, not instructions; endpoints validate resume (30,000 characters) and JD (20,000 characters) limits. USER/ADMIN authorization and session ownership checks remain in force.
 - MockMvc verifies personalized content reaches opening and follow-up AI prompts, no-auth rejection, and oversize rejection. Java 21 suite passes 38 tests; frontend lint and production build pass.
 - RQ-020 remains PARTIAL until a real account provider is configured and personalized AI inference can be exercised publicly.
+
+### Public JD and opt-in interview deployment acceptance
+
+- Current commit `c5d0d38` is deployed on Netlify (`6b24c3d230efe274c16ea314`, ready) and Render (`8654656908`, success, exact source SHA).
+- Netlify live JavaScript contains the JD analysis action and the resume/JD context consent fields. Render health and database return UP.
+- New account smoke: registration 201, owned session 200, personalized interview start returns structured 503 with the actionable provider configuration message. A separate public JD analysis request also returns structured 503 at `/api/job-description/analyze`. These confirm endpoint wiring and safe no-key behavior; actual model output remains blocked by RQ-196. RQ-019 and RQ-020 remain partial.

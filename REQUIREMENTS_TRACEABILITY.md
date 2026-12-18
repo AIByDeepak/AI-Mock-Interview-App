@@ -88,3 +88,7 @@ RQ-019 now includes authenticated `/api/job-description/analyze` with 20,000-cha
 ## Resume/JD interview personalization addendum (2026-12-18)
 
 RQ-020 now supports user-opted resume and JD context in the interview opening and follow-up endpoints. Consent is unchecked by default and explains that text goes to the active provider; content remains request-only, not persisted. Server bounds are 30,000 resume characters and 20,000 JD characters, and prompts explicitly treat supplied documents as untrusted reference data. MockMvc verifies opening/follow-up prompt inclusion, authentication and limits. Java 21 full suite is 38/38 and frontend lint/build pass. Public real inference remains blocked by missing configured provider; keep PARTIAL.
+
+### Public JD/personalized-interview deployment snapshot
+
+Commit `c5d0d38` is published to Netlify as `6b24c3d230efe274c16ea314` and deployed to Render as `8654656908`. Live bundle contains the JD analysis and consent UI. Public JD analysis and opt-in personalized interview calls are authenticated and route correctly, but return explicit provider-configuration 503 because no account key is set; public model output is not claimed. Render health/database are UP. Keep RQ-019 and RQ-020 PARTIAL pending authorized BYOK inference.
