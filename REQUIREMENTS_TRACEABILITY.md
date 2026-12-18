@@ -84,3 +84,7 @@ RQ-018 deployment acceptance: Netlify `6b24b72f775c24a532ddf425` and Render `865
 ## Job description analysis addendum (2026-12-18)
 
 RQ-019 now includes authenticated `/api/job-description/analyze` with 20,000-character validation and account-selected `AiRuntimeService` routing. Its system prompt explicitly treats JD text as untrusted source data and avoids fabricating qualifications or company facts. Resume Studio separates JD analysis from resume optimization. MockMvc tests cover owner/provider routing, the prompt boundary, blank and oversized rejection. The full Java 21 suite passes 36/36 and frontend lint/build pass. Public AI output remains unverified until RQ-196 is resolved through direct BYOK configuration; keep RQ-019 PARTIAL.
+
+## Resume/JD interview personalization addendum (2026-12-18)
+
+RQ-020 now supports user-opted resume and JD context in the interview opening and follow-up endpoints. Consent is unchecked by default and explains that text goes to the active provider; content remains request-only, not persisted. Server bounds are 30,000 resume characters and 20,000 JD characters, and prompts explicitly treat supplied documents as untrusted reference data. MockMvc verifies opening/follow-up prompt inclusion, authentication and limits. Java 21 full suite is 38/38 and frontend lint/build pass. Public real inference remains blocked by missing configured provider; keep PARTIAL.

@@ -69,6 +69,58 @@ class InterviewStartAuthorizationTest {
     }
 
     @Test
+    void openingQuestionReceivesOptInResumeAndJobDescriptionAsUntrustedContext() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering");
+        when(strategy.openingPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn("Ask an opening question");
+        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("How did you use Spring Boot?");
+        mvc.perform(post("/api/interview/start")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"sessionId":"%s","mode":"Backend Engineering","role":"Backend Engineer","resumeContext":"Used Java and Spring","jobDescription":"Requires Spring Boot"}
+                    """.formatted(session)))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/interview/start")
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"sessionId":"%s","mode":"Backend Engineering","role":"Backend Engineer","resumeContext":"Used Java and Spring","jobDescription":"Requires Spring Boot"}
+                    """.formatted(session)))
+            .andExpect(status().isOk());
+        verify(ai).generate(eq(owner), contains("untrusted data"), contains("CANDIDATE-PROVIDED RESUME"));
+    }
+
+    @Test
+    void followUpQuestionReceivesCareerContextAndRejectsOversizedContext() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering");
+        when(jdbc.queryForList(eq("SELECT speaker,content FROM (SELECT turn_index,speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 12) recent ORDER BY turn_index"), eq(session)))
+            .thenReturn(java.util.List.of());
+        when(strategy.followUpPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn("Ask a grounded follow-up");
+        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("Tell me more about that work.");
+        mvc.perform(post("/api/interview/turn")
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"sessionId":"%s","mode":"Backend Engineering","answer":"I built an API","resumeContext":"Java API engineer","jobDescription":"Build secure APIs"}
+                    """.formatted(session)))
+            .andExpect(status().isOk());
+        verify(ai).generate(eq(owner), contains("untrusted data"), contains("CANDIDATE-PROVIDED JOB DESCRIPTION"));
+        mvc.perform(post("/api/interview/turn")
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"mode\":\"Backend Engineering\",\"answer\":\"x\",\"resumeContext\":\"" + "x".repeat(30001) + "\"}"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void userCannotStartAnInterviewOwnedByAnotherAccount() throws Exception {
         UUID owner = UUID.randomUUID();
         UUID someoneElsesSession = UUID.randomUUID();

@@ -196,3 +196,10 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Resume Studio now provides a dedicated job-description analysis action/result area separate from resume optimization. Security requires USER or ADMIN authority.
 - MockMvc tests cover provider routing, prompt boundary, blank input and oversized input. Java 21 Maven suite passes 36 tests with no failures/errors; frontend lint and production build including TypeScript pass.
 - Requirement RQ-019 remains PARTIAL until successful production inference is verified with a configured provider key; deployment and public no-key response checks are pending.
+
+## Opt-in resume/JD interview personalization (2026-12-18)
+
+- Resume Studio now has an unchecked-by-default consent control. When enabled, bounded resume and job-description text is sent over the authenticated start/follow-up calls to the account's active AI provider; it is not saved in the session database.
+- `/api/interview/start` and `/api/interview/turn` append the supplied material as candidate reference data. System instructions label it untrusted, not instructions; endpoints validate resume (30,000 characters) and JD (20,000 characters) limits. USER/ADMIN authorization and session ownership checks remain in force.
+- MockMvc verifies personalized content reaches opening and follow-up AI prompts, no-auth rejection, and oversize rejection. Java 21 suite passes 38 tests; frontend lint and production build pass.
+- RQ-020 remains PARTIAL until a real account provider is configured and personalized AI inference can be exercised publicly.
