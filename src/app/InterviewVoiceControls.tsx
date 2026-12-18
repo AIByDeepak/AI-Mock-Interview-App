@@ -35,6 +35,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
   const [speakReplies, setSpeakReplies] = useState(false);
   const [language, setLanguage] = useState("en-US");
   const [voiceNotice, setVoiceNotice] = useState("");
+  const [speechAvailable, setSpeechAvailable] = useState(false);
   const recognition = useRef<BrowserRecognition | null>(null);
 
   function stopListening() {
@@ -101,13 +102,19 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
   }
 
   useEffect(() => {
-    if (!canSpeak || !speakReplies || !reply.trim() || !("speechSynthesis" in window)) return;
+    if (!canSpeak || !speechAvailable || !speakReplies || !reply.trim()) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(reply);
     utterance.lang = language;
+    utterance.onerror = () => setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
     window.speechSynthesis.speak(utterance);
     return () => window.speechSynthesis.cancel();
-  }, [canSpeak, language, reply, speakReplies]);
+  }, [canSpeak, language, reply, speakReplies, speechAvailable]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => setSpeechAvailable("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined"), 0);
+    return () => window.clearTimeout(handle);
+  }, []);
 
   useEffect(() => () => {
     const current = recognition.current;
@@ -126,10 +133,11 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
     <button type="button" className={`device-toggle ${listening ? "device-active" : ""}`} aria-pressed={listening} onClick={listening ? stopListening : startListening}>
       {listening ? <MicOff size={15}/> : <Mic size={15}/>} {listening ? "Stop listening" : "Answer by voice"}
     </button>
-    <button type="button" className={`device-toggle ${speakReplies ? "device-active" : ""}`} aria-pressed={speakReplies} disabled={!canSpeak} title={!canSpeak ? "Configure an AI provider to enable spoken interviewer replies" : undefined} onClick={() => setSpeakReplies((value) => !value)}>
+    <button type="button" className={`device-toggle ${speakReplies ? "device-active" : ""}`} aria-pressed={speakReplies} disabled={!canSpeak || !speechAvailable} title={!canSpeak ? "Configure an AI provider to enable spoken interviewer replies" : !speechAvailable ? "Spoken replies are not supported in this browser" : undefined} onClick={() => { setVoiceNotice(""); setSpeakReplies((value) => !value); }}>
       {speakReplies ? <VolumeX size={15}/> : <Volume2 size={15}/>} {speakReplies ? "Voice replies on" : "Hear interviewer"}
     </button>
     <small className="voice-privacy">Speech recognition may be processed by your browser provider. Audio is not uploaded to or stored by InterviewOS.</small>
+    {!speechAvailable && <small className="voice-privacy">Spoken replies are not supported in this browser; interviewer text remains available.</small>}
     {voiceNotice && <p className="device-error" role="status">{voiceNotice}</p>}
   </div>;
 }
