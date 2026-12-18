@@ -98,7 +98,7 @@ public class AiProviderService {
             JsonNode result;
             if (provider.family().equals("gemini")) {
                 result = http.get().uri(provider.baseUrl() + provider.modelsPath()).header("x-goog-api-key", apiKey).retrieve().body(JsonNode.class);
-                return values(result, "models", "name");
+                return geminiChatModelIds(result);
             }
             RestClient.RequestHeadersSpec<?> request = http.get().uri(provider.baseUrl() + provider.modelsPath());
             if (provider.family().equals("anthropic")) {
@@ -156,6 +156,27 @@ public class AiProviderService {
         List<String> values = new java.util.ArrayList<>();
         root.path(arrayName).forEach(item -> { String value = item.path(valueName).asText(""); if (!value.isBlank() && values.size() < 100) values.add(value); });
         return List.copyOf(values);
+    }
+
+    static List<String> geminiChatModelIds(JsonNode root) {
+        if (root == null || !root.path("models").isArray()) return List.of();
+        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+        root.path("models").forEach(item -> {
+            JsonNode methods = item.path("supportedGenerationMethods");
+            if (!methods.isArray()) return;
+            boolean supportsChatGeneration = false;
+            for (JsonNode method : methods) {
+                if ("generateContent".equals(method.asText())) {
+                    supportsChatGeneration = true;
+                    break;
+                }
+            }
+            if (!supportsChatGeneration) return;
+            String id = item.path("name").asText("");
+            if (id.startsWith("models/")) id = id.substring("models/".length());
+            if (!id.isBlank() && id.length() <= 160 && ids.size() < 100) ids.add(id);
+        });
+        return List.copyOf(ids);
     }
 
     private static void validateModel(String model) {

@@ -12,11 +12,25 @@ import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.server.ResponseStatusException;
 
 class AiProviderCircuitBreakerTest {
+    @Test
+    void springCanConstructTheProductionCircuitBreakerBean() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance());
+            context.register(AiProviderCircuitBreaker.class);
+            context.refresh();
+
+            AiProviderCircuitBreaker breaker = context.getBean(AiProviderCircuitBreaker.class);
+            assertEquals("ready", breaker.execute("anthropic", () -> "ready"));
+        }
+    }
+
     @Test
     void masksTimeoutDetailsAndShortCircuitsProviderAfterThreshold() {
         String privateDetail = "timed out while sending api-key-secret and interview prompt";
