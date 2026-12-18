@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import { cancelSpeechOutput, isExpectedSpeechCancellation, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
 import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
+import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
+import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
 type RecognitionEvent = Event & { resultIndex: number; results: ArrayLike<RecognitionResult> };
@@ -29,25 +31,104 @@ type Props = {
   canSpeak: boolean;
   reply: string;
   onTranscript: (text: string) => void;
+  accessToken?: string;
+  sessionId?: string;
+  onVoiceSubmit?: (transcript: string) => Promise<string | void>;
+  onVoiceStateChange?: (state: "idle" | "listening" | "thinking" | "speaking") => void;
 };
 
-export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }: Props) {
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
+
+export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, accessToken = "", sessionId = "", onVoiceSubmit, onVoiceStateChange }: Props) {
   const [listening, setListening] = useState(false);
+  const [inputMode, setInputMode] = useState<"browser" | "cloud">("browser");
+  const [cloudRecording, setCloudRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [autoConversation, setAutoConversation] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
   const [language, setLanguage] = useState("en-US");
   const [voiceNotice, setVoiceNotice] = useState("");
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const recognition = useRef<BrowserRecognition | null>(null);
   const lastSpokenReply = useRef("");
+  const recorder = useRef<MediaRecorder | null>(null);
+  const microphoneStream = useRef<MediaStream | null>(null);
+  const audioChunks = useRef<Blob[]>([]);
+  const autoConversationRef = useRef(false);
+  const voiceTurnRef = useRef(onVoiceSubmit);
+  const stateCallbackRef = useRef(onVoiceStateChange);
+  const autoReplyPending = useRef(false);
+  const speakRepliesRef = useRef(speakReplies);
+  const languageRef = useRef(language);
+  const replyRef = useRef(reply);
+  const onTranscriptRef = useRef(onTranscript);
+  const startListeningRef = useRef<() => void>(() => {});
+  const submitVoiceTurnRef = useRef<(transcript: string) => Promise<void>>(async () => {});
+  const setVoiceState = useCallback((state: "idle" | "listening" | "thinking" | "speaking") => {
+    stateCallbackRef.current?.(state);
+  }, []);
 
-  function stopListening() {
+  function speakAutoReply(text: string) {
+    return new Promise<void>((resolve) => {
+      if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") { resolve(); return; }
+      cancelSpeechOutput(window.speechSynthesis);
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = localeForVoiceLanguage(languageRef.current);
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      window.speechSynthesis.speak(utterance);
+    });
+  }
+
+  const submitVoiceTurn = useCallback(async (transcript: string) => {
+    autoReplyPending.current = autoConversationRef.current;
     const current = recognition.current;
     recognition.current = null;
     releaseSpeechRecognition(current, "stop");
     setListening(false);
+    setVoiceState("thinking");
+    try {
+      const interviewerReply = await voiceTurnRef.current?.(transcript);
+      if (typeof interviewerReply === "string" && interviewerReply.trim() && speakRepliesRef.current) {
+        lastSpokenReply.current = interviewerReply;
+        setVoiceState("speaking");
+        await speakAutoReply(interviewerReply);
+      }
+    } catch {
+      autoReplyPending.current = false;
+      setVoiceNotice("Could not continue the voice interview. Review your answer and use Send response to retry.");
+      autoConversationRef.current = false;
+      setAutoConversation(false);
+      setVoiceState("idle");
+      return;
+    }
+    autoReplyPending.current = false;
+    if (autoConversationRef.current) {
+      setVoiceState("listening");
+      window.setTimeout(() => { if (autoConversationRef.current) startListeningRef.current(); }, 150);
+    } else setVoiceState("idle");
+  }, [setVoiceState]);
+
+  const silenceSubmitter = useRef<ReturnType<typeof createVoiceSilenceSubmitter> | null>(null);
+
+  useEffect(() => {
+    const submitter = createVoiceSilenceSubmitter({ onSilence: (transcript: string) => submitVoiceTurnRef.current(transcript) });
+    silenceSubmitter.current = submitter;
+    return () => { submitter.cancel(); silenceSubmitter.current = null; };
+  }, []);
+
+  function stopListening() {
+    autoConversationRef.current = false;
+    setAutoConversation(false);
+    silenceSubmitter.current?.cancel();
+    const current = recognition.current;
+    recognition.current = null;
+    releaseSpeechRecognition(current, "stop");
+    setListening(false);
+    setVoiceState("idle");
   }
 
-  function startListening() {
+  const startListening = useCallback(() => {
     if (recognition.current) return;
     const browser = window as SpeechWindow;
     const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
@@ -67,7 +148,10 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
           .map((result) => result[0]?.transcript.trim() ?? "")
           .filter(Boolean)
           .join(" ");
-        if (transcript) onTranscript(transcript);
+        if (transcript) onTranscriptRef.current(transcript);
+        if (transcript && autoConversationRef.current) {
+          silenceSubmitter.current?.add(transcript);
+        }
       };
       instance.onerror = (event) => {
         setVoiceNotice(event.error === "not-allowed"
@@ -76,8 +160,12 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
             ? "No usable microphone was found. Connect or select a microphone, then retry."
           : `Speech input stopped (${event.error}). You can retry or type your answer.`);
         if (recognition.current === instance) {
+          autoConversationRef.current = false;
+          setAutoConversation(false);
+          silenceSubmitter.current?.cancel();
           recognition.current = null;
           setListening(false);
+          setVoiceState("idle");
           releaseSpeechRecognition(instance, "abort");
         }
       };
@@ -85,25 +173,125 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
         if (recognition.current === instance) {
           recognition.current = null;
           setListening(false);
+          if (autoConversationRef.current) {
+            setVoiceState("listening");
+            window.setTimeout(() => { if (autoConversationRef.current) startListeningRef.current(); }, 150);
+          } else setVoiceState("idle");
         }
       };
       recognition.current = instance;
       setVoiceNotice("");
       instance.start();
       if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
-      lastSpokenReply.current = reply;
+      lastSpokenReply.current = replyRef.current;
       setListening(true);
+      setVoiceState("listening");
     } catch {
       const current = recognition.current;
       recognition.current = null;
       releaseSpeechRecognition(current, "abort");
       setListening(false);
+      setVoiceState("idle");
       setVoiceNotice("Could not start speech input. Check microphone permission or type your answer.");
+    }
+  }, [language, setVoiceState]);
+
+  async function startCloudRecording() {
+    if (!accessToken || !sessionId) {
+      setVoiceNotice("Sign in and start a saved interview before using cloud transcription.");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceNotice("Cloud recording is not supported in this browser. Switch to browser speech input or type your answer.");
+      return;
+    }
+    try {
+      stopListening();
+      if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      microphoneStream.current = stream;
+      const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+      const instance = preferredType ? new MediaRecorder(stream, { mimeType: preferredType }) : new MediaRecorder(stream);
+      audioChunks.current = [];
+      instance.ondataavailable = (event) => {
+        if (!event.data.size) return;
+        const capturedBytes = audioChunks.current.reduce((total, chunk) => total + chunk.size, 0);
+        if (capturedBytes + event.data.size > MAX_CLOUD_AUDIO_BYTES) {
+          setVoiceNotice("Recording reached the 25 MB limit and was stopped. The captured portion is ready to transcribe.");
+          if (instance.state === "recording") instance.stop();
+          return;
+        }
+        audioChunks.current.push(event.data);
+      };
+      instance.onerror = () => {
+        setVoiceNotice("Audio recording stopped unexpectedly. Check microphone access or switch to browser speech input.");
+        microphoneStream.current?.getTracks().forEach((track) => track.stop());
+        microphoneStream.current = null;
+        recorder.current = null;
+        setCloudRecording(false);
+      };
+      instance.onstop = async () => {
+        const chunks = audioChunks.current;
+        audioChunks.current = [];
+        microphoneStream.current?.getTracks().forEach((track) => track.stop());
+        microphoneStream.current = null;
+        recorder.current = null;
+        setCloudRecording(false);
+        const blob = new Blob(chunks, { type: instance.mimeType || "audio/webm" });
+        const extension = blob.type.includes("mp4") ? "m4a" : "webm";
+        const file = new File([blob], `answer.${extension}`, { type: blob.type });
+        if (!file.size) { setVoiceNotice("No audio was captured. Try recording again."); return; }
+        setTranscribing(true);
+        setVoiceNotice("Transcribing with your active OpenAI or Groq provider…");
+        try {
+          const transcript = await transcribeCloudAudio({ apiBase: API_BASE, accessToken, sessionId, audio: file });
+          onTranscript(transcript);
+          setVoiceNotice("Transcript added to your answer. Review it before submitting.");
+        } catch (error) {
+          setVoiceNotice(error instanceof Error ? error.message : "Cloud transcription failed. Try browser speech input.");
+        } finally { setTranscribing(false); }
+      };
+      recorder.current = instance;
+      instance.start();
+      setVoiceNotice("Recording locally. Stop when finished to send audio for cloud transcription.");
+      setCloudRecording(true);
+    } catch (error) {
+      microphoneStream.current?.getTracks().forEach((track) => track.stop());
+      microphoneStream.current = null;
+      recorder.current = null;
+      setCloudRecording(false);
+      setVoiceNotice(error instanceof DOMException && error.name === "NotAllowedError"
+        ? "Microphone permission was denied. Allow access or switch to browser speech input."
+        : "Could not start recording. Check microphone availability or switch to browser speech input.");
     }
   }
 
+  function stopCloudRecording() {
+    if (recorder.current?.state === "recording") recorder.current.stop();
+  }
+
+  function toggleAutoConversation() {
+    const enabled = !autoConversationRef.current;
+    autoConversationRef.current = enabled;
+    setAutoConversation(enabled);
+    silenceSubmitter.current?.cancel();
+    if (enabled) startListening();
+    else { stopListening(); setVoiceState("idle"); }
+  }
+
   useEffect(() => {
-    if (listening) {
+    voiceTurnRef.current = onVoiceSubmit;
+    stateCallbackRef.current = onVoiceStateChange;
+    speakRepliesRef.current = speakReplies;
+    languageRef.current = language;
+    replyRef.current = reply;
+    onTranscriptRef.current = onTranscript;
+    startListeningRef.current = startListening;
+    submitVoiceTurnRef.current = submitVoiceTurn;
+  }, [language, onTranscript, onVoiceStateChange, onVoiceSubmit, reply, speakReplies, startListening, submitVoiceTurn]);
+
+  useEffect(() => {
+    if (listening || cloudRecording || autoReplyPending.current) {
       if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
       lastSpokenReply.current = reply;
       return;
@@ -117,7 +305,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
     };
     window.speechSynthesis.speak(utterance);
     return () => { cancelSpeechOutput(window.speechSynthesis); };
-  }, [canSpeak, language, listening, reply, speakReplies, speechAvailable]);
+  }, [canSpeak, cloudRecording, language, listening, reply, speakReplies, speechAvailable]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => setSpeechAvailable("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined"), 0);
@@ -125,9 +313,19 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
   }, []);
 
   useEffect(() => () => {
+    autoConversationRef.current = false;
+    silenceSubmitter.current?.cancel();
     const current = recognition.current;
     recognition.current = null;
     releaseSpeechRecognition(current, "abort");
+    if (recorder.current?.state === "recording") {
+      recorder.current.onstop = null;
+      recorder.current.onerror = null;
+      recorder.current.stop();
+    }
+    recorder.current = null;
+    microphoneStream.current?.getTracks().forEach((track) => track.stop());
+    microphoneStream.current = null;
     if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
   }, []);
 
@@ -137,13 +335,25 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
         {VOICE_LANGUAGE_OPTIONS.map((option) => <option key={option.locale} value={option.locale}>{option.label}</option>)}
       </select>
     </label>
-    <button type="button" className={`device-toggle ${listening ? "device-active" : ""}`} aria-pressed={listening} onClick={listening ? stopListening : startListening}>
-      {listening ? <MicOff size={15}/> : <Mic size={15}/>} {listening ? "Stop listening" : "Answer by voice"}
+    <label className="voice-language">Speech input mode
+      <select value={inputMode} onChange={(event) => { if (cloudRecording) stopCloudRecording(); if (listening) stopListening(); autoConversationRef.current = false; setAutoConversation(false); setVoiceState("idle"); setInputMode(event.target.value as "browser" | "cloud"); setVoiceNotice(""); }}>
+        <option value="browser">Browser speech (no audio upload)</option>
+        <option value="cloud">Cloud transcription (OpenAI / Groq)</option>
+      </select>
+    </label>
+    <button type="button" className={`device-toggle ${autoConversation ? "device-active" : ""}`} aria-pressed={autoConversation} disabled={!onVoiceSubmit || inputMode !== "browser" || !speechAvailable} title={!onVoiceSubmit ? "Automatic voice turns need an interview submit handler" : inputMode !== "browser" ? "Automatic turns currently use browser speech input" : undefined} onClick={toggleAutoConversation}>
+      {autoConversation ? "End hands-free interview" : "Start hands-free interview"}
     </button>
+    {inputMode === "browser" ? <button type="button" className={`device-toggle ${listening ? "device-active" : ""}`} aria-pressed={listening} onClick={listening ? stopListening : startListening}>
+      {listening ? <MicOff size={15}/> : <Mic size={15}/>} {listening ? "Stop listening" : "Answer by voice"}
+    </button> : <button type="button" className={`device-toggle ${cloudRecording ? "device-active" : ""}`} aria-pressed={cloudRecording} aria-busy={transcribing} disabled={transcribing || (!accessToken || !sessionId)} onClick={cloudRecording ? stopCloudRecording : () => void startCloudRecording()}>
+      {cloudRecording ? <MicOff size={15}/> : <Mic size={15}/>} {transcribing ? "Transcribing…" : cloudRecording ? "Stop and transcribe" : "Record for cloud transcription"}
+    </button>}
     <button type="button" className={`device-toggle ${speakReplies ? "device-active" : ""}`} aria-pressed={speakReplies} disabled={!canSpeak || !speechAvailable} title={!canSpeak ? "Configure an AI provider to enable spoken interviewer replies" : !speechAvailable ? "Spoken replies are not supported in this browser" : undefined} onClick={() => { setVoiceNotice(""); setSpeakReplies((value) => !value); }}>
       {speakReplies ? <VolumeX size={15}/> : <Volume2 size={15}/>} {speakReplies ? "Voice replies on" : "Hear interviewer"}
     </button>
-    <small className="voice-privacy">Speech recognition may be processed by your browser provider. Audio is not uploaded to or stored by InterviewOS.</small>
+    {inputMode === "browser" ? <small className="voice-privacy">Speech recognition may be processed by your browser provider. Audio is not uploaded to or stored by InterviewOS.</small> : <small className="voice-privacy">Cloud mode records in your browser, then sends the audio to your active OpenAI or Groq provider (maximum 25 MB). InterviewOS does not store the audio; review the transcript before submitting.</small>}
+    {inputMode === "cloud" && (!accessToken || !sessionId) && <small className="voice-privacy" role="status">Sign in and start a saved interview to enable cloud transcription.</small>}
     {!speechAvailable && <small className="voice-privacy">Spoken replies are not supported in this browser; interviewer text remains available.</small>}
     {voiceNotice && <p className="device-error" role="status">{voiceNotice}</p>}
   </div>;
