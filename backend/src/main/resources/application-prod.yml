@@ -2,3 +2,10 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+server:
+  tomcat:
+    threads:
+      max: 16
+      min-spare: 2
+    max-connections: 64
+    accept-count: 32
