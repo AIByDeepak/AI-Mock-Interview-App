@@ -1,0 +1,106 @@
+package ai.interviewos.voice;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+
+import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jwt.SignedJWT;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class LiveKitVoiceTokenServiceTest {
+    private static final String API_KEY = "test-api-key";
+    private static final String API_SECRET = "test_livekit_secret_0123456789abcdef";
+    private static final String SERVER_URL = "wss://voice.example.test";
+
+    @Mock JdbcTemplate jdbc;
+    private UUID ownerId;
+    private UUID sessionId;
+
+    @BeforeEach
+    void setUp() {
+        ownerId = UUID.randomUUID();
+        sessionId = UUID.randomUUID();
+    }
+
+    @Test
+    void issuesShortLivedSignedRoomJoinTokenForOwnedSessionOnly() throws Exception {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class),
+            eq(sessionId),
+            eq(ownerId)
+        )).thenReturn(1);
+
+        Map<String, Object> response = service(SERVER_URL, API_KEY, API_SECRET).issueJoinToken(ownerId, sessionId);
+        String token = (String) response.get("participantToken");
+        SignedJWT jwt = SignedJWT.parse(token);
+        assertEquals(true, jwt.verify(new MACVerifier(API_SECRET.getBytes(StandardCharsets.UTF_8))));
+        Map<String, Object> claims = jwt.getJWTClaimsSet().getClaims();
+        Map<String, Object> grant = (Map<String, Object>) claims.get("video");
+        String expectedRoom = "interviewos-" + sessionId.toString().replace("-", "");
+
+        assertEquals(SERVER_URL, response.get("serverUrl"));
+        assertEquals(expectedRoom, response.get("roomName"));
+        assertEquals(expectedRoom, grant.get("room"));
+        assertEquals(Boolean.TRUE, grant.get("roomJoin"));
+        assertEquals("candidate-" + ownerId, claims.get("sub"));
+        long secondsUntilExpiry = jwt.getJWTClaimsSet().getExpirationTime().toInstant().getEpochSecond() - Instant.now().getEpochSecond();
+        org.junit.jupiter.api.Assertions.assertTrue(secondsUntilExpiry >= 590 && secondsUntilExpiry <= 600);
+        assertEquals(600L, response.get("expiresInSeconds"));
+        assertNotNull(claims.get("iss"));
+    }
+
+    @Test
+    void foreignSessionIsNotFoundAndDoesNotIssueToken() {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class),
+            eq(sessionId),
+            eq(ownerId)
+        )).thenReturn(0);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service(SERVER_URL, API_KEY, API_SECRET).issueJoinToken(ownerId, sessionId));
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+    }
+
+    @Test
+    void missingLiveKitApiKeyOrSecretFailsClosedWith503() {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class),
+            eq(sessionId),
+            eq(ownerId)
+        )).thenReturn(1);
+
+        for (LiveKitVoiceTokenService service : new LiveKitVoiceTokenService[] {
+            service(SERVER_URL, "", API_SECRET),
+            service(SERVER_URL, API_KEY, " "),
+            service("", API_KEY, API_SECRET)
+        }) {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.issueJoinToken(ownerId, sessionId));
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+        }
+    }
+
+    private LiveKitVoiceTokenService service(String url, String key, String secret) {
+        return new LiveKitVoiceTokenService(jdbc, url, key, secret);
+    }
+}

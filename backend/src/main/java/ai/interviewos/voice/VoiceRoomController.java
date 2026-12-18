@@ -1,0 +1,27 @@
+package ai.interviewos.voice;
+
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/voice/sessions")
+public class VoiceRoomController {
+    private final LiveKitVoiceTokenService tokens;
+
+    public VoiceRoomController(LiveKitVoiceTokenService tokens) {
+        this.tokens = tokens;
+    }
+
+    @PostMapping("/{sessionId}/token")
+    public Map<String, Object> createJoinToken(@PathVariable UUID sessionId, @AuthenticationPrincipal Jwt jwt) {
+        UUID ownerId = UUID.fromString(jwt.getSubject());
+        return tokens.issueJoinToken(ownerId, sessionId);
+    }
+}
