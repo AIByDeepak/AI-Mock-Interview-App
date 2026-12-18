@@ -60,6 +60,7 @@ public class AiProviderCircuitBreaker {
                 current.probeInProgress = false;
                 if (current.failures >= failureThreshold) current.openUntil = clock.instant().plus(openDuration);
             }
+            if (AiProviderErrors.isSanitized(failure)) throw failure;
             throw AiProviderErrors.sanitized(provider, failure);
         }
     }

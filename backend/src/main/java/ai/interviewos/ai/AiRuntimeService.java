@@ -11,6 +11,7 @@ import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
@@ -78,14 +79,18 @@ public class AiRuntimeService {
                 .header(HttpHeaders.CONTENT_TYPE, "application/json")
                 .body(Map.of("model", model, "max_tokens", 1200, "system", system,
                     "messages", new Object[]{Map.of("role", "user", "content", prompt)}))
-                .retrieve().body(JsonNode.class);
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, clientResponse) -> {
+                    throw AiProviderErrors.sanitized(provider.id(), clientResponse.getStatusCode().value());
+                })
+                .body(JsonNode.class);
             JsonNode content = response == null ? null : response.path("content").path(0).path("text");
             if (content == null || content.isMissingNode() || content.asText().isBlank()) throw new IllegalStateException("Provider returned an empty response");
             return content.asText();
         } catch (org.springframework.web.client.RestClientResponseException exception) {
             throw AiProviderErrors.sanitized(provider.id(), exception.getStatusCode().value());
         } catch (ResponseStatusException exception) {
-            throw AiProviderErrors.sanitized(provider.id(), exception);
+            throw exception;
         } catch (Exception exception) {
             throw AiProviderErrors.sanitized(provider.id(), 502);
         }
