@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { isTerminalSpeechError } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
 import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
@@ -38,16 +38,12 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
   const [voiceNotice, setVoiceNotice] = useState("");
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const recognition = useRef<BrowserRecognition | null>(null);
+  const lastSpokenReply = useRef("");
 
   function stopListening() {
     const current = recognition.current;
     recognition.current = null;
-    if (current) {
-      current.onresult = null;
-      current.onerror = null;
-      current.onend = null;
-      current.stop();
-    }
+    releaseSpeechRecognition(current, "stop");
     setListening(false);
   }
 
@@ -79,10 +75,10 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
           : event.error === "audio-capture"
             ? "No usable microphone was found. Connect or select a microphone, then retry."
           : `Speech input stopped (${event.error}). You can retry or type your answer.`);
-        if (isTerminalSpeechError(event.error) && recognition.current === instance) {
+        if (recognition.current === instance) {
           recognition.current = null;
           setListening(false);
-          instance.abort();
+          releaseSpeechRecognition(instance, "abort");
         }
       };
       instance.onend = () => {
@@ -94,23 +90,32 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
       recognition.current = instance;
       setVoiceNotice("");
       instance.start();
+      if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+      lastSpokenReply.current = reply;
       setListening(true);
     } catch {
+      const current = recognition.current;
       recognition.current = null;
+      releaseSpeechRecognition(current, "abort");
       setListening(false);
       setVoiceNotice("Could not start speech input. Check microphone permission or type your answer.");
     }
   }
 
   useEffect(() => {
-    if (!canSpeak || !speechAvailable || !speakReplies || !reply.trim()) return;
-    window.speechSynthesis.cancel();
+    if (listening) {
+      if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+      lastSpokenReply.current = reply;
+      return;
+    }
+    if (!canSpeak || !speechAvailable || !speakReplies || !reply.trim() || lastSpokenReply.current === reply) return;
+    lastSpokenReply.current = reply;
     const utterance = new SpeechSynthesisUtterance(reply);
     utterance.lang = localeForVoiceLanguage(language);
     utterance.onerror = () => setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
     window.speechSynthesis.speak(utterance);
-    return () => window.speechSynthesis.cancel();
-  }, [canSpeak, language, reply, speakReplies, speechAvailable]);
+    return () => { cancelSpeechOutput(window.speechSynthesis); };
+  }, [canSpeak, language, listening, reply, speakReplies, speechAvailable]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => setSpeechAvailable("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined"), 0);
@@ -120,8 +125,8 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
   useEffect(() => () => {
     const current = recognition.current;
     recognition.current = null;
-    if (current) current.abort();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    releaseSpeechRecognition(current, "abort");
+    if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
   }, []);
 
   return <div className="voice-controls" aria-label="Voice interview controls">
