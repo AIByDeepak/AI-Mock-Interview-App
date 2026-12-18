@@ -144,12 +144,23 @@ class InterviewStartAuthorizationTest {
 
     @Test
     void monitoringEndpointsAreNotPublicAndRequireAdministratorRole() throws Exception {
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/actuator/prometheus"))
-            .andExpect(status().isUnauthorized());
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/actuator/prometheus")
-                .with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()).claim("roles", java.util.List.of("ROLE_USER")))
-                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
-            .andExpect(status().isForbidden());
+        for (String path : java.util.List.of("/actuator/prometheus", "/actuator/metrics", "/actuator/info")) {
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                .andExpect(status().isUnauthorized());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                    .with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                        .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+                .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void readinessAndLivenessArePublicForContainerProbes() throws Exception {
+        for (String path : java.util.List.of("/actuator/health", "/actuator/health/readiness", "/actuator/health/liveness")) {
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                // @WebMvcTest intentionally excludes Actuator handlers; 404 proves the request passed security.
+                .andExpect(status().isNotFound());
+        }
     }
 
     @Test
