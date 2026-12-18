@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
+import { releaseMediaResources } from "./mediaCleanup.mjs";
 
 type DeviceOption = { deviceId: string; label: string };
 
@@ -50,19 +51,19 @@ export default function InterviewDeviceSetup() {
   function stopCamera() {
     const stream = cameraStream.current;
     cameraStream.current = null;
-    stream?.getTracks().forEach((track) => track.stop());
+    releaseMediaResources({ stream, audioContext: null, animationFrame: null });
     if (videoRef.current) videoRef.current.srcObject = null;
     setCameraOn(false);
   }
 
   function stopMic() {
-    if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+    const frame = animationFrame.current;
     animationFrame.current = null;
     const stream = micStream.current;
     micStream.current = null;
-    stream?.getTracks().forEach((track) => track.stop());
-    void audioContext.current?.close();
+    const context = audioContext.current;
     audioContext.current = null;
+    void releaseMediaResources({ stream, audioContext: context, animationFrame: frame });
     setMicOn(false);
     setLevel(0);
   }
@@ -160,7 +161,7 @@ export default function InterviewDeviceSetup() {
       const measure = () => { analyser.getByteTimeDomainData(samples); let sum = 0; for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; } setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4)); animationFrame.current = requestAnimationFrame(measure); };
       animationFrame.current = requestAnimationFrame(measure); setMicOn(true);
       stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) stopMic(); }, { once: true });
-    } catch (error) { micStream.current?.getTracks().forEach((track) => track.stop()); micStream.current = null; if (mounted.current) setDeviceNotice(deviceError(error, "Microphone")); }
+    } catch (error) { stopMic(); if (mounted.current) setDeviceNotice(deviceError(error, "Microphone")); }
     finally { micRequest.current = false; }
   }
 
@@ -174,10 +175,10 @@ export default function InterviewDeviceSetup() {
       navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
       const camera = cameraStream.current; cameraStream.current = null;
       const microphone = micStream.current; micStream.current = null;
-      camera?.getTracks().forEach((track) => track.stop());
-      microphone?.getTracks().forEach((track) => track.stop());
-      if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
-      void audioContext.current?.close();
+      const frame = animationFrame.current; animationFrame.current = null;
+      const context = audioContext.current; audioContext.current = null;
+      releaseMediaResources({ stream: camera, audioContext: null, animationFrame: null });
+      void releaseMediaResources({ stream: microphone, audioContext: context, animationFrame: frame });
     };
     // Device references are owned by this component; cleanup must run only when the room leaves.
   }, []);
