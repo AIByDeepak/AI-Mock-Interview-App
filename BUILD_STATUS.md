@@ -185,3 +185,7 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 - Uploads are limited to 5 MB (6 MB multipart request), PDF parsing to 50 pages, and extracted text to 30,000 characters. It validates file signatures/UTF-8, strips path components from returned filenames, rejects empty/unsupported/textless files, and returns extracted text without persisting the resume.
 - Six parser tests cover PDF/DOCX/TXT extraction, path handling, size/length bounds, malformed input, and unsupported types. MockMvc tests verify authentication is required and the authenticated endpoint returns extracted content. Full Java 21 Maven suite passes 33 tests. Frontend lint and production build including TypeScript pass.
 - Status is tested locally only until the commit is deployed and the public authenticated upload flow is checked. Scanned PDF OCR, malware scanning, saved resume versions, and public acceptance remain open requirements.
+
+### Public parser acceptance follow-up
+
+Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both succeeded for source SHA `850b9780df28433b36c75e254f67dbc810305c3e`. Live Netlify JavaScript includes the Resume Studio import UI and `/api/resume/parse` call. Render health/database are UP. A temporary public user registered with HTTP 201; anonymous upload returned 401; authenticated TXT, PDF, and DOCX uploads returned HTTP 200 and the expected extracted content. RQ-018 is verified. No user resume was persisted. Public AI inference remains unconfigured.
