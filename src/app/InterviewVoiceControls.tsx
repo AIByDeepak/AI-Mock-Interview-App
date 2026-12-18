@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { cancelSpeechOutput, isExpectedSpeechCancellation, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, createRecognitionRestartController, isExpectedSpeechCancellation, releaseSpeechRecognition, startSpeechRecognitionAfterBargeIn } from "./voiceLifecycle.mjs";
 import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -51,6 +51,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const recognition = useRef<BrowserRecognition | null>(null);
   const listeningRef = useRef(false);
+  const restartController = useRef<ReturnType<typeof createRecognitionRestartController> | null>(null);
   const lastSpokenReply = useRef("");
   const recorder = useRef<MediaRecorder | null>(null);
   const microphoneStream = useRef<MediaStream | null>(null);
@@ -107,7 +108,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     autoReplyPending.current = false;
     if (autoConversationRef.current) {
       setVoiceState("listening");
-      window.setTimeout(() => { if (autoConversationRef.current) startListeningRef.current(); }, 150);
+      restartController.current?.schedule(() => autoConversationRef.current, () => startListeningRef.current());
     } else setVoiceState("idle");
   }, [setVoiceState]);
 
@@ -119,12 +120,19 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     return () => { submitter.cancel(); silenceSubmitter.current = null; };
   }, []);
 
+  useEffect(() => {
+    const controller = createRecognitionRestartController(window.setTimeout.bind(window), window.clearTimeout.bind(window));
+    restartController.current = controller;
+    return () => { controller.cancel(); restartController.current = null; };
+  }, []);
+
   function stopListening() {
     autoConversationRef.current = false;
     setAutoConversation(false);
     silenceSubmitter.current?.cancel();
     const current = recognition.current;
     recognition.current = null;
+    restartController.current?.cancel();
     releaseSpeechRecognition(current, "stop");
     setListening(false);
     listeningRef.current = false;
@@ -167,6 +175,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
           setAutoConversation(false);
           silenceSubmitter.current?.cancel();
           recognition.current = null;
+          restartController.current?.cancel();
           setListening(false);
           listeningRef.current = false;
           setVoiceState("idle");
@@ -180,17 +189,16 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
           listeningRef.current = false;
           if (autoConversationRef.current) {
             setVoiceState("listening");
-            window.setTimeout(() => { if (autoConversationRef.current) startListeningRef.current(); }, 150);
+            restartController.current?.schedule(() => autoConversationRef.current, () => startListeningRef.current());
           } else setVoiceState("idle");
         }
       };
       recognition.current = instance;
       setVoiceNotice("");
-      instance.start();
-      if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+      listeningRef.current = true;
+      startSpeechRecognitionAfterBargeIn(instance, "speechSynthesis" in window ? window.speechSynthesis : undefined);
       lastSpokenReply.current = replyRef.current;
       setListening(true);
-      listeningRef.current = true;
       setVoiceState("listening");
     } catch {
       const current = recognition.current;
@@ -198,6 +206,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       releaseSpeechRecognition(current, "abort");
       setListening(false);
       listeningRef.current = false;
+      restartController.current?.cancel();
       setVoiceState("idle");
       setVoiceNotice("Could not start speech input. Check microphone permission or type your answer.");
     }
@@ -289,7 +298,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     setAutoConversation(enabled);
     silenceSubmitter.current?.cancel();
     if (enabled) startListening();
-    else { stopListening(); setVoiceState("idle"); }
+    else { restartController.current?.cancel(); stopListening(); setVoiceState("idle"); }
   }
 
   useEffect(() => {
@@ -337,6 +346,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
 
   useEffect(() => () => {
     autoConversationRef.current = false;
+    restartController.current?.cancel();
     silenceSubmitter.current?.cancel();
     const current = recognition.current;
     recognition.current = null;

@@ -31,3 +31,14 @@ test("manual cancel clears pending VAD transcript and never submits it", async (
   await timers.fireAll();
   assert.deepEqual(submitted, []);
 });
+
+test("explicit flush consumes the pending transcript once and clears its silence timer", async () => {
+  const timers = fakeTimers();
+  const submitted = [];
+  const vad = createVoiceSilenceSubmitter({ onSilence: async (text) => submitted.push(text), setTimer: timers.setTimer, clearTimer: timers.clearTimer });
+  vad.add("one final answer");
+  await vad.flush();
+  await timers.fireAll();
+  await vad.flush();
+  assert.deepEqual(submitted, ["one final answer"]);
+});

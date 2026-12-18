@@ -8,6 +8,32 @@ export function cancelSpeechOutput(speechSynthesis) {
   return true;
 }
 
+/** Stop interviewer speech before opening the microphone to prevent TTS echo capture. */
+export function startSpeechRecognitionAfterBargeIn(recognition, speechSynthesis) {
+  if (!recognition || typeof recognition.start !== "function") return false;
+  cancelSpeechOutput(speechSynthesis);
+  recognition.start();
+  return true;
+}
+
+/** Owns one deferred auto-restart so stop, error, and unmount can cancel it. */
+export function createRecognitionRestartController(setTimer = setTimeout, clearTimer = clearTimeout) {
+  let timer = null;
+  return {
+    schedule(shouldRestart, restart, delayMs = 150) {
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(() => {
+        timer = null;
+        if (shouldRestart()) restart();
+      }, delayMs);
+    },
+    cancel() {
+      if (timer !== null) clearTimer(timer);
+      timer = null;
+    },
+  };
+}
+
 export function isExpectedSpeechCancellation(error) {
   return error === "canceled" || error === "interrupted";
 }
