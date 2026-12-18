@@ -1,0 +1,112 @@
+package ai.interviewos.api;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.sql.ResultSet;
+import java.util.UUID;
+
+import ai.interviewos.ai.AiRuntimeService;
+import ai.interviewos.ai.InterviewStrategy;
+import ai.interviewos.security.ApiSecurityErrors;
+import ai.interviewos.security.SecurityConfiguration;
+import ai.interviewos.skill.SkillRegistry;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+
+@WebMvcTest(ApiController.class)
+@AutoConfigureMockMvc
+@Import({SecurityConfiguration.class, ApiSecurityErrors.class})
+class InterviewStartAuthorizationTest {
+    private static final String LOOKUP = "SELECT mode FROM interview_session WHERE id=? AND owner_id=?";
+
+    @Autowired MockMvc mvc;
+    @MockBean SkillRegistry skills;
+    @MockBean JdbcTemplate jdbc;
+    @MockBean AiRuntimeService ai;
+    @MockBean InterviewStrategy strategy;
+
+    @Test
+    void newlyRegisteredUserCanStartTheirOwnInterview() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering");
+        when(strategy.openingPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn("Ask a backend question");
+        when(ai.generate(eq(owner), any(), any())).thenReturn("How would you design a thread-safe cache?");
+        when(jdbc.queryForObject(eq("SELECT COALESCE(MAX(turn_index),0)+1 FROM interview_turn WHERE session_id=?"), eq(Integer.class), eq(session)))
+            .thenReturn(1);
+
+        mvc.perform(post("/api/interview/start")
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"sessionId":"%s","mode":"Backend Engineering","role":"Backend Engineer","experience":"5 years","difficulty":"Intermediate","language":"English"}
+                    """.formatted(session)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.response").value("How would you design a thread-safe cache?"));
+    }
+
+    @Test
+    void userCannotStartAnInterviewOwnedByAnotherAccount() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID someoneElsesSession = UUID.randomUUID();
+        allowOwnedMode(someoneElsesSession, owner, null);
+
+        mvc.perform(post("/api/interview/start")
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"sessionId":"%s","mode":"Backend Engineering","role":"Backend Engineer"}
+                    """.formatted(someoneElsesSession)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void directRequestsToInternalErrorRouteRemainDenied() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/error"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void internalErrorDispatchIsRenderedInsteadOfBeingMaskedAsForbidden() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/error")
+                .with(request -> {
+                    request.setDispatcherType(jakarta.servlet.DispatcherType.ERROR);
+                    request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_STATUS_CODE, 503);
+                    request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/interview/start");
+                    return request;
+                }))
+            .andExpect(status().isServiceUnavailable());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void allowOwnedMode(UUID session, UUID owner, String mode) throws Exception {
+        when(jdbc.query(eq(LOOKUP), any(ResultSetExtractor.class), eq(session), eq(owner)))
+            .thenAnswer(invocation -> {
+                ResultSetExtractor<String> extractor = invocation.getArgument(1);
+                ResultSet resultSet = mock(ResultSet.class);
+                when(resultSet.next()).thenReturn(mode != null);
+                if (mode != null) when(resultSet.getString(1)).thenReturn(mode);
+                return extractor.extractData(resultSet);
+            });
+    }
+}

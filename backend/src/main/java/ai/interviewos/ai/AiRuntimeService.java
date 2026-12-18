@@ -9,6 +9,7 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -20,16 +21,20 @@ public class AiRuntimeService {
     private final AiProviderService providers;
     private final RestClient http;
     private final ObjectProvider<ChatClient.Builder> configuredClients;
+    private final String globalApiKey;
 
-    public AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients) {
+    public AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients,
+                            @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") String globalApiKey) {
         this.providers = providers;
         this.http = builder.build();
         this.configuredClients = configuredClients;
+        this.globalApiKey = globalApiKey == null ? "" : globalApiKey.trim();
     }
 
     public String generate(UUID ownerId, String system, String prompt) {
         AiProviderService.StoredProvider stored = providers.activeProvider(ownerId);
         if (stored == null) {
+            if (globalApiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure an AI provider in AI Providers & API Keys");
             ChatClient.Builder fallback = configuredClients.getIfAvailable();
             if (fallback == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure an AI provider in AI Providers & API Keys");
             return fallback.build().prompt().system(system).user(prompt).call().content();

@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Collection;
 import java.util.Locale;
+import jakarta.servlet.DispatcherType;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -105,6 +106,9 @@ public class SecurityConfiguration {
             .cors(Customizer.withDefaults())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                // Let Spring render the original exception response. This only applies to
+                // container ERROR dispatches; direct requests to /error remain denied.
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health", "/api/modes", "/api/skills", "/actuator/health").permitAll()
                 .requestMatchers("/api/auth/**").authenticated()
