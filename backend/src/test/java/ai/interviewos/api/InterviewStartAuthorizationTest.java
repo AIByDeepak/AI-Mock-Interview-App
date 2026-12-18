@@ -181,6 +181,25 @@ class InterviewStartAuthorizationTest {
     }
 
     @Test
+    void transcriptInsightsAreGroundedAndAccountScoped() throws Exception {
+        UUID owner=UUID.randomUUID(),session=UUID.randomUUID();
+        when(jdbc.queryForList(eq("SELECT mode,target_role FROM interview_session WHERE id=? AND owner_id=?"),eq(session),eq(owner)))
+            .thenReturn(java.util.List.of(java.util.Map.of("mode","Backend Engineering","target_role","Backend Engineer")));
+        when(jdbc.queryForList(eq("SELECT speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 40"),eq(session)))
+            .thenReturn(new java.util.ArrayList<>(java.util.List.of(java.util.Map.of("speaker","candidate","content","I built a cache and measured p95 latency."))));
+        when(ai.generate(eq(owner),contains("Do not invent scores"),contains("measured p95 latency"))).thenReturn("Strength: quantified latency work.");
+        var auth=jwt().jwt(token->token.subject(owner.toString()).claim("roles",java.util.List.of("ROLE_USER"))).authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        mvc.perform(post("/api/insights/analyze").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"sessionId\":\""+session+"\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.analysis").value("Strength: quantified latency work."));
+        mvc.perform(post("/api/insights/analyze").contentType(MediaType.APPLICATION_JSON).content("{\"sessionId\":\""+session+"\"}"))
+            .andExpect(status().isUnauthorized());
+        when(jdbc.queryForList(eq("SELECT mode,target_role FROM interview_session WHERE id=? AND owner_id=?"),eq(session),eq(owner)))
+            .thenReturn(java.util.List.of());
+        mvc.perform(post("/api/insights/analyze").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"sessionId\":\""+session+"\"}"))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
     void jobDescriptionAnalysisUsesAccountProviderAndTreatsInputAsUntrustedData() throws Exception {
         UUID owner = UUID.randomUUID();
         when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("Required skills: Java, Spring Boot");

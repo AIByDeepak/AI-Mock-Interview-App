@@ -217,3 +217,9 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Public acceptance on the deployed API: authenticated PDF and DOCX returned 200 with expected MIME types, attachment headers and `%PDF-` / `PK` signatures; anonymous access is denied. `/api/health` reports status/database UP.
 - Source commit: `8da164dbe64dd63add9c0467103b2f4366391e52`; Netlify deploy `6b24c60ff5c33de071ad8b56` ready; Render deploy `8654803748` success.
 - Scope remains a simple text-flow export, not a designed resume template. RQ-022 is verified for the stated file export requirement; broader resume optimization and versioning requirements remain separate.
+
+## 2026-12-18 — Transcript-based insight report implementation
+
+- Added authenticated `POST /api/insights/analyze`. It verifies the session belongs to the caller, reads at most the latest 40 turns, truncates transcript input at 20,000 characters, and asks the account-scoped provider for evidence-grounded coaching without fabricated scores or hiring decisions. The AI Insights page now submits the latest saved session.
+- Verification: Java 21 Docker/Maven build passed (40 tests, 0 failures/errors/skips); `npm run lint`, `npm run build`, and `git diff --check` passed.
+- Not yet deployed or publicly accepted. Live model generation remains gated on account BYOK configuration.
