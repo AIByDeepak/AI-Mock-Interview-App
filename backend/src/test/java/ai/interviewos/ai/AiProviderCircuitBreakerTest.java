@@ -1,0 +1,73 @@
+package ai.interviewos.ai;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.server.ResponseStatusException;
+
+class AiProviderCircuitBreakerTest {
+    @Test
+    void masksTimeoutDetailsAndShortCircuitsProviderAfterThreshold() {
+        String privateDetail = "timed out while sending api-key-secret and interview prompt";
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(2, Duration.ofSeconds(30), Clock.systemUTC());
+        AtomicInteger calls = new AtomicInteger();
+
+        ResponseStatusException first = assertThrows(ResponseStatusException.class, () ->
+            breaker.execute("openai", () -> { calls.incrementAndGet(); throw new ResourceAccessException(privateDetail); }));
+        ResponseStatusException second = assertThrows(ResponseStatusException.class, () ->
+            breaker.execute("openai", () -> { calls.incrementAndGet(); throw new ResourceAccessException(privateDetail); }));
+        ResponseStatusException open = assertThrows(ResponseStatusException.class, () ->
+            breaker.execute("openai", () -> { calls.incrementAndGet(); return "must not execute"; }));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, first.getStatusCode());
+        assertEquals(HttpStatus.BAD_GATEWAY, second.getStatusCode());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, open.getStatusCode());
+        assertFalse(first.getReason().contains(privateDetail));
+        assertFalse(second.getReason().contains(privateDetail));
+        assertFalse(open.getReason().contains(privateDetail));
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    void allowsOneHalfOpenProbeAfterCooldownAndResetsOnSuccess() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-18T00:00:00Z"));
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), clock);
+        assertThrows(ResponseStatusException.class, () -> breaker.execute("anthropic", () -> { throw new ResourceAccessException("private data"); }));
+        ResponseStatusException open = assertThrows(ResponseStatusException.class, () -> breaker.execute("anthropic", () -> "closed"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, open.getStatusCode());
+
+        clock.advance(Duration.ofSeconds(31));
+        assertEquals("recovered", breaker.execute("anthropic", () -> "recovered"));
+        assertEquals("available", breaker.execute("anthropic", () -> "available"));
+    }
+
+    @Test
+    void localQuotaRejectionDoesNotCountAsProviderFailure() {
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), Clock.systemUTC());
+        assertThrows(AiRequestQuotaService.LimitExceededException.class, () -> breaker.execute("openai", () -> {
+            throw new AiRequestQuotaService.LimitExceededException();
+        }));
+
+        assertEquals("provider available", breaker.execute("openai", () -> "provider available"));
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant instant;
+        private MutableClock(Instant instant) { this.instant = instant; }
+        void advance(Duration duration) { instant = instant.plus(duration); }
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return this; }
+        @Override public Instant instant() { return instant; }
+    }
+}

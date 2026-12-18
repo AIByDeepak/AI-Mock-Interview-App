@@ -3,8 +3,8 @@ spring:
   application.name: interviewos-api
   servlet:
     multipart:
-      max-file-size: 5MB
-      max-request-size: 6MB
+      max-file-size: 25MB
+      max-request-size: 26MB
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/interviewos}
     username: ${DATABASE_USERNAME:interviewos}
@@ -18,6 +18,10 @@ spring:
   ai.openai.chat.completions-path: ${AI_CHAT_COMPLETIONS_PATH:/v1/chat/completions}
   ai.openai.chat.options.model: ${AI_MODEL:gpt-4o-mini}
 ai.request-quota.daily-limit: ${AI_DAILY_REQUEST_LIMIT:100}
+ai.provider.connect-timeout: ${AI_PROVIDER_CONNECT_TIMEOUT:3s}
+ai.provider.read-timeout: ${AI_PROVIDER_READ_TIMEOUT:60s}
+ai.provider.circuit-breaker.failure-threshold: ${AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD:5}
+ai.provider.circuit-breaker.open-duration: ${AI_PROVIDER_CIRCUIT_OPEN_DURATION:30s}
 management.endpoints.web.exposure.include: health,info,metrics,prometheus
 spring.autoconfigure.exclude: org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
 management.health.redis.enabled: false

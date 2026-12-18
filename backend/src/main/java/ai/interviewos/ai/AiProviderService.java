@@ -36,7 +36,7 @@ public class AiProviderService {
         new Provider("gemini", "Google Gemini", "https://generativelanguage.googleapis.com", "/v1beta/models", "https://generativelanguage.googleapis.com/v1beta/openai", "/chat/completions", "gemini-2.0-flash", "gemini"),
         new Provider("groq", "Groq", "https://api.groq.com/openai", "/v1/models", "https://api.groq.com/openai", "/v1/chat/completions", "llama-3.3-70b-versatile", "openai"),
         new Provider("openrouter", "OpenRouter", "https://openrouter.ai/api", "/v1/models", "https://openrouter.ai/api", "/v1/chat/completions", "openai/gpt-4o-mini", "openai"),
-        new Provider("anthropic", "Anthropic Claude", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-3-5-haiku-latest", "anthropic"),
+        new Provider("anthropic", "Anthropic Claude", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-haiku-5-5", "anthropic"),
         new Provider("deepseek", "DeepSeek", "https://api.deepseek.com", "/v1/models", "https://api.deepseek.com", "/v1/chat/completions", "deepseek-chat", "openai"),
         new Provider("mistral", "Mistral", "https://api.mistral.ai", "/v1/models", "https://api.mistral.ai", "/v1/chat/completions", "mistral-small-latest", "openai")
     );

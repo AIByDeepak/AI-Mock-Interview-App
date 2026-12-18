@@ -31,7 +31,7 @@ public class AiRequestQuotaService {
             RETURNING request_count
             """, (rs, rowNum) -> rs.getInt(1), ownerId, dailyLimit);
         if (reserved.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Daily AI request limit reached. Try again after the UTC day resets.");
+            throw new LimitExceededException();
         }
     }
 
@@ -42,5 +42,11 @@ public class AiRequestQuotaService {
             """, Integer.class, ownerId);
         int used = count == null ? 0 : count;
         return Map.of("dailyLimit", dailyLimit, "requestsUsed", used, "requestsRemaining", Math.max(0, dailyLimit - used));
+    }
+
+    public static class LimitExceededException extends ResponseStatusException {
+        public LimitExceededException() {
+            super(HttpStatus.TOO_MANY_REQUESTS, "Daily AI request limit reached. Try again after the UTC day resets.");
+        }
     }
 }

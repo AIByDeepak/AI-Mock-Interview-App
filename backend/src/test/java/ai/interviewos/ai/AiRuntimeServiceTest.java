@@ -25,7 +25,7 @@ class AiRuntimeServiceTest {
         AiProviderService providers = mock(AiProviderService.class);
         ObjectProvider<org.springframework.ai.chat.client.ChatClient.Builder> clients = mock(ObjectProvider.class);
         AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
-        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, " ", quota);
+        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, " ", quota, new AiProviderCircuitBreaker(5, java.time.Duration.ofSeconds(30)));
         UUID owner = UUID.randomUUID();
         when(providers.activeProvider(owner)).thenReturn(null);
 
@@ -47,7 +47,7 @@ class AiRuntimeServiceTest {
         when(clients.getIfAvailable()).thenReturn(fallback);
         when(fallback.build().prompt().system(anyString()).user(anyString()).call().content()).thenReturn("global response");
         AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
-        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key", quota);
+        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key", quota, new AiProviderCircuitBreaker(5, java.time.Duration.ofSeconds(30)));
 
         UUID owner = UUID.randomUUID();
         assertEquals("global response", service.generate(owner, "system", "prompt"));
@@ -80,7 +80,7 @@ class AiRuntimeServiceTest {
         when(body.retrieve()).thenReturn(response);
         when(response.body(com.fasterxml.jackson.databind.JsonNode.class)).thenThrow(new IllegalStateException("upstream rejected " + secret));
         AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
-        AiRuntimeService service = new AiRuntimeService(providers, builder, clients, "configured-server-key", quota);
+        AiRuntimeService service = new AiRuntimeService(providers, builder, clients, "configured-server-key", quota, new AiProviderCircuitBreaker(5, java.time.Duration.ofSeconds(30)));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
             () -> service.generate(owner, "system", "prompt"));
@@ -101,10 +101,11 @@ class AiRuntimeServiceTest {
         UUID owner = UUID.randomUUID();
         AiProviderService.StoredProvider stored = new AiProviderService.StoredProvider("anthropic", "claude-test", true, "ciphertext");
         when(providers.activeProvider(owner)).thenReturn(stored);
+        when(providers.catalog("anthropic")).thenReturn(new AiProviderService.Provider("anthropic", "Anthropic", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-test", "anthropic"));
         AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
-        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Daily limit reached"))
+        org.mockito.Mockito.doThrow(new AiRequestQuotaService.LimitExceededException())
             .when(quota).reserve(owner);
-        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key", quota);
+        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key", quota, new AiProviderCircuitBreaker(5, java.time.Duration.ofSeconds(30)));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
             () -> service.generate(owner, "system", "prompt"));
@@ -112,5 +113,43 @@ class AiRuntimeServiceTest {
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, error.getStatusCode());
         verify(providers, never()).decrypt(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         verify(clients, never()).getIfAvailable();
+    }
+
+    @Test
+    void openProviderCircuitDoesNotSpendQuotaOrDecryptCredential() {
+        AiProviderService providers = mock(AiProviderService.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ChatClient.Builder> clients = mock(ObjectProvider.class);
+        UUID owner = UUID.randomUUID();
+        String secret = "test-key-not-real";
+        AiProviderService.StoredProvider stored = new AiProviderService.StoredProvider("anthropic", "claude-test", true, "ciphertext");
+        AiProviderService.Provider provider = new AiProviderService.Provider("anthropic", "Anthropic", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-test", "anthropic");
+        when(providers.activeProvider(owner)).thenReturn(stored);
+        when(providers.catalog("anthropic")).thenReturn(provider);
+        when(providers.decrypt(stored, owner)).thenReturn(secret);
+
+        RestClient.Builder builder = mock(RestClient.Builder.class);
+        RestClient http = mock(RestClient.class);
+        RestClient.RequestBodyUriSpec post = mock(RestClient.RequestBodyUriSpec.class);
+        RestClient.RequestBodySpec body = mock(RestClient.RequestBodySpec.class);
+        RestClient.ResponseSpec response = mock(RestClient.ResponseSpec.class);
+        when(builder.build()).thenReturn(http);
+        when(http.post()).thenReturn(post);
+        doReturn(body).when(post).uri(anyString());
+        doReturn(body).when(body).header(anyString(), anyString());
+        doReturn(body).when(body).body(org.mockito.ArgumentMatchers.any());
+        when(body.retrieve()).thenReturn(response);
+        when(response.body(com.fasterxml.jackson.databind.JsonNode.class)).thenThrow(new IllegalStateException("timeout with " + secret));
+
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, java.time.Duration.ofSeconds(30));
+        AiRuntimeService service = new AiRuntimeService(providers, builder, clients, "configured-server-key", quota, breaker);
+        assertThrows(ResponseStatusException.class, () -> service.generate(owner, "system", "prompt"));
+        ResponseStatusException open = assertThrows(ResponseStatusException.class, () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, open.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertFalse(open.getReason().contains(secret));
+        verify(quota).reserve(owner);
+        verify(providers).decrypt(stored, owner);
     }
 }

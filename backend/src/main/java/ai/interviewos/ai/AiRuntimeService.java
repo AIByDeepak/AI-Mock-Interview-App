@@ -23,15 +23,19 @@ public class AiRuntimeService {
     private final ObjectProvider<ChatClient.Builder> configuredClients;
     private final String globalApiKey;
     private final AiRequestQuotaService quota;
+    private final AiProviderCircuitBreaker circuitBreaker;
+    private final RestClient.Builder requestBuilder;
 
     public AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients,
                             @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") String globalApiKey,
-                            AiRequestQuotaService quota) {
+                            AiRequestQuotaService quota, AiProviderCircuitBreaker circuitBreaker) {
         this.providers = providers;
         this.http = builder.build();
+        this.requestBuilder = builder;
         this.configuredClients = configuredClients;
         this.globalApiKey = globalApiKey == null ? "" : globalApiKey.trim();
         this.quota = quota;
+        this.circuitBreaker = circuitBreaker;
     }
 
     public String generate(UUID ownerId, String system, String prompt) {
@@ -40,19 +44,30 @@ public class AiRuntimeService {
             if (globalApiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure an AI provider in AI Providers & API Keys");
             ChatClient.Builder fallback = configuredClients.getIfAvailable();
             if (fallback == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure an AI provider in AI Providers & API Keys");
-            quota.reserve(ownerId);
-            return fallback.build().prompt().system(system).user(prompt).call().content();
+            return circuitBreaker.execute("server-configured", () -> {
+                quota.reserve(ownerId);
+                return fallback.build().prompt().system(system).user(prompt).call().content();
+            });
         }
-        quota.reserve(ownerId);
         AiProviderService.Provider provider = providers.catalog(stored.provider());
-        String key = providers.decrypt(stored, ownerId);
-        if (provider.family().equals("anthropic")) return anthropic(provider, key, stored.model(), system, prompt);
+        return circuitBreaker.execute(provider.id(), () -> {
+            quota.reserve(ownerId);
+            String key = providers.decrypt(stored, ownerId);
+            return generateWithProvider(provider, key, stored.model(), system, prompt);
+        });
+    }
+
+    private String generateWithProvider(AiProviderService.Provider provider, String key, String modelName, String system, String prompt) {
+        if (provider.family().equals("anthropic")) return anthropic(provider, key, modelName, system, prompt);
         try {
-            OpenAiApi api = OpenAiApi.builder().baseUrl(provider.chatBaseUrl()).completionsPath(provider.chatPath()).apiKey(key).build();
+            OpenAiApi api = OpenAiApi.builder().baseUrl(provider.chatBaseUrl()).completionsPath(provider.chatPath()).apiKey(key)
+                .restClientBuilder(requestBuilder.clone()).build();
             OpenAiChatModel model = OpenAiChatModel.builder().openAiApi(api)
-                .defaultOptions(OpenAiChatOptions.builder().model(stored.model()).temperature(0.4).build()).build();
+                .defaultOptions(OpenAiChatOptions.builder().model(modelName).temperature(0.4).build()).build();
             return ChatClient.builder(model).build().prompt().system(system).user(prompt).call().content();
-        } catch (ResponseStatusException exception) { throw exception; }
+        } catch (org.springframework.web.client.RestClientResponseException exception) {
+            throw AiProviderErrors.sanitized(provider.id(), exception.getStatusCode().value());
+        } catch (ResponseStatusException exception) { throw AiProviderErrors.sanitized(provider.id(), exception); }
         catch (Exception exception) { throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI provider request failed. Check provider health and model selection."); }
     }
 
@@ -67,8 +82,12 @@ public class AiRuntimeService {
             JsonNode content = response == null ? null : response.path("content").path(0).path("text");
             if (content == null || content.isMissingNode() || content.asText().isBlank()) throw new IllegalStateException("Provider returned an empty response");
             return content.asText();
+        } catch (org.springframework.web.client.RestClientResponseException exception) {
+            throw AiProviderErrors.sanitized(provider.id(), exception.getStatusCode().value());
+        } catch (ResponseStatusException exception) {
+            throw AiProviderErrors.sanitized(provider.id(), exception);
         } catch (Exception exception) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI provider request failed. Check provider health and model selection.");
+            throw AiProviderErrors.sanitized(provider.id(), 502);
         }
     }
 }
