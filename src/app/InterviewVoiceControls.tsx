@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import { isTerminalSpeechError } from "./voiceLifecycle.mjs";
+import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
 type RecognitionEvent = Event & { resultIndex: number; results: ArrayLike<RecognitionResult> };
@@ -60,7 +61,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
     }
     try {
       const instance = new Recognition();
-      instance.lang = language;
+      instance.lang = localeForVoiceLanguage(language);
       instance.continuous = true;
       instance.interimResults = false;
       instance.onresult = (event) => {
@@ -105,7 +106,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
     if (!canSpeak || !speechAvailable || !speakReplies || !reply.trim()) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(reply);
-    utterance.lang = language;
+    utterance.lang = localeForVoiceLanguage(language);
     utterance.onerror = () => setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
     window.speechSynthesis.speak(utterance);
     return () => window.speechSynthesis.cancel();
@@ -126,8 +127,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
   return <div className="voice-controls" aria-label="Voice interview controls">
     <label className="voice-language">Speech language
       <select value={language} onChange={(event) => { stopListening(); setLanguage(event.target.value); }}>
-        <option value="en-US">English</option>
-        <option value="hi-IN">Hindi / Hinglish</option>
+        {VOICE_LANGUAGE_OPTIONS.map((option) => <option key={option.locale} value={option.locale}>{option.label}</option>)}
       </select>
     </label>
     <button type="button" className={`device-toggle ${listening ? "device-active" : ""}`} aria-pressed={listening} onClick={listening ? stopListening : startListening}>
