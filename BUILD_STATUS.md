@@ -229,3 +229,5 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 
 - Replaced the Learning Path placeholder with four interview modes having the fewest saved practice sessions for the signed-in account. Each recommendation launches that mode. The UI identifies its source as practice history; adaptive sequencing and milestone tracking remain incomplete.
 - Frontend verification and deployment pending.
+- Acceptance update: Netlify deploy `6b24c90b4f6809def29618c7` is ready on source `65bc893899ce2c0e98b8b8dbc282880e41f93792`; the public bundle contains the history-based learning plan and practice action. No logged-in visual walkthrough was performed; adaptive planning is still partial.
+- The transcript insights backend deployment `8654913683` has since reached success; public API health and database are UP. The response remains provider-blocked as recorded above.
