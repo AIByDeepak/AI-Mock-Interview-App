@@ -2,12 +2,12 @@
 
 Updated: 2026-12-19 (Asia/Kolkata)
 
-## Authoritative current status (reconciled 2026-12-19, latest Render attempt failed; fix in progress)
+## Authoritative current status (reconciled 2026-12-19, latest Render attempt failed; constructor fix in progress)
 
 - Requirement ledger MASTER_TASK_CHECKLIST.md: **226 total; 3 verified; 62 not started; 32 in progress; 129 partial; 0 tracker-blocked; 0 skipped. Full acceptance is 1.33% (3/226).** Status counts are mutually exclusive. **223** requirements are not fully acceptance-verified.
 - Diagnostic flags: **0** rows explicitly classified as implemented-but-untested (the ledger has no IMPLEMENTED status rows); **1** externally blocked requirement, RQ-196, because the configured Anthropic API returned a billing/credits error. No paid inference retry was made.
-- Current code status: **78 requirement rows** were changed in pushed feature commit `6e179c5`. Netlify production deploy `6b257fcf8b3cce178daa8b93` published it. Render deployment `dep-dcinvjtckfvc73egev8g` failed before readiness because Spring did not select `AiRuntimeService` constructor injection; an `@Autowired` fix plus regression test is local and awaiting commit/redeploy. Latest successful Render release remains `9cb83b3` / `dep-dcigd7m7bikc7398ph9g`.
-- Local verification: frontend Node **82/82**; Java 21 Docker Maven **182/182**; npm run lint, npx tsc --noEmit, npm run build, and git diff check all pass. No live AI provider request or physical media permission was used for these tests.
+- Current code status: **78 requirement rows** were changed in pushed feature commit `6e179c5`. Netlify production deploy `6b257fcf8b3cce178daa8b93` published it. Render deployment `dep-dcio5a0u01pc73eo3nb0` for pushed commit `df194d7` failed before readiness because `QdrantHybridRetriever`, in addition to `AiRuntimeService`, had multiple constructors without an explicit Spring constructor selection. The `AiRuntimeService` fix is in `df194d7`; a Qdrant fix and regression test are local and awaiting commit/redeploy. Latest successful Render release remains `9cb83b3` / `dep-dcigd7m7bikc7398ph9g`.
+- Local verification: frontend Node **82/82**; Java 21 Docker Maven **183/183**; npm run lint, npx tsc --noEmit, npm run build, and git diff check all pass. The local Compose application also completed full Spring startup with PostgreSQL UP and 30 modes. No live AI provider request or physical media permission was used for these checks.
 - Render failed-attempt migrations 7–9 all applied successfully to the existing PostgreSQL database before the bean-creation failure; no rollback or data deletion occurred. Flyway is now at v9, and the constructor-only fix does not change schema.
 - Remaining live acceptance blockers include: no free-provider credential available for a real cloud inference test; Anthropic billing/credits rejection; LiveKit/Judge0/Qdrant and embedding services are not configured for public integration testing; physical camera/microphone and authorized ADMIN browser acceptance have not been performed. They do not prevent unrelated local implementation.
 

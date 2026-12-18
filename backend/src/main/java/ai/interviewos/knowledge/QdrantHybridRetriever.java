@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -24,6 +25,7 @@ public class QdrantHybridRetriever {
     private final String embeddingApiKey;
     private final String embeddingModel;
 
+    @Autowired
     public QdrantHybridRetriever(RestClient.Builder builder,
         @Value("${knowledge.qdrant.url:}") String qdrantUrl,
         @Value("${knowledge.qdrant.collection:}") String collection,
