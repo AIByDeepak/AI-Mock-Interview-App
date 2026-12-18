@@ -75,3 +75,39 @@ test("reports inactive and muted tracks, missing frames, and rejected autoplay",
   attachCameraPreview(video, { getVideoTracks: () => [{ readyState: "ended" }] }, (message) => inactiveMessages.push(message));
   assert(inactiveMessages.some((message) => message.includes("track is not active")));
 });
+
+test("reports an already-muted camera track and clears the warning when frames recover", () => {
+  const events = fakeEventTarget();
+  const trackEvents = fakeEventTarget();
+  const track = { readyState: "live", muted: true, ...trackEvents };
+  const stream = { getVideoTracks: () => [track] };
+  const video = {
+    ...events, muted: false, autoplay: false, playsInline: false,
+    readyState: 2, videoWidth: 640, videoHeight: 360, srcObject: null,
+    play: () => Promise.resolve(), pause() {},
+  };
+  const messages = [];
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
+  assert.match(messages.at(-1), /track is muted/);
+  track.muted = false;
+  track.emit("unmute");
+  assert.equal(messages.at(-1), "");
+  cleanup();
+});
+
+test("ignores an autoplay rejection that arrives after preview teardown", async () => {
+  const events = fakeEventTarget();
+  let rejectPlayback;
+  const video = {
+    ...events, muted: false, autoplay: false, playsInline: false,
+    readyState: 0, videoWidth: 0, videoHeight: 0, srcObject: null,
+    play: () => new Promise((_, reject) => { rejectPlayback = reject; }), pause() {},
+  };
+  const stream = { getVideoTracks: () => [{ readyState: "live", ...fakeEventTarget() }] };
+  const messages = [];
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
+  cleanup();
+  rejectPlayback(new DOMException("blocked", "NotAllowedError"));
+  await Promise.resolve();
+  assert.equal(messages.some((message) => message.includes("playback was blocked")), false);
+});
