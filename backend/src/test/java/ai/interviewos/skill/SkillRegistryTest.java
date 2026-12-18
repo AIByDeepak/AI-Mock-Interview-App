@@ -11,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import ai.interviewos.ai.AiRuntimeService;
@@ -57,6 +59,25 @@ class SkillRegistryTest {
         assertEquals("01-supervisor-agent", result.get("skillId"));
         assertEquals("grounded result", result.get("result"));
         verify(ai).generate(eq(owner), contains("Supervisor Agent"), eq("candidate answer"));
+    }
+
+    @Test
+    void everyCatalogSkillHasDistinctInstructionsAndRoutesThroughRuntime() {
+        UUID owner = UUID.randomUUID();
+        List<String> prompts = new ArrayList<>();
+        when(ai.generate(eq(owner), any(), eq("scenario"))).thenAnswer(invocation -> {
+            prompts.add(invocation.getArgument(1));
+            return "skill output";
+        });
+
+        var skills = registry.list();
+        for (var skill : skills) {
+            assertEquals(skill.get("id"), registry.execute(owner, skill.get("id"), "scenario").get("skillId"));
+        }
+
+        assertEquals(50, skills.size());
+        assertEquals(50, new HashSet<>(prompts).size(), "each catalog entry must route a distinct skill instruction");
+        verify(ai, org.mockito.Mockito.times(50)).generate(eq(owner), any(), eq("scenario"));
     }
 
     @Test

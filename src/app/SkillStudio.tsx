@@ -1,0 +1,99 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowRight, BrainCircuit, LoaderCircle, Search, Sparkles } from "lucide-react";
+import styles from "./SkillStudio.module.css";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
+const MAX_INPUT_CHARS = 20_000;
+type Skill = { id: string; name: string };
+
+export default function SkillStudio({ token }: { token: string }) {
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState("");
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadSkills = async () => {
+      setCatalogLoading(true);
+      setError("");
+      try {
+        const response = await fetch(`${API_BASE}/api/skills`, { signal: controller.signal });
+        if (!response.ok) throw new Error(`Could not load the skill catalog (HTTP ${response.status}).`);
+        const payload = await response.json() as Skill[];
+        if (!Array.isArray(payload) || payload.some((skill) => typeof skill.id !== "string" || typeof skill.name !== "string")) {
+          throw new Error("The skill catalog returned an invalid response.");
+        }
+        setSkills(payload);
+        setSelectedId((current) => payload.some((skill) => skill.id === current) ? current : payload[0]?.id ?? "");
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not load the skill catalog.");
+      } finally {
+        if (!controller.signal.aborted) setCatalogLoading(false);
+      }
+    };
+    void loadSkills();
+    return () => controller.abort();
+  }, []);
+
+  const selected = skills.find((skill) => skill.id === selectedId);
+  const filteredSkills = useMemo(() => skills.filter((skill) => `${skill.name} ${skill.id}`.toLowerCase().includes(search.toLowerCase())), [skills, search]);
+
+  const execute = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) { setError("Sign in to run an AI skill."); return; }
+    if (!selectedId) { setError("Choose a skill first."); return; }
+    if (!input.trim()) { setError("Add an interview scenario or candidate response first."); return; }
+    setLoading(true);
+    setError("");
+    setResult("");
+    try {
+      const response = await fetch(`${API_BASE}/api/skills/${encodeURIComponent(selectedId)}/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ input: input.trim() }),
+      });
+      let payload: { result?: string; detail?: string; message?: string } = {};
+      try { payload = await response.json() as typeof payload; } catch { /* use a status-based message below */ }
+      if (!response.ok) throw new Error(payload.detail ?? payload.message ?? (response.status === 503 ? "Configure an AI provider in AI Providers & API Keys, then try again." : `Skill execution failed (HTTP ${response.status}).`));
+      setResult(payload.result ?? "The provider returned an empty response.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Skill execution failed.");
+    } finally {
+      setLoading(false);
+    }
+  }, [input, selectedId, token]);
+
+  return <main className={styles.root}>
+    <header className={styles.header}>
+      <div><span className={styles.eyebrow}><Sparkles size={13}/> PRACTICE TOOLKIT</span><h1>AI Skills Studio</h1><p>Run a focused coaching workflow against your interview scenario. Your text is sent only to your active AI provider.</p></div>
+      <div className={styles.count}><BrainCircuit size={17}/><b>{skills.length}</b><span>available skills</span></div>
+    </header>
+    <div className={styles.workspace}>
+      <aside className={styles.catalog} aria-label="AI skill catalog">
+        <label className={styles.search}><Search size={15}/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a skill" aria-label="Find a skill"/></label>
+        {catalogLoading ? <p className={styles.empty}>Loading skill catalog…</p> : <div className={styles.list}>
+          {filteredSkills.map((skill) => <button key={skill.id} className={`${styles.skill} ${skill.id === selectedId ? styles.active : ""}`} onClick={() => { setSelectedId(skill.id); setResult(""); setError(""); }}><span className={styles.skillIcon}><BrainCircuit size={15}/></span><span><b>{skill.name}</b><small>{skill.id}</small></span><ArrowRight size={14}/></button>)}
+          {!filteredSkills.length && <p className={styles.empty}>No skills match that search.</p>}
+        </div>}
+      </aside>
+      <section className={styles.panel}>
+        <div className={styles.panelHead}><span className={styles.eyebrow}>SELECTED WORKFLOW</span><h2>{selected?.name ?? (catalogLoading ? "Loading…" : "No skill selected")}</h2><p>{selected ? `Skill ID: ${selected.id}` : "Choose a workflow from the catalog."}</p></div>
+        <form onSubmit={execute} className={styles.form}>
+          <label htmlFor="skill-input">Interview scenario or candidate response</label>
+          <textarea id="skill-input" value={input} onChange={(event) => setInput(event.target.value)} maxLength={MAX_INPUT_CHARS} placeholder="Paste a response, question, or scenario for this skill to review…" />
+          <div className={styles.formMeta}><small>Private to this account · sent to your active provider only when you run it</small><small>{input.length.toLocaleString()} / {MAX_INPUT_CHARS.toLocaleString()}</small></div>
+          <button className={styles.run} type="submit" disabled={loading || catalogLoading || !selectedId}>{loading ? <><LoaderCircle className={styles.spin} size={15}/> Running skill…</> : <>Run {selected?.name ?? "skill"}<ArrowRight size={15}/></>}</button>
+        </form>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        {result && <section className={styles.result} aria-live="polite"><span className={styles.eyebrow}>AI SKILL RESULT</span><pre>{result}</pre></section>}
+      </section>
+    </div>
+  </main>;
+}
