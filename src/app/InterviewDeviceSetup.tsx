@@ -36,6 +36,9 @@ export default function InterviewDeviceSetup() {
   async function refreshDevices() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     const devices = await navigator.mediaDevices.enumerateDevices();
+    // `devicechange` and permission requests can resolve after this panel unmounts.
+    // Do not enqueue state updates once the interview room has been removed.
+    if (!mounted.current) return;
     const cameras = devices.filter((device) => device.kind === "videoinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Camera ${index + 1}` }));
     const microphones = devices.filter((device) => device.kind === "audioinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microphone ${index + 1}` }));
     setCameraDevices(cameras);
