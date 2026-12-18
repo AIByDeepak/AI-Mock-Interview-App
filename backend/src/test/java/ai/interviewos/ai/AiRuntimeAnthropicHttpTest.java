@@ -98,8 +98,36 @@ class AiRuntimeAnthropicHttpTest {
         assertFalse(error.getReason().contains(FAKE_KEY));
         assertFalse(error.getReason().contains("private interview prompt"));
         assertFalse(error.getReason().contains("unknown model"));
-        assertEquals("Claude rejected the selected model or request. Discover available models and check the selection.", error.getReason());
+        assertEquals("Anthropic could not find the selected model. Discover available models and choose one.", error.getReason());
         verify(quota).reserve(owner);
+    }
+
+    @Test
+    void explainsBillingRejectionWithoutReturningProviderBody() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiProviderService.StoredProvider stored = new AiProviderService.StoredProvider("anthropic", MODEL, true, "encrypted-test-value");
+        when(providers.activeProvider(owner)).thenReturn(stored);
+        when(providers.catalog("anthropic")).thenReturn(anthropic());
+        when(providers.decrypt(stored, owner)).thenReturn(FAKE_KEY);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ChatClient.Builder> clients = mock(ObjectProvider.class);
+
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.anthropic.com/v1/messages"))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"credit balance is too low; private details\"}}"));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service(providers, builder, clients, quota).generate(owner, "system", "prompt"));
+
+        server.verify();
+        assertEquals("Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry.", error.getReason());
+        assertFalse(error.getReason().contains(FAKE_KEY));
+        assertFalse(error.getReason().contains("private details"));
     }
 
     private AiRuntimeService service(AiProviderService providers, RestClient.Builder builder,

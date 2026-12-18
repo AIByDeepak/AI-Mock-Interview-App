@@ -1,5 +1,7 @@
 package ai.interviewos.ai;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
 
@@ -12,6 +14,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
@@ -81,7 +84,7 @@ public class AiRuntimeService {
                     "messages", new Object[]{Map.of("role", "user", "content", prompt)}))
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (request, clientResponse) -> {
-                    throw AiProviderErrors.sanitized(provider.id(), clientResponse.getStatusCode().value());
+                    throw AiProviderErrors.anthropic(clientResponse.getStatusCode().value(), readErrorBody(clientResponse));
                 })
                 .body(JsonNode.class);
             JsonNode content = response == null ? null : response.path("content").path(0).path("text");
@@ -93,6 +96,14 @@ public class AiRuntimeService {
             throw exception;
         } catch (Exception exception) {
             throw AiProviderErrors.sanitized(provider.id(), 502);
+        }
+    }
+
+    private static String readErrorBody(ClientHttpResponse response) {
+        try {
+            return new String(response.getBody().readNBytes(8192), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            return "";
         }
     }
 }
