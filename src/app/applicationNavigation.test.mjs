@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 
 const sourceText = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+const providerSettingsText = readFileSync(new URL("./AiProviderSettings.tsx", import.meta.url), "utf8");
 const source = ts.createSourceFile("page.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 function nodesMatching(predicate) {
@@ -69,4 +70,30 @@ test("monitoring navigation and view remain guarded by the ADMIN role", () => {
   const source = sourceText.replaceAll(/\s+/g, "");
   assert.ok(source.includes('authRole==="ADMIN"&&<>'), "admin navigation should only render for administrators");
   assert.ok(source.includes('page==="PlatformMonitoring"&&authRole==="ADMIN"'), "admin monitoring view should independently enforce the role guard");
+});
+
+test("failed AI opening questions can be retried on the saved session", () => {
+  const compact = sourceText.replaceAll(/\s+/g, "");
+  assert.match(compact, /asyncfunctionretryOpeningQuestion\(\).*requestOpeningQuestion\(sessionId\)/);
+  assert.ok(compact.includes('sessionId&&aiConfigured&&!aiReply&&notice'), "retry should appear only when a session has no opening reply");
+  assert.ok(compact.includes('Retryopeningquestion'), "the interview room should expose a retry control");
+  assert.ok(compact.includes('fetch(`${API_BASE}/api/interview/start`'), "retry should use the idempotent opening endpoint");
+});
+
+test("AI Insights checks a selected transcript before analyzing it", () => {
+  const compact = sourceText.replaceAll(/\s+/g, "");
+  assert.ok(compact.includes('aria-label="Interviewtoanalyze"'), "users should be able to choose a saved interview");
+  assert.match(compact, /api\/sessions\/\$\{selectedInsightSessionId\}\/turns/);
+  assert.ok(compact.includes('!insightHasTranscript'), "analysis should stay disabled until transcript turns exist");
+  assert.ok(compact.includes('Thissessionhasnotranscriptturnsyet.'), "empty transcripts should offer a clear next step");
+  assert.ok(compact.includes('sessionId:selectedInsightSessionId'), "analysis should use the selected session");
+});
+
+test("provider credential and model access are not described as successful AI inference", () => {
+  assert.doesNotMatch(sourceText, /AI coach connected|Backend and AI connected|Provider connected/);
+  assert.match(sourceText, /provider active · inference unverified/i);
+  assert.match(providerSettingsText, /Credential saved/);
+  assert.match(providerSettingsText, /Active · not tested/);
+  assert.match(providerSettingsText, /Last inference test passed/);
+  assert.match(providerSettingsText, /Credential storage, model discovery, and inference are separate checks/);
 });

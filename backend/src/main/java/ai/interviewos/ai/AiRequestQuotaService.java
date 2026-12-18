@@ -1,6 +1,7 @@
 package ai.interviewos.ai;
 
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -27,9 +28,10 @@ public class AiRequestQuotaService {
             VALUES (?, (now() AT TIME ZONE 'UTC')::date, 1)
             ON CONFLICT (owner_id, usage_date) DO UPDATE
                 SET request_count = user_ai_daily_usage.request_count + 1
-                WHERE user_ai_daily_usage.request_count < ?
+                WHERE user_ai_daily_usage.request_count < LEAST(?, COALESCE(
+                    (SELECT daily_limit FROM user_ai_request_limit WHERE owner_id = EXCLUDED.owner_id), ?))
             RETURNING request_count
-            """, (rs, rowNum) -> rs.getInt(1), ownerId, dailyLimit);
+            """, (rs, rowNum) -> rs.getInt(1), ownerId, dailyLimit, dailyLimit);
         if (reserved.isEmpty()) {
             throw new LimitExceededException();
         }
@@ -41,7 +43,26 @@ public class AiRequestQuotaService {
                 WHERE owner_id = ? AND usage_date = (now() AT TIME ZONE 'UTC')::date), 0)
             """, Integer.class, ownerId);
         int used = count == null ? 0 : count;
-        return Map.of("dailyLimit", dailyLimit, "requestsUsed", used, "requestsRemaining", Math.max(0, dailyLimit - used));
+        List<Integer> configuredLimits = jdbc.queryForList(
+            "SELECT daily_limit FROM user_ai_request_limit WHERE owner_id=?", Integer.class, ownerId);
+        Integer configuredLimit = configuredLimits.isEmpty() ? null : configuredLimits.getFirst();
+        int effectiveLimit = configuredLimit == null ? dailyLimit : Math.min(configuredLimit, dailyLimit);
+        return Map.of("dailyLimit", effectiveLimit, "serverMax", dailyLimit, "requestsUsed", used,
+            "requestsRemaining", Math.max(0, effectiveLimit - used));
+    }
+
+    public Map<String, Integer> setDailyLimit(UUID ownerId, int requestedLimit) {
+        if (requestedLimit < 1 || requestedLimit > dailyLimit) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Daily request limit must be between 1 and the server maximum of " + dailyLimit);
+        }
+        jdbc.update("""
+            INSERT INTO user_ai_request_limit(owner_id, daily_limit)
+            VALUES (?, ?)
+            ON CONFLICT (owner_id) DO UPDATE
+                SET daily_limit=EXCLUDED.daily_limit, updated_at=now()
+            """, ownerId, requestedLimit);
+        return usage(ownerId);
     }
 
     public static class LimitExceededException extends ResponseStatusException {

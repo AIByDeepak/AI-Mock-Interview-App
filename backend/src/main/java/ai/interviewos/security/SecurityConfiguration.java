@@ -15,6 +15,8 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.OctetSequenceKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.nimbusds.jose.proc.SecurityContext;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,6 +37,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -43,6 +46,19 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfiguration {
+    @Bean
+    DesignBoardBodySizeFilter designBoardBodySizeFilter(ObjectMapper mapper) {
+        return new DesignBoardBodySizeFilter(mapper);
+    }
+
+    @Bean
+    FilterRegistrationBean<DesignBoardBodySizeFilter> disableDesignBoardBodySizeServletRegistration(
+        DesignBoardBodySizeFilter filter) {
+        FilterRegistrationBean<DesignBoardBodySizeFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
     @Bean
     SecretKey jwtSigningKey(@Value("${JWT_SECRET_BASE64:}") String configuredSecret,
                             @Value("${spring.profiles.active:}") String activeProfiles) {
@@ -97,7 +113,8 @@ public class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ApiSecurityErrors securityErrors,
-                                           AuthRateLimitFilter authRateLimitFilter) throws Exception {
+                                           AuthRateLimitFilter authRateLimitFilter,
+                                           DesignBoardBodySizeFilter designBoardBodySizeFilter) throws Exception {
         JwtAuthenticationConverter jwtConverter = new JwtAuthenticationConverter();
         jwtConverter.setJwtGrantedAuthoritiesConverter(jwt -> roleAuthorities(jwt.getClaim("roles")));
 
@@ -108,6 +125,7 @@ public class SecurityConfiguration {
             .cors(Customizer.withDefaults())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .addFilterBefore(authRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(designBoardBodySizeFilter, AuthorizationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Let Spring render the original exception response. This only applies to
                 // container ERROR dispatches; direct requests to /error remain denied.

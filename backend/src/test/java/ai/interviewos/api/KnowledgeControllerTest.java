@@ -15,6 +15,8 @@ import java.util.UUID;
 
 import ai.interviewos.ai.AiRuntimeService;
 import ai.interviewos.knowledge.InterviewKnowledgeService;
+import ai.interviewos.knowledge.KnowledgeRetrievalService;
+import ai.interviewos.knowledge.QdrantHybridRetriever;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,10 +36,11 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 
 @WebMvcTest(KnowledgeController.class)
 @AutoConfigureMockMvc
-@Import({InterviewKnowledgeService.class, KnowledgeControllerTest.TestSecurityConfiguration.class})
+@Import({InterviewKnowledgeService.class, KnowledgeRetrievalService.class, KnowledgeControllerTest.TestSecurityConfiguration.class})
 class KnowledgeControllerTest {
     @Autowired MockMvc mvc;
     @MockBean AiRuntimeService ai;
+    @MockBean QdrantHybridRetriever dense;
 
     private UUID owner;
     private org.springframework.test.web.servlet.request.RequestPostProcessor user;
@@ -58,6 +61,7 @@ class KnowledgeControllerTest {
 
     @BeforeEach
     void setUp() {
+        when(dense.readiness()).thenReturn(new QdrantHybridRetriever.Readiness(false, "embedding_not_configured"));
         owner = UUID.randomUUID();
         user = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", List.of("ROLE_USER")))
             .authorities(new SimpleGrantedAuthority("ROLE_USER"));
@@ -75,7 +79,9 @@ class KnowledgeControllerTest {
             .andExpect(jsonPath("$.sources[0].id").value("IO-Q-001"))
             .andExpect(jsonPath("$.sources[0].topic").value("Distributed systems"))
             .andExpect(jsonPath("$.sources[0].provenance").value("InterviewOS original content"))
-            .andExpect(jsonPath("$.sources[0].license").value("LicenseRef-InterviewOS-Original"));
+            .andExpect(jsonPath("$.sources[0].license").value("LicenseRef-InterviewOS-Original"))
+            .andExpect(jsonPath("$.retrievalMode").value("lexical"))
+            .andExpect(jsonPath("$.retrievalStatus").value("embedding_not_configured"));
 
         verify(ai).generate(eq(owner), anyString(), anyString());
     }

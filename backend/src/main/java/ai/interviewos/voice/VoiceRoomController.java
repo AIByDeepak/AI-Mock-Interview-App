@@ -7,6 +7,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -17,6 +18,11 @@ public class VoiceRoomController {
 
     public VoiceRoomController(LiveKitVoiceTokenService tokens) {
         this.tokens = tokens;
+    }
+
+    @GetMapping("/status")
+    public Map<String, Object> status() {
+        return tokens.readiness();
     }
 
     @PostMapping("/{sessionId}/token")

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connectDiagram, createDebouncedDiagramWriter, moveDiagramNode, parseDiagram, removeDiagramNode } from "./designDiagram.mjs";
+import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, parseDiagram, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
@@ -66,4 +66,68 @@ test("flush preserves the latest draft on teardown and cancel discards an unwant
   writer.cancel();
   assert.deepEqual(writes, ["latest-board"]);
   assert.equal(timers.size, 0);
+});
+
+test("automatic layout creates stable separated rows and returns bounds containing every node", () => {
+  const input = Array.from({ length: 11 }, (_, index) => ({ ...nodes[index % nodes.length], id: `node-${index}` }));
+  const layout = autoLayoutDiagram(input, { boardWidth: 500, boardHeight: 300, padding: 16, nodeWidth: 190, nodeHeight: 78, gapX: 32, gapY: 28 });
+  assert.equal(layout.columns, 2);
+  assert.equal(layout.rows, 6);
+  for (const node of layout.nodes) {
+    assert.ok(node.x >= 16 && node.y >= 16);
+    assert.ok(node.x + 190 <= layout.width);
+    assert.ok(node.y + 78 <= layout.height);
+  }
+  for (let left = 0; left < layout.nodes.length; left += 1) {
+    for (let right = left + 1; right < layout.nodes.length; right += 1) {
+      const a = layout.nodes[left];
+      const b = layout.nodes[right];
+      const overlaps = a.x < b.x + 190 && a.x + 190 > b.x && a.y < b.y + 78 && a.y + 78 > b.y;
+      assert.equal(overlaps, false, `${a.id} overlaps ${b.id}`);
+    }
+  }
+  assert.deepEqual(autoLayoutDiagram(input, { boardWidth: 500 }).nodes.map(({ x, y }) => [x, y]), autoLayoutDiagram(input, { boardWidth: 500 }).nodes.map(({ x, y }) => [x, y]));
+});
+
+test("automatic layout grows the reported canvas for narrow and tall boards", () => {
+  const narrow = autoLayoutDiagram([nodes[0]], { boardWidth: 100, boardHeight: 40 });
+  assert.ok(narrow.width >= narrow.nodes[0].x + 190);
+  assert.ok(narrow.height >= narrow.nodes[0].y + 78);
+  const empty = autoLayoutDiagram([], { boardWidth: 320, boardHeight: 180 });
+  assert.deepEqual(empty.nodes, []);
+  assert.equal(empty.rows, 0);
+  assert.equal(empty.columns, 0);
+});
+
+test("diagram history snapshots support undo, redo, branch reset, and bounded entries", () => {
+  const history = createDiagramHistory({ nodes: [nodes[0]], edges: [] }, 2);
+  const second = { nodes: [nodes[0], nodes[1]], edges: [] };
+  const third = { nodes: [nodes[0], nodes[1], { ...nodes[0], id: "c" }], edges: [] };
+  const fourth = { nodes: [nodes[0], nodes[1], { ...nodes[0], id: "c" }, { ...nodes[1], id: "d" }], edges: [] };
+  history.commit(second);
+  history.commit(third);
+  history.commit(fourth);
+  assert.equal(history.canUndo(), true);
+  assert.deepEqual(history.undo(), third);
+  assert.deepEqual(history.undo(), second);
+  assert.equal(history.canUndo(), false); // Initial snapshot was evicted at the two-entry limit.
+  assert.deepEqual(history.redo(), third);
+  history.commit({ nodes: [nodes[1]], edges: [] });
+  assert.equal(history.canRedo(), false);
+  assert.deepEqual(history.undo(), third);
+  const returned = history.current();
+  returned.nodes[0].title = "mutated outside";
+  assert.notEqual(history.current().nodes[0].title, "mutated outside");
+});
+
+test("diagram transforms clamp zoom and pan and preserve the cursor anchor when zooming", () => {
+  const bounds = { minScale: 0.5, maxScale: 2, minX: -100, maxX: 100, minY: -80, maxY: 80 };
+  assert.deepEqual(clampDiagramTransform({ scale: 8, x: -500, y: 500 }, bounds), { scale: 2, x: -100, y: 80 });
+  assert.deepEqual(panDiagramTransform({ scale: 1, x: 90, y: -70 }, 40, -30, bounds), { scale: 1, x: 100, y: -80 });
+  const before = { scale: 1, x: 10, y: -5 };
+  const point = { x: 150, y: 90 };
+  const zoomed = zoomDiagramTransformAt(before, 1.5, point, bounds);
+  assert.deepEqual(zoomed, { scale: 1.5, x: -60, y: -52.5 });
+  assert.deepEqual(zoomDiagramTransformAt(zoomed, 100, point, bounds), { scale: 2, x: -100, y: -80 });
+  assert.deepEqual(clampDiagramTransform({ scale: Number.NaN, x: Infinity, y: -Infinity }), { scale: 1, x: 0, y: 0 });
 });

@@ -1,17 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, Plus, RotateCcw, Server, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, MoveDown, MoveLeft, MoveRight, MoveUp, Plus, Redo2, RotateCcw, Server, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { connectDiagram, createDebouncedDiagramWriter, moveDiagramNode, parseDiagram, removeDiagramNode } from "./designDiagram.mjs";
+import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { loadDesignBoard, saveDesignBoard, saveLocalDesignBoard } from "./designBoardPersistence.mjs";
 
 type DiagramMode = "HLD" | "LLD";
 type NodeKind = "client" | "service" | "database" | "queue" | "class";
 type DiagramNode = { id: string; kind: NodeKind; title: string; detail: string; x: number; y: number };
 type DiagramEdge = { id: string; from: string; to: string; label: string };
 type SavedDiagram = { nodes: DiagramNode[]; edges: DiagramEdge[] };
+type DiagramTransform = { scale: number; x: number; y: number };
+type NodeDrag = { nodeId: string; offsetX: number; offsetY: number; transform: DiagramTransform; latest: SavedDiagram };
+const NODE_WIDTH = 190;
+const NODE_HEIGHT = 78;
 
-const STORAGE_KEY = "interviewos-design-workshop-v1";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 const templates: Record<NodeKind, Omit<DiagramNode, "id"|"x"|"y">> = {
   client: { kind: "client", title: "Client", detail: "Web or mobile app" },
   service: { kind: "service", title: "Service", detail: "Business logic" },
@@ -23,82 +28,245 @@ const icons: Record<NodeKind, typeof Server> = { client: Blocks, service: Server
 
 function freshDiagram(): SavedDiagram { return { nodes: [], edges: [] }; }
 
-export default function DesignWorkshop() {
+export default function DesignWorkshop({ token }: { token: string }) {
   const boardRef = useRef<HTMLDivElement>(null);
   const persistence = useRef<ReturnType<typeof createDebouncedDiagramWriter> | null>(null);
+  const remoteSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const panStart = useRef<{ pointerId: number; clientX: number; clientY: number; transform: DiagramTransform } | null>(null);
+  const nodeDrag = useRef<NodeDrag | null>(null);
+  const history = useRef({ HLD: createDiagramHistory(freshDiagram()), LLD: createDiagramHistory(freshDiagram()) });
   const [mode, setMode] = useState<DiagramMode>("HLD");
   const [diagram, setDiagram] = useState<SavedDiagram>(freshDiagram);
+  const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 570 });
+  const [transform, setTransform] = useState({ scale: 1, x: 0, y: 0 });
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedId, setSelectedId] = useState("");
   const [edgeLabel, setEdgeLabel] = useState("request / response");
   const [notice, setNotice] = useState("");
-  const [ready, setReady] = useState(false);
+  const [readyIdentity, setReadyIdentity] = useState("");
+  const [savedToAccount, setSavedToAccount] = useState(false);
+  const identity = `${mode}:${token}`;
+  const ready = readyIdentity === identity;
 
   useEffect(() => {
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      try {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          const parsed = parseDiagram(JSON.parse(stored));
-          if (parsed) setDiagram(parsed);
-          else setNotice("Saved diagram data is invalid. Start a new board or import a backup.");
-        }
-      } catch { setNotice("Saved diagram could not be read. Start a new board or export a backup."); }
-      setReady(true);
+      void loadDesignBoard({ token, mode, apiBase: API_BASE }).then((result) => {
+        if (cancelled) return;
+        const restored = result.diagram as SavedDiagram;
+        history.current[mode].reset(restored);
+        setHistoryState({ canUndo: false, canRedo: false });
+        setDiagram(restored);
+        const viewportWidth = Math.max(260, boardRef.current?.clientWidth ?? 1200);
+        const contentWidth = restored.nodes.reduce((max, node) => Math.max(max, node.x + NODE_WIDTH + 16), viewportWidth);
+        const contentHeight = restored.nodes.reduce((max, node) => Math.max(max, node.y + NODE_HEIGHT + 16), 570);
+        setCanvasSize({ width: contentWidth, height: contentHeight });
+        setTransform({ scale: 1, x: 0, y: 0 });
+        setSelectedId("");
+        setSavedToAccount(result.source === "account");
+        setReadyIdentity(identity);
+        if (result.warning) setNotice(result.warning);
+      }).catch((error: unknown) => {
+        if (cancelled) return;
+        history.current[mode].reset(freshDiagram());
+        setHistoryState({ canUndo: false, canRedo: false });
+        setDiagram(freshDiagram());
+        setReadyIdentity(identity);
+        setNotice(error instanceof Error ? error.message : "Could not load your account design board.");
+      });
     }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [identity, mode, token]);
 
   useEffect(() => {
+    let disposed = false;
     const writer = createDebouncedDiagramWriter((value: SavedDiagram) => {
-      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value)); }
+      try { saveLocalDesignBoard(window.localStorage, mode, value, token); }
       catch { window.setTimeout(() => setNotice("Local storage is full. Export this board before continuing."), 0); }
+      if (!token) return;
+      remoteSaveQueue.current = remoteSaveQueue.current.catch(() => undefined).then(async () => {
+        await saveDesignBoard({ token, mode, diagram: value, apiBase: API_BASE });
+        if (!disposed) setSavedToAccount(true);
+      }).catch((error: unknown) => {
+        if (!disposed) setNotice(error instanceof Error ? `Saved in this browser, but account sync failed: ${error.message}` : "Saved in this browser, but account sync failed.");
+      });
     });
     persistence.current = writer;
-    return () => { writer.flush(); persistence.current = null; };
-  }, []);
+    return () => { writer.flush(); disposed = true; persistence.current = null; };
+  }, [mode, token]);
 
   useEffect(() => {
     if (!ready) return;
     persistence.current?.schedule(diagram);
-  }, [diagram, ready]);
+  }, [diagram, mode, ready]);
 
   const selected = diagram.nodes.find((node) => node.id === selectedId);
   const selectedPeers = useMemo(() => diagram.nodes.filter((node) => node.id !== selectedId), [diagram.nodes, selectedId]);
-
-  function addNode(kind: NodeKind) {
-    const n = diagram.nodes.length;
-    const node: DiagramNode = { ...templates[kind], id: crypto.randomUUID(), x: 60 + (n % 3) * 260, y: 60 + Math.floor(n / 3) * 150 };
-    setDiagram((current) => ({ ...current, nodes: [...current.nodes, node] }));
-    setSelectedId(node.id); setNotice("");
+  function updateDiagram(next: SavedDiagram | ((current: SavedDiagram) => SavedDiagram)) {
+    const value = typeof next === "function" ? next(diagram) : next;
+    setDiagram(history.current[mode].commit(value));
+    setHistoryState({ canUndo: history.current[mode].canUndo(), canRedo: history.current[mode].canRedo() });
   }
 
-  function moveNode(nodeId: string, clientX: number, clientY: number) {
-    const board = boardRef.current;
-    if (!board) return;
-    const bounds = board.getBoundingClientRect();
-    const x = clientX - bounds.left - 90;
-    const y = clientY - bounds.top - 36;
-    setDiagram((current) => ({ ...current, nodes: moveDiagramNode(current.nodes,nodeId,x,y,bounds.width,bounds.height) }));
+  function restoreHistory(action: "undo" | "redo") {
+    if (!ready) return;
+    const snapshot = history.current[mode][action]();
+    setDiagram(snapshot);
+    setHistoryState({ canUndo: history.current[mode].canUndo(), canRedo: history.current[mode].canRedo() });
+  }
+
+  function addNode(kind: NodeKind) {
+    if (!ready) return;
+    const n = diagram.nodes.length;
+    const columns = Math.max(1, Math.floor((canvasSize.width - 60) / 260));
+    const node: DiagramNode = { ...templates[kind], id: crypto.randomUUID(), x: 60 + (n % columns) * 260, y: 60 + Math.floor(n / columns) * 150 };
+    setCanvasSize((current) => ({ ...current, height: Math.max(current.height, node.y + NODE_HEIGHT + 24) }));
+    updateDiagram((current) => ({ ...current, nodes: [...current.nodes, node] }));
+    setSelectedId(node.id); setNotice("");
   }
 
   function connect(to: string) {
     if (!selectedId || selectedId === to) return;
-    try { setDiagram((current) => connectDiagram(current,selectedId,to,edgeLabel)); setNotice("Connection added."); }
+    try { updateDiagram(connectDiagram(diagram,selectedId,to,edgeLabel)); setNotice("Connection added."); }
     catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not connect these components."); }
   }
 
   function removeSelected() {
+    if (!ready) return;
     if (!selectedId) return;
-    setDiagram((current) => removeDiagramNode(current,selectedId));
+    updateDiagram(removeDiagramNode(diagram,selectedId));
     setSelectedId(""); setNotice("Selected component and its connections removed.");
   }
 
   function updateSelected(field: "title"|"detail", value: string) {
-    if (!selectedId) return;
-    setDiagram((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === selectedId ? { ...node, [field]: value.slice(0, field === "title" ? 60 : 140) } : node) }));
+    if (!selectedId || !ready) return;
+    updateDiagram({ ...diagram, nodes: diagram.nodes.map((node) => node.id === selectedId ? { ...node, [field]: value.slice(0, field === "title" ? 60 : 140) } : node) });
   }
 
+  function changeMode(next: DiagramMode) {
+    if (next === mode) return;
+    setReadyIdentity("");
+    setSelectedId("");
+    setTransform({ scale: 1, x: 0, y: 0 });
+    setNotice("");
+    setMode(next);
+  }
+
+  function autoLayout() {
+    if (!ready) return;
+    const width = Math.max(260, boardRef.current?.clientWidth ?? canvasSize.width);
+    const height = Math.max(570, canvasSize.height);
+    const layout = autoLayoutDiagram(diagram.nodes, { boardWidth: width, boardHeight: height });
+    setCanvasSize({ width: layout.width, height: layout.height });
+    updateDiagram({ ...diagram, nodes: layout.nodes as DiagramNode[] });
+    setTransform({ scale: 1, x: 0, y: 0 });
+    setNotice("Components arranged without overlap.");
+  }
+
+  function handleBoardPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest("[data-diagram-node]") || event.button !== 0 || !ready) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panStart.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, transform };
+  }
+
+  function handleBoardPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const start = panStart.current;
+    if (!start) return;
+    if (start.pointerId !== event.pointerId) return;
+    setTransform(panDiagramTransform(start.transform, event.clientX - start.clientX, event.clientY - start.clientY));
+  }
+
+  function handleBoardPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    if (panStart.current?.pointerId === event.pointerId) panStart.current = null;
+  }
+
+  function startNodeDrag(event: React.PointerEvent<HTMLElement>, node: DiagramNode) {
+    if (!ready || event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelectedId(node.id);
+    const bounds = boardRef.current?.getBoundingClientRect();
+    const x = bounds ? (event.clientX - bounds.left - transform.x) / transform.scale : node.x;
+    const y = bounds ? (event.clientY - bounds.top - transform.y) / transform.scale : node.y;
+    nodeDrag.current = { nodeId: node.id, offsetX: x - node.x, offsetY: y - node.y, transform, latest: diagram };
+  }
+
+  function dragNode(event: React.PointerEvent<HTMLElement>) {
+    const drag = nodeDrag.current;
+    const bounds = boardRef.current?.getBoundingClientRect();
+    if (!ready || !drag || !bounds || (event.buttons & 1) !== 1) return;
+    const x = (event.clientX - bounds.left - drag.transform.x) / drag.transform.scale - drag.offsetX;
+    const y = (event.clientY - bounds.top - drag.transform.y) / drag.transform.scale - drag.offsetY;
+    drag.latest = { ...drag.latest, nodes: moveDiagramNode(drag.latest.nodes, drag.nodeId, x, y, canvasSize.width, canvasSize.height) };
+    setDiagram(drag.latest);
+  }
+
+  function finishNodeDrag() {
+    const drag = nodeDrag.current;
+    if (!drag) return;
+    nodeDrag.current = null;
+    setDiagram(history.current[mode].commit(drag.latest));
+    setHistoryState({ canUndo: history.current[mode].canUndo(), canRedo: history.current[mode].canRedo() });
+  }
+
+  function handleBoardWheel(event: React.WheelEvent<HTMLDivElement>) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    setTransform((current) => zoomDiagramTransformAt(current, event.deltaY < 0 ? 1.1 : 0.9,
+      { x: event.clientX - bounds.left, y: event.clientY - bounds.top }));
+  }
+
+  function zoom(factor: number) {
+    const bounds = boardRef.current?.getBoundingClientRect();
+    setTransform((current) => zoomDiagramTransformAt(current, factor,
+      { x: (bounds?.width ?? 0) / 2, y: (bounds?.height ?? 0) / 2 }));
+  }
+
+  function resetView() { setTransform({ scale: 1, x: 0, y: 0 }); }
+  function pan(dx: number, dy: number) { setTransform((current) => panDiagramTransform(current, dx, dy)); }
+
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (width) setCanvasSize((current) => ({ ...current, width: Math.max(current.width, Math.max(260, width)) }));
+    });
+    observer.observe(board);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName))) return;
+      if (key === "z" || key === "y") {
+        if (!ready) return;
+        event.preventDefault();
+        const snapshot = history.current[mode][key === "y" || event.shiftKey ? "redo" : "undo"]();
+        setDiagram(snapshot);
+        setHistoryState({ canUndo: history.current[mode].canUndo(), canRedo: history.current[mode].canRedo() });
+      } else if (key === "+" || key === "=") {
+        event.preventDefault();
+        const bounds = boardRef.current?.getBoundingClientRect();
+        setTransform((current) => zoomDiagramTransformAt(current, 1.1, { x: (bounds?.width ?? 0) / 2, y: (bounds?.height ?? 0) / 2 }));
+      } else if (key === "-") {
+        event.preventDefault();
+        const bounds = boardRef.current?.getBoundingClientRect();
+        setTransform((current) => zoomDiagramTransformAt(current, 0.9, { x: (bounds?.width ?? 0) / 2, y: (bounds?.height ?? 0) / 2 }));
+      } else if (key === "0") {
+        event.preventDefault(); setTransform({ scale: 1, x: 0, y: 0 });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, ready]);
+
   function exportDiagram() {
+    if (!ready) return;
     const payload = JSON.stringify({ version: 1, mode, ...diagram }, null, 2);
     const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = `interviewos-${mode.toLowerCase()}-diagram.json`; anchor.click(); URL.revokeObjectURL(url);
@@ -106,27 +274,47 @@ export default function DesignWorkshop() {
   }
 
   function resetDiagram() {
-    setDiagram(freshDiagram()); setSelectedId(""); setNotice("Board cleared.");
+    if (!ready) return;
+    updateDiagram(freshDiagram()); setSelectedId(""); setNotice("Board cleared.");
   }
 
   const positions = new Map(diagram.nodes.map((node) => [node.id, node]));
   return <div className={styles.page}>
-    <header className={styles.heading}><div><div className={styles.eyebrow}><Layers3 size={13}/> SYSTEM DESIGN PRACTICE</div><h1>Design workshop</h1><p>Sketch service boundaries or class relationships. Boards save only in this browser and can be exported as JSON.</p></div><div className={styles.modeSwitch} role="group" aria-label="Diagram detail level"><button className={mode === "HLD" ? styles.modeActive : ""} onClick={() => setMode("HLD")}>High-level design</button><button className={mode === "LLD" ? styles.modeActive : ""} onClick={() => setMode("LLD")}>Low-level design</button></div></header>
+    <header className={styles.heading}><div><div className={styles.eyebrow}><Layers3 size={13}/> SYSTEM DESIGN PRACTICE</div><h1>Design workshop</h1><p>Sketch service boundaries or class relationships. HLD and LLD boards sync to your account and remain available in this browser.</p><small className={styles.syncStatus} role="status">{!ready ? "Loading your board…" : savedToAccount ? "Saved to your account" : "Saving a local draft"}</small></div><div className={styles.modeSwitch} role="group" aria-label="Diagram detail level"><button className={mode === "HLD" ? styles.modeActive : ""} onClick={() => changeMode("HLD")}>High-level design</button><button className={mode === "LLD" ? styles.modeActive : ""} onClick={() => changeMode("LLD")}>Low-level design</button></div></header>
     <div className={styles.toolbar}>
       <div className={styles.palette} aria-label="Add design component">
         {(mode === "HLD" ? ["client","service","database","queue"] as NodeKind[] : ["client","class","database","queue"] as NodeKind[]).map((kind) => { const Icon = icons[kind]; return <button key={kind} className={styles.tool} onClick={() => addNode(kind)}><Icon size={15}/><span>{templates[kind].title}</span><Plus size={12}/></button>; })}
       </div>
-      <div className={styles.actions}><button onClick={exportDiagram} className={styles.action}><ArrowDownToLine size={14}/> Export</button><button onClick={resetDiagram} className={styles.action}><RotateCcw size={14}/> Clear board</button></div>
+      <div className={styles.actions} role="group" aria-label="Diagram editing actions">
+        <button onClick={() => restoreHistory("undo")} className={styles.action} disabled={!ready || !historyState.canUndo} aria-label="Undo diagram change" title="Undo (Ctrl/Command+Z)"><Undo2 size={14}/> Undo</button>
+        <button onClick={() => restoreHistory("redo")} className={styles.action} disabled={!ready || !historyState.canRedo} aria-label="Redo diagram change" title="Redo (Ctrl/Command+Shift+Z)"><Redo2 size={14}/> Redo</button>
+        <button onClick={autoLayout} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Automatically arrange components" title="Arrange components in a non-overlapping grid"><Layers3 size={14}/> Auto layout</button>
+        <button onClick={exportDiagram} className={styles.action} disabled={!ready} aria-label="Export diagram as JSON"><ArrowDownToLine size={14}/> Export</button>
+        <button onClick={resetDiagram} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Clear diagram board"><RotateCcw size={14}/> Clear board</button>
+      </div>
+      <div className={styles.viewControls} role="group" aria-label="Diagram view controls">
+        <button className={styles.action} onClick={() => zoom(0.9)} disabled={!ready} aria-label="Zoom out" title="Zoom out (Ctrl/Command+-)"><ZoomOut size={14}/></button>
+        <output className={styles.zoomLevel} aria-label="Current zoom level">{Math.round(transform.scale * 100)}%</output>
+        <button className={styles.action} onClick={() => zoom(1.1)} disabled={!ready} aria-label="Zoom in" title="Zoom in (Ctrl/Command++)"><ZoomIn size={14}/></button>
+        <button className={styles.action} onClick={resetView} disabled={!ready} aria-label="Reset diagram view" title="Reset zoom and pan (Ctrl/Command+0)">Reset view</button>
+        <button className={styles.action} onClick={() => pan(0, 80)} disabled={!ready} aria-label="Pan canvas up" title="Pan canvas up"><MoveUp size={14}/></button>
+        <button className={styles.action} onClick={() => pan(-80, 0)} disabled={!ready} aria-label="Pan canvas right" title="Pan canvas right"><MoveLeft size={14}/></button>
+        <button className={styles.action} onClick={() => pan(80, 0)} disabled={!ready} aria-label="Pan canvas left" title="Pan canvas left"><MoveRight size={14}/></button>
+        <button className={styles.action} onClick={() => pan(0, -80)} disabled={!ready} aria-label="Pan canvas down" title="Pan canvas down"><MoveDown size={14}/></button>
+        <small>Drag empty canvas to pan · Ctrl/⌘ + wheel to zoom</small>
+      </div>
     </div>
     <section className={styles.layout}>
-      <div ref={boardRef} className={styles.board} aria-label={`${mode} diagram canvas`}>
-        <svg className={styles.edges} aria-hidden="true">
-          {diagram.edges.map((edge) => { const from = positions.get(edge.from), to = positions.get(edge.to); if (!from || !to) return null; const x1=from.x+90,y1=from.y+40,x2=to.x+90,y2=to.y+40; return <g key={edge.id}><line x1={x1} y1={y1} x2={x2} y2={y2}/><text x={(x1+x2)/2} y={(y1+y2)/2-7}>{edge.label}</text></g>; })}
+      <div ref={boardRef} className={styles.board} aria-label={`${mode} diagram canvas`} aria-busy={!ready} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={handleBoardPointerUp} onPointerCancel={handleBoardPointerUp} onWheel={handleBoardWheel}>
+        <div className={styles.stage} style={{ width: canvasSize.width, height: canvasSize.height, transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}>
+        <svg className={styles.edges} width={canvasSize.width} height={canvasSize.height} viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`} aria-hidden="true">
+          {diagram.edges.map((edge) => { const from = positions.get(edge.from), to = positions.get(edge.to); if (!from || !to) return null; const x1=from.x+NODE_WIDTH/2,y1=from.y+NODE_HEIGHT/2,x2=to.x+NODE_WIDTH/2,y2=to.y+NODE_HEIGHT/2; return <g key={edge.id}><line x1={x1} y1={y1} x2={x2} y2={y2}/><text x={(x1+x2)/2} y={(y1+y2)/2-7}>{edge.label}</text></g>; })}
         </svg>
         {!diagram.nodes.length && <div className={styles.empty}><span><Layers3 size={20}/></span><b>Your {mode} board is ready</b><small>Add components, drag them into place, then connect selected items from the inspector.</small></div>}
-        {diagram.nodes.map((node) => { const Icon = icons[node.kind]; return <article key={node.id} className={`${styles.node} ${selectedId === node.id ? styles.nodeSelected : ""}`} style={{ left: node.x, top: node.y, touchAction: "none" }} onPointerDown={(event) => { setSelectedId(node.id); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { if (event.buttons === 1) moveNode(node.id,event.clientX,event.clientY); }} onKeyDown={(event) => { const d=event.shiftKey?20:8; const step={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]} as const; const delta=step[event.key as keyof typeof step]; if(delta){event.preventDefault();setDiagram((current)=>({...current,nodes:current.nodes.map((item)=>item.id===node.id?{...item,x:Math.max(8,item.x+delta[0]),y:Math.max(8,item.y+delta[1])}:item)}));} }} tabIndex={0} aria-label={`${node.title}, draggable component`}>
+        {diagram.nodes.map((node) => { const Icon = icons[node.kind]; return <article key={node.id} data-diagram-node="true" className={`${styles.node} ${selectedId === node.id ? styles.nodeSelected : ""}`} style={{ left: node.x, top: node.y, touchAction: "none" }} onPointerDown={(event) => startNodeDrag(event, node)} onPointerMove={dragNode} onPointerUp={finishNodeDrag} onPointerCancel={finishNodeDrag} onLostPointerCapture={finishNodeDrag} onKeyDown={(event) => { const d=event.shiftKey?20:8; const step={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]} as const; const delta=step[event.key as keyof typeof step]; if(delta && ready){event.preventDefault();updateDiagram((current)=>({...current,nodes:moveDiagramNode(current.nodes,node.id,node.x+delta[0],node.y+delta[1],canvasSize.width,canvasSize.height)}));} }} tabIndex={0} aria-label={`${node.title}, draggable component. Use arrow keys to move.`}>
             <div className={styles.nodeIcon}><Icon size={16}/></div><div className={styles.nodeCopy}><b>{node.title || "Untitled"}</b><small>{node.detail || "Add a responsibility"}</small></div>
           </article>; })}
+        </div>
       </div>
       <aside className={styles.inspector} aria-label="Component inspector">
         <div className={styles.inspectorHead}><span className={styles.eyebrow}>INSPECTOR</span><h2>{selected ? "Edit component" : "Connect components"}</h2><p>{selected ? "Move with pointer or arrow keys." : "Select a component to edit or connect it."}</p></div>

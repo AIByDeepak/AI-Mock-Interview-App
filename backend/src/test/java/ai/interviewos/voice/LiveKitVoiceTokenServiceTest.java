@@ -100,7 +100,55 @@ class LiveKitVoiceTokenServiceTest {
         }
     }
 
+    @Test
+    void rejectsInsecureRemoteOrCredentialBearingServerUrls() {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class), eq(sessionId), eq(ownerId))).thenReturn(1);
+
+        for (String invalidUrl : new String[] {
+            "http://voice.example.test",
+            "ws://voice.example.test",
+            "wss://user:password@voice.example.test",
+            "wss://voice.example.test?api_key=secret",
+            "wss://voice.example.test#fragment",
+            "not-a-url"
+        }) {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service(invalidUrl, API_KEY, API_SECRET).issueJoinToken(ownerId, sessionId));
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+        }
+    }
+
+    @Test
+    void permitsInsecureWebsocketOnlyForLoopbackOutsideProductionProfile() {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class), eq(sessionId), eq(ownerId))).thenReturn(1);
+
+        Map<String, Object> response = service("ws://localhost:7880", API_KEY, API_SECRET).issueJoinToken(ownerId, sessionId);
+        assertEquals("ws://localhost:7880", response.get("serverUrl"));
+
+        ResponseStatusException productionError = assertThrows(ResponseStatusException.class,
+            () -> service("ws://localhost:7880", API_KEY, API_SECRET, "prod").issueJoinToken(ownerId, sessionId));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, productionError.getStatusCode());
+    }
+
+    @Test
+    void readinessExposesOnlyBooleanAndStatusAndRejectsControlCharactersInSecrets() {
+        LiveKitVoiceTokenService valid = service(SERVER_URL, API_KEY, API_SECRET);
+        assertEquals(Map.of("configured", true, "status", "ready"), valid.readiness());
+        assertEquals(Map.of("configured", false, "status", "not_configured"),
+            service(SERVER_URL, API_KEY, API_SECRET + "\nforged", "prod").readiness());
+        org.junit.jupiter.api.Assertions.assertFalse(valid.readiness().containsKey("apiSecret"));
+        org.junit.jupiter.api.Assertions.assertFalse(valid.readiness().containsKey("apiKey"));
+    }
+
     private LiveKitVoiceTokenService service(String url, String key, String secret) {
         return new LiveKitVoiceTokenService(jdbc, url, key, secret);
+    }
+
+    private LiveKitVoiceTokenService service(String url, String key, String secret, String profiles) {
+        return new LiveKitVoiceTokenService(jdbc, url, key, secret, profiles);
     }
 }

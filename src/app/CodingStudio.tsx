@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Editor from "@monaco-editor/react";
 import { Braces, Copy, RotateCcw, Sparkles } from "lucide-react";
 import styles from "./CodingStudio.module.css";
-import { MAX_SOURCE_CHARS, parseCodingDraft, serializeCodingDraft } from "./codingDraft.mjs";
+import { EXECUTABLE_CODING_LANGUAGES, MAX_SOURCE_CHARS, parseCodingDraft, serializeCodingDraft } from "./codingDraft.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 const STORAGE_KEY = "interviewos-coding-draft-v1";
@@ -26,6 +26,24 @@ export default function CodingStudio({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [runnerAvailable, setRunnerAvailable] = useState(false);
+  const [runnerLanguages, setRunnerLanguages] = useState<string[]>([]);
+  const [runnerStatusReady, setRunnerStatusReady] = useState(false);
+  const [stdin, setStdin] = useState("");
+  const [execution, setExecution] = useState<{ status: string; stdout: string; stderr: string; compileOutput: string; message: string; exitCode: number | null; completed: boolean; successful: boolean; executedRemotely: boolean } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE}/api/coding/execution/status`, { signal: controller.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Execution status unavailable");
+        return response.json() as Promise<{ available?: boolean; languages?: string[] }>;
+      })
+      .then((status) => { setRunnerAvailable(status.available === true); setRunnerLanguages(Array.isArray(status.languages) ? status.languages : []); })
+      .catch(() => { setRunnerAvailable(false); setRunnerLanguages([]); })
+      .finally(() => setRunnerStatusReady(true));
+    return () => controller.abort();
+  }, [token]);
 
   function updateSource(value: string) {
     const next = value.slice(0, MAX_SOURCE_CHARS);
@@ -50,6 +68,29 @@ export default function CodingStudio({ token }: { token: string }) {
     finally { setLoading(false); }
   }
 
+  async function executeSource() {
+    setError(""); setExecution(null);
+    if (!token) { setError("Sign in to run code in the remote sandbox."); return; }
+    if (!EXECUTABLE_CODING_LANGUAGES.includes(language)) { setError("SQL stays editable here. SQL execution requires a separately isolated database sandbox."); return; }
+    if (source.length > MAX_SOURCE_CHARS) { setError("Source code exceeds the 20000 character limit."); return; }
+    if (stdin.length > 4_000) { setError("Standard input exceeds the 4000 character limit."); return; }
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/coding/execution`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ language, source, stdin }),
+      });
+      const payload = await response.json() as { status?: string; stdout?: string; stderr?: string; compileOutput?: string; message?: string; exitCode?: number | null; completed?: boolean; successful?: boolean; executedRemotely?: boolean; detail?: string };
+      if (!response.ok) throw new Error(payload.detail ?? payload.message ?? `Code execution failed (HTTP ${response.status}).`);
+      const exitCode = Number.isInteger(payload.exitCode) ? payload.exitCode! : null;
+      const completed = payload.completed ?? exitCode !== null;
+      setExecution({ status: payload.status ?? "Unknown", stdout: payload.stdout ?? "", stderr: payload.stderr ?? "", compileOutput: payload.compileOutput ?? "", message: payload.message ?? "", exitCode, completed, successful: payload.successful ?? (completed && exitCode === 0 && payload.status === "Accepted"), executedRemotely: payload.executedRemotely === true });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Remote code execution failed."); }
+    finally { setLoading(false); }
+  }
+  const canRunSelectedLanguage = runnerAvailable && runnerLanguages.includes(language) && EXECUTABLE_CODING_LANGUAGES.includes(language);
+  const editorLanguage = language === "cpp17" || language === "cpp20" ? "cpp" : language;
+
   async function copySource() {
     try { await navigator.clipboard.writeText(source); setCopied(true); window.setTimeout(() => setCopied(false), 1600); }
     catch { setError("Clipboard access is unavailable. Select and copy the code manually."); }
@@ -58,11 +99,13 @@ export default function CodingStudio({ token }: { token: string }) {
   return <main className={styles.root}>
     <header className={styles.header}><span className={styles.icon}><Braces size={19}/></span><div><span className={styles.eyebrow}>PRACTICE WORKSPACE</span><h1>Coding studio</h1><p>Draft and review interview solutions. Code stays in this browser unless you request an AI review.</p></div></header>
     <section className={styles.editorCard} aria-label="Coding editor">
-      <div className={styles.toolbar}><label>Language<select value={language} onChange={(event) => { try { window.localStorage.setItem(STORAGE_KEY, serializeCodingDraft(event.target.value, source)); notifyDraftChange(); } catch { /* draft remains editable */ } }}><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="java">Java</option><option value="python">Python</option><option value="sql">SQL</option></select></label><span>{source.length.toLocaleString()} / {MAX_SOURCE_CHARS.toLocaleString()} chars</span><div className={styles.actions}><button type="button" onClick={() => void copySource()}><Copy size={14}/>{copied ? "Copied" : "Copy"}</button><button type="button" onClick={() => { setReview(""); setError(""); try { window.localStorage.removeItem(STORAGE_KEY); notifyDraftChange(); } catch { /* ignore */ } }}><RotateCcw size={14}/>Reset</button><button type="button" className={styles.reviewButton} onClick={() => void requestReview()} disabled={loading}>{loading ? "Reviewing…" : <><Sparkles size={14}/>AI code review</>}</button></div></div>
-      <div className={styles.editor} aria-label={`${language} source code`}><Editor height="min(60vh, 620px)" language={language} theme="vs-dark" value={source} onChange={(value) => updateSource(value ?? "")} options={{ minimap: { enabled: false }, fontSize: 13, wordWrap: "on", automaticLayout: true, scrollBeyondLastLine: false, tabSize: 2, ariaLabel: `${language} source editor` }} /></div>
-      <div className={styles.runNotice}><strong>Execution is not enabled.</strong> This workspace does not run submitted code. A sandboxed Judge0 service must be configured before execution can be offered.</div>
+      <div className={styles.toolbar}><label>Language<select value={language} onChange={(event) => { try { window.localStorage.setItem(STORAGE_KEY, serializeCodingDraft(event.target.value, source)); notifyDraftChange(); } catch { /* draft remains editable */ } }}><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="java">Java</option><option value="python">Python</option><option value="go">Go</option><option value="sql">SQL</option><option value="cpp17">C++17</option><option value="cpp20">C++20</option></select></label><span>{source.length.toLocaleString()} / {MAX_SOURCE_CHARS.toLocaleString()} chars</span><div className={styles.actions}><button type="button" onClick={() => void copySource()}><Copy size={14}/>{copied ? "Copied" : "Copy"}</button><button type="button" onClick={() => { setReview(""); setExecution(null); setError(""); try { window.localStorage.removeItem(STORAGE_KEY); notifyDraftChange(); } catch { /* ignore */ } }}><RotateCcw size={14}/>Reset</button><button type="button" className={styles.reviewButton} onClick={() => void requestReview()} disabled={loading}>{loading ? "Reviewing…" : <><Sparkles size={14}/>AI code review</>}</button><button type="button" className={styles.reviewButton} onClick={() => void executeSource()} disabled={loading || !canRunSelectedLanguage || !token} title={language === "sql" ? "SQL requires a separately isolated SQL backend" : !runnerAvailable ? "Remote sandbox is not configured" : "Run in remote sandbox"}>{loading ? "Running…" : "Run code"}</button></div></div>
+      <div className={styles.editor} aria-label={`${language} source code`}><Editor height="min(60vh, 620px)" language={editorLanguage} theme="vs-dark" value={source} onChange={(value) => updateSource(value ?? "")} options={{ minimap: { enabled: false }, fontSize: 13, wordWrap: "on", automaticLayout: true, scrollBeyondLastLine: false, tabSize: 2, ariaLabel: `${language} source editor` }} /></div>
+      <div className={styles.runNotice}><strong>{runnerAvailable ? "Remote sandbox enabled." : runnerStatusReady ? "Execution is not configured." : "Checking sandbox availability…"}</strong> {runnerAvailable ? "Submitted code and input are sent to the configured Judge0 service for isolated execution." : "The editor, local drafts, and AI review remain available. Configure JUDGE0_BASE_URL on the backend to enable safe remote execution."} SQL remains editable but requires a separately isolated SQL backend before it can run.</div>
+      <label className={styles.stdinLabel}>Standard input <textarea value={stdin} maxLength={4_000} onChange={(event) => setStdin(event.target.value)} placeholder="Optional stdin (4,000 character maximum)" /></label>
     </section>
     {error && <p className={styles.error} role="alert">{error}</p>}
+    {execution && <section className={styles.review} aria-live="polite"><h2>Execution · {execution.status}</h2><pre>{execution.stdout || execution.stderr || execution.compileOutput || execution.message || "No output"}</pre><p>{!execution.executedRemotely ? "Execution was not confirmed." : !execution.completed ? "The runner has not returned a final result yet. Check the runner status and retry if needed." : execution.successful ? "Sandbox completed successfully · exit code 0" : `Sandbox completed without success · exit code ${execution.exitCode ?? "not reported"}`}</p></section>}
     {review && <section className={styles.review} aria-live="polite"><h2><Sparkles size={16}/> AI review</h2><pre>{review}</pre><p>Review is model generated and does not mean the code was executed.</p></section>}
   </main>;
 }

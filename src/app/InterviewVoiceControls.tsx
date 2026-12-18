@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { cancelSpeechOutput, createRecognitionRestartController, isExpectedSpeechCancellation, releaseSpeechRecognition, startSpeechRecognitionAfterBargeIn } from "./voiceLifecycle.mjs";
+import { createRecognitionRestartController, createSpeechOutputController, isExpectedSpeechCancellation, releaseSpeechRecognition, replyEffectAction, shouldRestartAfterSpeechError, startSpeechRecognitionAfterBargeIn } from "./voiceLifecycle.mjs";
 import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -54,6 +54,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   const recognition = useRef<BrowserRecognition | null>(null);
   const listeningRef = useRef(false);
   const restartController = useRef<ReturnType<typeof createRecognitionRestartController> | null>(null);
+  const speechOutput = useRef<ReturnType<typeof createSpeechOutputController> | null>(null);
   const lastSpokenReply = useRef("");
   const recorder = useRef<MediaRecorder | null>(null);
   const microphoneStream = useRef<MediaStream | null>(null);
@@ -72,17 +73,16 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     stateCallbackRef.current?.(state);
   }, []);
 
-  function speakAutoReply(text: string) {
-    return new Promise<void>((resolve) => {
-      if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") { resolve(); return; }
-      cancelSpeechOutput(window.speechSynthesis);
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = localeForVoiceLanguage(languageRef.current);
-      utterance.onend = () => resolve();
-      utterance.onerror = () => resolve();
-      window.speechSynthesis.speak(utterance);
-    });
-  }
+  const speakAutoReply = useCallback((text: string) => {
+    if (!speechOutput.current) return Promise.resolve();
+    return speechOutput.current.speak(text, {
+      lang: localeForVoiceLanguage(languageRef.current),
+      onStart: () => setVoiceState("speaking"),
+      onError: (event: { error?: string }) => {
+        if (!isExpectedSpeechCancellation(event.error ?? "")) setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
+      },
+    }).then(() => undefined);
+  }, [setVoiceState]);
 
   const submitVoiceTurn = useCallback(async (transcript: string) => {
     autoReplyPending.current = autoConversationRef.current;
@@ -96,7 +96,6 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       const interviewerReply = await voiceTurnRef.current?.(transcript);
       if (typeof interviewerReply === "string" && interviewerReply.trim() && speakRepliesRef.current) {
         lastSpokenReply.current = interviewerReply;
-        setVoiceState("speaking");
         await speakAutoReply(interviewerReply);
       }
     } catch {
@@ -112,7 +111,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       setVoiceState("listening");
       restartController.current?.schedule(() => autoConversationRef.current, () => startListeningRef.current());
     } else setVoiceState("idle");
-  }, [setVoiceState]);
+  }, [setVoiceState, speakAutoReply]);
 
   const silenceSubmitter = useRef<ReturnType<typeof createVoiceSilenceSubmitter> | null>(null);
 
@@ -135,6 +134,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     const current = recognition.current;
     recognition.current = null;
     restartController.current?.cancel();
+    speechOutput.current?.cancel();
     releaseSpeechRecognition(current, "stop");
     setListening(false);
     listeningRef.current = false;
@@ -169,22 +169,30 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       };
       instance.onerror = (event) => {
         const permissionBlocked = isSpeechRecognitionPermissionDenied(event.error);
+        const restartHandsFree = shouldRestartAfterSpeechError(event.error, autoConversationRef.current);
         setMicrophonePermissionBlocked(permissionBlocked);
         setVoiceNotice(permissionBlocked
           ? "Microphone permission is blocked. Allow microphone access in your browser’s site settings, then choose Retry microphone access. You can also type your answer."
           : event.error === "audio-capture"
             ? "No usable microphone was found. Connect or select a microphone, then retry."
-          : `Speech input stopped (${event.error}). You can retry or type your answer.`);
+          : event.error === "no-speech" && autoConversationRef.current
+            ? "I didn’t hear speech. Hands-free listening will resume; you can also answer manually."
+            : `Speech input stopped (${event.error}). You can retry or type your answer.`);
         if (recognition.current === instance) {
-          autoConversationRef.current = false;
-          setAutoConversation(false);
-          silenceSubmitter.current?.cancel();
           recognition.current = null;
           restartController.current?.cancel();
           setListening(false);
           listeningRef.current = false;
-          setVoiceState("idle");
           releaseSpeechRecognition(instance, "abort");
+          if (restartHandsFree) {
+            setVoiceState("listening");
+            restartController.current?.schedule(() => autoConversationRef.current, () => startListeningRef.current(), 600);
+          } else {
+            autoConversationRef.current = false;
+            setAutoConversation(false);
+            silenceSubmitter.current?.cancel();
+            setVoiceState("idle");
+          }
         }
       };
       instance.onend = () => {
@@ -201,7 +209,9 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       recognition.current = instance;
       setVoiceNotice("");
       listeningRef.current = true;
-      startSpeechRecognitionAfterBargeIn(instance, "speechSynthesis" in window ? window.speechSynthesis : undefined);
+      // Cancel through the controller so the pending TTS promise settles and stale end events are ignored.
+      speechOutput.current?.cancel();
+      startSpeechRecognitionAfterBargeIn(instance);
       lastSpokenReply.current = replyRef.current;
       setListening(true);
       setVoiceState("listening");
@@ -212,6 +222,11 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       setListening(false);
       listeningRef.current = false;
       restartController.current?.cancel();
+      if (autoConversationRef.current) {
+        autoConversationRef.current = false;
+        setAutoConversation(false);
+        silenceSubmitter.current?.cancel();
+      }
       setVoiceState("idle");
       const permissionBlocked = isMicrophonePermissionDenied(error);
       setMicrophonePermissionBlocked(permissionBlocked);
@@ -233,7 +248,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     }
     try {
       stopListening();
-      if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+      speechOutput.current?.cancel();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       microphoneStream.current = stream;
       const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
@@ -325,24 +340,26 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   }, [language, onTranscript, onVoiceStateChange, onVoiceSubmit, reply, speakReplies, startListening, submitVoiceTurn]);
 
   useEffect(() => {
-    if (listening || cloudRecording || autoReplyPending.current) {
-      if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+    const action = replyEffectAction({ listening, cloudRecording, autoReplyPending: autoReplyPending.current });
+    if (action === "cancel") {
+      speechOutput.current?.cancel();
       lastSpokenReply.current = reply;
       return;
     }
+    if (action === "defer") return;
     if (!canSpeak || !speechAvailable || !speakReplies || !reply.trim() || lastSpokenReply.current === reply) return;
     lastSpokenReply.current = reply;
-    const utterance = new SpeechSynthesisUtterance(reply);
-    utterance.lang = localeForVoiceLanguage(language);
-    utterance.onstart = () => { if (!listeningRef.current) setVoiceState("speaking"); };
-    utterance.onend = () => { setVoiceState(listeningRef.current ? "listening" : "idle"); };
-    utterance.onerror = (event) => {
-      if (!isExpectedSpeechCancellation(event.error)) setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
-      setVoiceState(listeningRef.current ? "listening" : "idle");
-    };
-    window.speechSynthesis.speak(utterance);
+    void speechOutput.current?.speak(reply, {
+      lang: localeForVoiceLanguage(language),
+      onStart: () => { if (!listeningRef.current) setVoiceState("speaking"); },
+      onEnd: () => { setVoiceState(listeningRef.current ? "listening" : "idle"); },
+      onError: (event: { error?: string }) => {
+        if (!isExpectedSpeechCancellation(event.error ?? "")) setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
+        setVoiceState(listeningRef.current ? "listening" : "idle");
+      },
+    });
     return () => {
-      cancelSpeechOutput(window.speechSynthesis);
+      speechOutput.current?.cancel();
       if (!listeningRef.current) setVoiceState("idle");
     };
   }, [canSpeak, cloudRecording, language, listening, reply, setVoiceState, speakReplies, speechAvailable]);
@@ -351,9 +368,19 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     const handle = window.setTimeout(() => {
       const available = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
       setSpeechAvailable(available);
-      if (available) setSpeakReplies(true);
+      if (available) {
+        speechOutput.current = createSpeechOutputController({
+          speechSynthesis: window.speechSynthesis,
+          createUtterance: (text: string) => new SpeechSynthesisUtterance(text),
+        });
+        setSpeakReplies(true);
+      }
     }, 0);
-    return () => window.clearTimeout(handle);
+    return () => {
+      window.clearTimeout(handle);
+      speechOutput.current?.cancel();
+      speechOutput.current = null;
+    };
   }, []);
 
   useEffect(() => () => {
@@ -371,7 +398,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     recorder.current = null;
     microphoneStream.current?.getTracks().forEach((track) => track.stop());
     microphoneStream.current = null;
-    if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
+    speechOutput.current?.cancel();
     setVoiceState("idle");
   }, [setVoiceState]);
 

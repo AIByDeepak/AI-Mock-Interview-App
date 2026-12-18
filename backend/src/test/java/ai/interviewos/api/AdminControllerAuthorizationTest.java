@@ -17,7 +17,9 @@ import ai.interviewos.security.ApiSecurityErrors;
 import ai.interviewos.security.SecurityConfiguration;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -34,7 +36,11 @@ import org.springframework.test.web.servlet.MockMvc;
 @Import({SecurityConfiguration.class, ApiSecurityErrors.class, AdminControllerAuthorizationTest.MetricsTestConfiguration.class})
 class AdminControllerAuthorizationTest {
     @Autowired MockMvc mvc;
+    @Autowired MeterRegistry metrics;
     @MockBean JdbcTemplate jdbc;
+
+    @BeforeEach
+    void resetMetrics() { metrics.getMeters().forEach(metrics::remove); }
 
     @TestConfiguration
     static class MetricsTestConfiguration {
@@ -50,6 +56,8 @@ class AdminControllerAuthorizationTest {
             .andExpect(status().isForbidden());
 
         verifyNoInteractions(jdbc);
+        assertEquals(0.0, metrics.counter("interviewos.admin.summary.requests").count());
+        assertEquals(0, metrics.timer("interviewos.admin.summary.duration").count());
     }
 
     @Test
@@ -69,5 +77,7 @@ class AdminControllerAuthorizationTest {
         verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM app_user"), eq(Long.class));
         verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM interview_session"), eq(Long.class));
         verify(jdbc).queryForList("SELECT role,COUNT(*) AS count FROM app_user GROUP BY role ORDER BY role");
+        assertEquals(1.0, metrics.counter("interviewos.admin.summary.requests").count());
+        assertEquals(1, metrics.timer("interviewos.admin.summary.duration").count());
     }
 }

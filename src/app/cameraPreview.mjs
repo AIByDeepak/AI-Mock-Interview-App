@@ -1,70 +1,113 @@
-/** Attach a local MediaStream to the preview and report playback/track failures.
- * @param {HTMLVideoElement} video
- * @param {MediaStream} stream
- * @param {(message: string) => void} report
- */
-export function attachCameraPreview(video, stream, report = () => {}) {
-  if (!video || !stream) return () => {};
-  let active = true;
-  const reportActive = (message) => { if (active) report(message); };
+const DEFAULT_FRAME_TIMEOUT_MS = 1800;
 
-  video.muted = true;
-  video.autoplay = true;
-  video.playsInline = true;
-  video.srcObject = stream;
+/** Attach a local camera stream and report preview states without requesting permissions. */
+export function attachCameraPreview(video, stream, report, options = {}) {
+  const { setTimer = setTimeout, clearTimer = clearTimeout, frameTimeoutMs = DEFAULT_FRAME_TIMEOUT_MS } = options;
+  let disposed = false;
+  let watchdog = null;
+  let frameCallback = null;
+  const track = stream?.getVideoTracks?.()[0] ?? null;
+  const cleanupFns = [];
+  const listen = (target, name, fn) => {
+    target?.addEventListener?.(name, fn);
+    cleanupFns.push(() => target?.removeEventListener?.(name, fn));
+  };
+  const notify = (message) => { if (!disposed) report(message); };
+  const cancelWatchdog = () => { if (watchdog !== null) clearTimer(watchdog); watchdog = null; };
+  const stopFrameLoop = () => {
+    if (frameCallback !== null && typeof video.cancelVideoFrameCallback === "function") video.cancelVideoFrameCallback(frameCallback);
+    frameCallback = null;
+  };
+  const scheduleWatchdog = () => {
+    cancelWatchdog();
+    watchdog = setTimer(() => {
+      watchdog = null;
+      if (disposed) return;
+      if (track?.readyState !== "live") notify("Camera stopped. Restart the camera to continue.");
+      else if (track?.muted) notify("Camera is temporarily muted. Check the camera or select another device.");
+      else notify("Camera is connected but no preview frame arrived. Restart the camera or choose another device.");
+    }, frameTimeoutMs);
+  };
+  const dimensionsReady = () => video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+  const inspect = () => {
+    if (disposed) return;
+    if (!track || track.readyState !== "live" || stream?.active === false) {
+      notify("Camera stream is inactive. Restart the camera to continue.");
+      return;
+    }
+    if (!track.enabled) {
+      notify("Camera track is disabled. Restart the camera to continue.");
+      return;
+    }
+    if (track.muted) {
+      notify("Camera is temporarily muted. Check the camera or select another device.");
+      return;
+    }
+    if (dimensionsReady() && typeof video.requestVideoFrameCallback !== "function") {
+      cancelWatchdog();
+      notify("");
+      return;
+    }
+    scheduleWatchdog();
+  };
+  const onFrame = () => {
+    frameCallback = null;
+    if (disposed) return;
+    if (track?.readyState === "live" && track.enabled && !track.muted && dimensionsReady()) {
+      cancelWatchdog();
+      notify("");
+    }
+    if (typeof video.requestVideoFrameCallback === "function") frameCallback = video.requestVideoFrameCallback(onFrame);
+  };
+  const onMuted = () => notify("Camera is temporarily muted. Check the camera or select another device.");
+  const onUnmuted = () => { notify(""); inspect(); };
+  const onEnded = () => notify("Camera stopped. Restart the camera to continue.");
+  const onWaiting = () => scheduleWatchdog();
+  const onError = () => notify("Camera preview failed. Restart the camera or choose another device.");
 
-  const track = stream.getVideoTracks?.()[0];
-  if (!track || track.readyState !== "live") {
-    reportActive("The camera track is not active. Turn the camera off and on again.");
+  if (!video || !stream || !track) {
+    notify("No camera video track is available. Choose another camera and retry.");
+    return () => {};
   }
 
-  const inspectFrames = () => {
-    if (track?.muted) {
-      reportActive("The camera track is muted. Check the camera privacy switch.");
-    } else if (!track || track.readyState !== "live") {
-      reportActive("The camera track is not active. Turn the camera off and on again.");
-    } else if (video.readyState < 2) {
-      reportActive("Camera connected; waiting for video frames…");
-    } else if (!video.videoWidth || !video.videoHeight) {
-      reportActive("Camera is playing but has not provided a video frame yet.");
-    } else {
-      reportActive("");
-    }
-  };
-  const onMuted = () => reportActive("The camera track is muted. Check the camera privacy switch.");
-  const onUnmuted = inspectFrames;
-  const onError = () => reportActive("The camera preview encountered a playback error. Turn the camera off and on again.");
-
-  video.addEventListener("loadedmetadata", inspectFrames);
-  video.addEventListener("loadeddata", inspectFrames);
-  video.addEventListener("playing", inspectFrames);
-  video.addEventListener("error", onError);
-  track?.addEventListener?.("mute", onMuted);
-  track?.addEventListener?.("unmute", onUnmuted);
-  // A camera can already be muted before this preview effect attaches, so there may be no future event.
-  inspectFrames();
-
   try {
-    const playback = video.play();
-    playback?.catch?.((error) => {
-      if (!active) return;
-      const reason = error instanceof Error ? error.name : "PlaybackError";
-      reportActive(`Camera is connected, but preview playback was blocked (${reason}). Check browser autoplay or camera permissions.`);
-    });
-  } catch (error) {
-    const reason = error instanceof Error ? error.name : "PlaybackError";
-    reportActive(`Camera is connected, but preview playback failed (${reason}).`);
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+  } catch {
+    notify("Could not attach the camera preview. Restart the camera and retry.");
+    return () => {};
+  }
+
+  listen(video, "loadedmetadata", inspect);
+  listen(video, "loadeddata", inspect);
+  listen(video, "playing", inspect);
+  listen(video, "waiting", onWaiting);
+  listen(video, "stalled", onWaiting);
+  listen(video, "error", onError);
+  listen(track, "mute", onMuted);
+  listen(track, "unmute", onUnmuted);
+  listen(track, "ended", onEnded);
+
+  if (typeof video.requestVideoFrameCallback === "function") frameCallback = video.requestVideoFrameCallback(onFrame);
+  inspect();
+  try {
+    const result = video.play?.();
+    if (result && typeof result.catch === "function") result.catch(() => notify("Camera preview could not start. Check browser permissions and retry."));
+  } catch {
+    notify("Camera preview could not start. Check browser permissions and retry.");
   }
 
   return () => {
-    active = false;
-    video.removeEventListener("loadedmetadata", inspectFrames);
-    video.removeEventListener("loadeddata", inspectFrames);
-    video.removeEventListener("playing", inspectFrames);
-    video.removeEventListener("error", onError);
-    track?.removeEventListener?.("mute", onMuted);
-    track?.removeEventListener?.("unmute", onUnmuted);
-    video.pause();
-    if (video.srcObject === stream) video.srcObject = null;
+    if (disposed) return;
+    disposed = true;
+    cancelWatchdog();
+    stopFrameLoop();
+    cleanupFns.forEach((cleanup) => cleanup());
+    try { video.pause?.(); } catch { /* the media element may already be detached */ }
+    if (video.srcObject === stream) {
+      try { video.srcObject = null; } catch { /* teardown should remain best-effort */ }
+    }
   };
 }

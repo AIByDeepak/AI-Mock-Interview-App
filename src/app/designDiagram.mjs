@@ -62,3 +62,124 @@ export function moveDiagramNode(nodes, nodeId, x, y, boardWidth, boardHeight) {
 export function removeDiagramNode(diagram, nodeId) {
   return { nodes: diagram.nodes.filter((node) => node.id !== nodeId), edges: diagram.edges.filter((edge) => edge.from !== nodeId && edge.to !== nodeId) };
 }
+
+/** Places nodes on a stable, non-overlapping grid and returns the canvas bounds needed to contain it. */
+export function autoLayoutDiagram(nodes, options = {}) {
+  if (!Array.isArray(nodes)) throw new TypeError("Diagram nodes must be an array.");
+  const finite = (value, fallback) => Number.isFinite(value) ? value : fallback;
+  const padding = Math.max(0, finite(options.padding, 16));
+  const nodeWidth = Math.max(1, finite(options.nodeWidth, 190));
+  const nodeHeight = Math.max(1, finite(options.nodeHeight, 78));
+  const gapX = Math.max(0, finite(options.gapX, 32));
+  const gapY = Math.max(0, finite(options.gapY, 28));
+  const requestedWidth = Math.max(1, finite(options.boardWidth, 1200));
+  const requestedHeight = Math.max(1, finite(options.boardHeight, 570));
+  const width = Math.max(requestedWidth, nodeWidth + padding * 2);
+  const columns = nodes.length ? Math.max(1, Math.floor((width - padding * 2 + gapX) / (nodeWidth + gapX))) : 0;
+  const rows = nodes.length ? Math.ceil(nodes.length / columns) : 0;
+  const height = Math.max(requestedHeight, padding * 2 + rows * nodeHeight + Math.max(0, rows - 1) * gapY);
+  return {
+    nodes: nodes.map((node, index) => ({
+      ...node,
+      x: padding + (index % columns) * (nodeWidth + gapX),
+      y: padding + Math.floor(index / columns) * (nodeHeight + gapY),
+    })),
+    width,
+    height,
+    columns,
+    rows,
+  };
+}
+
+function copyDiagram(diagram) {
+  if (!diagram || !Array.isArray(diagram.nodes) || !Array.isArray(diagram.edges)) {
+    throw new TypeError("A diagram history snapshot needs nodes and edges arrays.");
+  }
+  return { nodes: diagram.nodes.map((node) => ({ ...node })), edges: diagram.edges.map((edge) => ({ ...edge })) };
+}
+
+/** Bounded immutable snapshots for undo/redo; callers receive copies they can safely store in React state. */
+export function createDiagramHistory(initialDiagram, maxEntries = 100) {
+  const limit = Math.max(1, Math.floor(Number.isFinite(maxEntries) ? maxEntries : 100));
+  let past = [];
+  let present = copyDiagram(initialDiagram);
+  let future = [];
+  const snapshot = () => copyDiagram(present);
+  const trim = (entries) => { if (entries.length > limit) entries.splice(0, entries.length - limit); };
+  return {
+    current: snapshot,
+    canUndo: () => past.length > 0,
+    canRedo: () => future.length > 0,
+    commit(nextDiagram) {
+      const next = copyDiagram(nextDiagram);
+      if (JSON.stringify(next) === JSON.stringify(present)) return snapshot();
+      past.push(present);
+      trim(past);
+      present = next;
+      future = [];
+      return snapshot();
+    },
+    undo() {
+      if (!past.length) return snapshot();
+      future.unshift(present);
+      present = past.pop();
+      trim(future);
+      return snapshot();
+    },
+    redo() {
+      if (!future.length) return snapshot();
+      past.push(present);
+      trim(past);
+      present = future.shift();
+      return snapshot();
+    },
+    reset(nextDiagram = present) {
+      present = copyDiagram(nextDiagram);
+      past = [];
+      future = [];
+      return snapshot();
+    },
+  };
+}
+
+function normalizedTransformBounds(bounds = {}) {
+  const number = (value, fallback) => Number.isFinite(value) ? value : fallback;
+  const minScale = Math.max(0.01, number(bounds.minScale, 0.5));
+  const maxScale = Math.max(minScale, number(bounds.maxScale, 2));
+  const minX = number(bounds.minX, -5000);
+  const maxX = Math.max(minX, number(bounds.maxX, 5000));
+  const minY = number(bounds.minY, -5000);
+  const maxY = Math.max(minY, number(bounds.maxY, 5000));
+  return { minScale, maxScale, minX, maxX, minY, maxY };
+}
+
+export function clampDiagramTransform(transform = {}, bounds = {}) {
+  const limits = normalizedTransformBounds(bounds);
+  const finite = (value, fallback) => Number.isFinite(value) ? value : fallback;
+  return {
+    scale: Math.min(limits.maxScale, Math.max(limits.minScale, finite(transform.scale, 1))),
+    x: Math.min(limits.maxX, Math.max(limits.minX, finite(transform.x, 0))),
+    y: Math.min(limits.maxY, Math.max(limits.minY, finite(transform.y, 0))),
+  };
+}
+
+export function panDiagramTransform(transform, deltaX, deltaY, bounds = {}) {
+  const current = clampDiagramTransform(transform, bounds);
+  return clampDiagramTransform({
+    ...current,
+    x: current.x + (Number.isFinite(deltaX) ? deltaX : 0),
+    y: current.y + (Number.isFinite(deltaY) ? deltaY : 0),
+  }, bounds);
+}
+
+/** Zoom around a viewport point so the diagram point under the cursor stays anchored. */
+export function zoomDiagramTransformAt(transform, factor, point = { x: 0, y: 0 }, bounds = {}) {
+  const current = clampDiagramTransform(transform, bounds);
+  const amount = Number.isFinite(factor) && factor > 0 ? factor : 1;
+  const limits = normalizedTransformBounds(bounds);
+  const scale = Math.min(limits.maxScale, Math.max(limits.minScale, current.scale * amount));
+  const ratio = scale / current.scale;
+  const px = Number.isFinite(point.x) ? point.x : 0;
+  const py = Number.isFinite(point.y) ? point.y : 0;
+  return clampDiagramTransform({ scale, x: px - (px - current.x) * ratio, y: py - (py - current.y) * ratio }, bounds);
+}

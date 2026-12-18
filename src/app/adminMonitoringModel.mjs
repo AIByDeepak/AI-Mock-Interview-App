@@ -35,7 +35,19 @@ export function monitoringError(status, resource) {
   if (status === 403) return "Administrator access is required to view platform metrics.";
   if (resource === "health") return "Could not read platform health.";
   if (resource === "metrics") return "Could not load platform metrics.";
+  if (resource === "summary") return "Could not load aggregate administrator summary.";
   return "Could not load this runtime metric.";
+}
+
+export function readAdminSummary(payload) {
+  const nonNegativeInteger = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (!payload || typeof payload !== "object" || !nonNegativeInteger(payload.users)
+    || !nonNegativeInteger(payload.sessions) || !Array.isArray(payload.roles)) return null;
+  const roles = payload.roles.flatMap((item) => {
+    if (!item || typeof item.role !== "string" || !item.role.trim() || !nonNegativeInteger(item.count)) return [];
+    return [{ role: item.role, count: item.count }];
+  });
+  return { users: payload.users, sessions: payload.sessions, roles };
 }
 
 export function formatMonitoringValue(name, value) {

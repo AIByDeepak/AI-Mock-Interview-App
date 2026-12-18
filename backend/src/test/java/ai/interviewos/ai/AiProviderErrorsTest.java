@@ -47,5 +47,18 @@ class AiProviderErrorsTest {
         assertFalse(credentialError.getReason().contains(privateUpstreamBody));
     }
 
+    @Test
+    void onlyAnthropicBillingCredit402AllowsExplicitlyConsentedFallback() {
+        var creditError = AiProviderErrors.anthropic(402, "insufficient credits");
+        var billingMessageOnBadRequest = AiProviderErrors.anthropic(400, "billing error");
+        var modelError = AiProviderErrors.anthropic(404, "model not found");
+
+        assertTrue(AiProviderErrors.allowsFallback((RuntimeException) creditError));
+        assertFalse(AiProviderErrors.allowsFallback((RuntimeException) billingMessageOnBadRequest));
+        assertFalse(AiProviderErrors.allowsFallback((RuntimeException) modelError));
+        assertTrue(creditError.getReason().contains("billing"));
+        assertFalse(creditError.getReason().contains("credit balance too low"));
+    }
+
     private static JdbcTemplate mockJdbc() { return org.mockito.Mockito.mock(JdbcTemplate.class); }
 }

@@ -2,6 +2,9 @@ package ai.interviewos.ai;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -29,10 +32,22 @@ public class AiRuntimeService {
     private final AiRequestQuotaService quota;
     private final AiProviderCircuitBreaker circuitBreaker;
     private final RestClient.Builder requestBuilder;
+    private final ProviderInvoker providerInvoker;
+
+    @FunctionalInterface
+    interface ProviderInvoker {
+        String generate(AiProviderService.Provider provider, String key, String model, String system, String prompt);
+    }
 
     public AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients,
                             @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") String globalApiKey,
                             AiRequestQuotaService quota, AiProviderCircuitBreaker circuitBreaker) {
+        this(providers, builder, configuredClients, globalApiKey, quota, circuitBreaker, null);
+    }
+
+    AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients,
+                     String globalApiKey, AiRequestQuotaService quota, AiProviderCircuitBreaker circuitBreaker,
+                     ProviderInvoker providerInvoker) {
         this.providers = providers;
         this.http = builder.build();
         this.requestBuilder = builder;
@@ -40,6 +55,7 @@ public class AiRuntimeService {
         this.globalApiKey = globalApiKey == null ? "" : globalApiKey.trim();
         this.quota = quota;
         this.circuitBreaker = circuitBreaker;
+        this.providerInvoker = providerInvoker == null ? this::generateWithProvider : providerInvoker;
     }
 
     public String generate(UUID ownerId, String system, String prompt) {
@@ -54,11 +70,85 @@ public class AiRuntimeService {
             });
         }
         AiProviderService.Provider provider = providers.catalog(stored.provider());
+        return generateWithConfiguredFallback(ownerId, stored, provider, system, prompt);
+    }
+
+    /** Runs one explicit diagnostic request against the active account provider only. */
+    public String testPrimaryProvider(UUID ownerId) {
+        AiProviderService.StoredProvider stored = providers.activeProvider(ownerId);
+        if (stored == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure and activate an AI provider before testing inference");
+        AiProviderService.Provider provider = providers.catalog(stored.provider());
+        String prompt = "Reply with exactly: InterviewOS inference test passed.";
+        boolean[] quotaReserved = {false};
+        String response = invokeConfigured(ownerId, stored, provider, prompt, prompt, quotaReserved);
+        if (response == null || response.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The active provider returned an empty inference response");
+        }
+        return provider.id();
+    }
+
+    private String generateWithConfiguredFallback(UUID ownerId, AiProviderService.StoredProvider primary,
+                                                   AiProviderService.Provider primaryProvider, String system, String prompt) {
+        boolean[] quotaReserved = {false};
+        ResponseStatusException primaryFailure;
+        try {
+            return invokeConfigured(ownerId, primary, primaryProvider, system, prompt, quotaReserved);
+        } catch (AiRequestQuotaService.LimitExceededException exception) {
+            throw exception;
+        } catch (ResponseStatusException exception) {
+            if (!AiProviderErrors.allowsFallback(exception)) throw exception;
+            primaryFailure = exception;
+        }
+
+        List<AiProviderService.StoredProvider> candidates = new ArrayList<>(providers.configuredProviders(ownerId));
+        candidates.removeIf(candidate -> candidate.provider().equalsIgnoreCase(primary.provider())
+            || !candidate.allowFallback()
+            || !(candidate.provider().equalsIgnoreCase("groq") || candidate.provider().equalsIgnoreCase("gemini")
+                || candidate.provider().equalsIgnoreCase("openrouter")));
+        candidates.sort(Comparator.comparingInt(candidate -> fallbackRank(candidate.provider())));
+        for (AiProviderService.StoredProvider candidate : candidates) {
+            if (candidate.provider().equalsIgnoreCase("openrouter")
+                && !providers.isVerifiedZeroPriceOpenRouterModel(candidate.model())) {
+                continue;
+            }
+            AiProviderService.Provider provider;
+            try {
+                provider = providers.catalog(candidate.provider());
+            } catch (ResponseStatusException unsupported) {
+                continue;
+            }
+            try {
+                return invokeConfigured(ownerId, candidate, provider, system, prompt, quotaReserved);
+            } catch (AiRequestQuotaService.LimitExceededException exception) {
+                throw exception;
+            } catch (ResponseStatusException exception) {
+                if (!AiProviderErrors.allowsFallback(exception)) throw exception;
+                primaryFailure = exception;
+            }
+        }
+        throw primaryFailure;
+    }
+
+    private String invokeConfigured(UUID ownerId, AiProviderService.StoredProvider stored,
+                                    AiProviderService.Provider provider, String system, String prompt,
+                                    boolean[] quotaReserved) {
         return circuitBreaker.execute(provider.id(), () -> {
-            quota.reserve(ownerId);
+            if (!quotaReserved[0]) {
+                quota.reserve(ownerId);
+                quotaReserved[0] = true;
+            }
             String key = providers.decrypt(stored, ownerId);
-            return generateWithProvider(provider, key, stored.model(), system, prompt);
+            return providerInvoker.generate(provider, key, stored.model(), system, prompt);
         });
+    }
+
+    private static int fallbackRank(String provider) {
+        return switch (provider.toLowerCase(java.util.Locale.ROOT)) {
+            case "groq" -> 0;
+            case "gemini" -> 1;
+            case "openrouter" -> 2;
+            default -> 2;
+        };
     }
 
     private String generateWithProvider(AiProviderService.Provider provider, String key, String modelName, String system, String prompt) {

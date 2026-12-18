@@ -12,24 +12,42 @@ function fakeEventTarget() {
   };
 }
 
-test("attaches muted inline preview, plays it, and clears stream on cleanup", async () => {
-  const events = fakeEventTarget();
-  const track = { readyState: "live", ...fakeEventTarget() };
-  const stream = { getVideoTracks: () => [track] };
+function fakeClock() {
+  let next = 1;
+  const timers = new Map();
+  return {
+    setTimer(fn) { const id = next++; timers.set(id, fn); return id; },
+    clearTimer(id) { timers.delete(id); },
+    fireAll() { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } },
+    get size() { return timers.size; },
+  };
+}
+
+function fixture({ readyState = 2, width = 640, height = 360, track = {}, frameApi = false } = {}) {
+  const videoEvents = fakeEventTarget();
+  const trackEvents = fakeEventTarget();
+  const cameraTrack = { readyState: "live", enabled: true, muted: false, ...track, ...trackEvents };
+  const stream = { active: true, getVideoTracks: () => [cameraTrack] };
+  let frameCallback;
+  const video = {
+    ...videoEvents, muted: false, autoplay: false, playsInline: false,
+    readyState, videoWidth: width, videoHeight: height, srcObject: null,
+    play: () => Promise.resolve(), pause() {},
+    ...(frameApi ? {
+      requestVideoFrameCallback(callback) { frameCallback = callback; return 7; },
+      cancelVideoFrameCallback() { frameCallback = null; },
+    } : {}),
+    produceFrame() { frameCallback?.(); },
+  };
+  return { video, stream, track: cameraTrack };
+}
+
+test("attaches muted inline preview and clears only its own stream on cleanup", () => {
+  const { video, stream } = fixture();
   let plays = 0;
   let pauses = 0;
-  const video = {
-    ...events,
-    muted: false,
-    autoplay: false,
-    playsInline: false,
-    readyState: 2,
-    videoWidth: 640,
-    videoHeight: 360,
-    srcObject: null,
-    play() { plays += 1; return Promise.resolve(); },
-    pause() { pauses += 1; },
-  };
+  video.play = () => { plays += 1; return Promise.resolve(); };
+  video.pause = () => { pauses += 1; };
   const messages = [];
   const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
   assert.equal(video.srcObject, stream);
@@ -37,77 +55,80 @@ test("attaches muted inline preview, plays it, and clears stream on cleanup", as
   assert.equal(video.autoplay, true);
   assert.equal(video.playsInline, true);
   assert.equal(plays, 1);
-  video.emit("playing");
   assert.equal(messages.at(-1), "");
   cleanup();
   assert.equal(video.srcObject, null);
   assert.equal(pauses, 1);
 });
 
-test("reports inactive and muted tracks, missing frames, and rejected autoplay", async () => {
-  const events = fakeEventTarget();
-  const trackEvents = fakeEventTarget();
-  const track = { readyState: "live", ...trackEvents };
-  const stream = { getVideoTracks: () => [track] };
-  const video = {
-    ...events,
-    muted: false,
-    autoplay: false,
-    playsInline: false,
-    readyState: 1,
-    videoWidth: 0,
-    videoHeight: 0,
-    srcObject: null,
-    play: () => Promise.reject(new DOMException("blocked", "NotAllowedError")),
-    pause() {},
-  };
+test("reports no track, inactive, disabled, and muted camera states", () => {
+  const missing = [];
+  attachCameraPreview({}, { getVideoTracks: () => [] }, (message) => missing.push(message));
+  assert.match(missing[0], /No camera video track/);
+
+  const { video, stream, track } = fixture({ track: { enabled: false } });
   const messages = [];
   const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
-  video.emit("loadedmetadata");
+  assert.match(messages.at(-1), /track is disabled/);
+  track.enabled = true;
+  track.muted = true;
   track.emit("mute");
-  await Promise.resolve();
-  assert(messages.some((message) => message.includes("waiting for video frames")));
-  assert(messages.some((message) => message.includes("track is muted")));
-  assert(messages.some((message) => message.includes("playback was blocked")));
+  assert.match(messages.at(-1), /temporarily muted/);
+  track.readyState = "ended";
+  track.emit("ended");
+  assert.match(messages.at(-1), /Camera stopped/);
   cleanup();
-
-  const inactiveMessages = [];
-  attachCameraPreview(video, { getVideoTracks: () => [{ readyState: "ended" }] }, (message) => inactiveMessages.push(message));
-  assert(inactiveMessages.some((message) => message.includes("track is not active")));
 });
 
-test("reports an already-muted camera track and clears the warning when frames recover", () => {
-  const events = fakeEventTarget();
-  const trackEvents = fakeEventTarget();
-  const track = { readyState: "live", muted: true, ...trackEvents };
-  const stream = { getVideoTracks: () => [track] };
-  const video = {
-    ...events, muted: false, autoplay: false, playsInline: false,
-    readyState: 2, videoWidth: 640, videoHeight: 360, srcObject: null,
-    play: () => Promise.resolve(), pause() {},
-  };
+test("uses deterministic watchdog for connected streams that never produce frames", () => {
+  const clock = fakeClock();
+  const { video, stream } = fixture({ readyState: 1, width: 0, height: 0 });
   const messages = [];
-  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
-  assert.match(messages.at(-1), /track is muted/);
-  track.muted = false;
-  track.emit("unmute");
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message), {
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    frameTimeoutMs: 5,
+  });
+  assert.equal(clock.size, 1);
+  clock.fireAll();
+  assert.match(messages.at(-1), /no preview frame arrived/);
+  cleanup();
+  assert.equal(clock.size, 0);
+});
+
+test("waits for an actual video frame when frame callbacks are available", () => {
+  const { video, stream } = fixture({ frameApi: true, readyState: 2 });
+  const messages = [];
+  const clock = fakeClock();
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message), {
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  assert.equal(messages.at(-1), undefined);
+  video.produceFrame();
   assert.equal(messages.at(-1), "");
   cleanup();
 });
 
-test("ignores an autoplay rejection that arrives after preview teardown", async () => {
-  const events = fakeEventTarget();
+test("reports playback rejection and ignores late events after cleanup", async () => {
+  const { video, stream } = fixture();
   let rejectPlayback;
-  const video = {
-    ...events, muted: false, autoplay: false, playsInline: false,
-    readyState: 0, videoWidth: 0, videoHeight: 0, srcObject: null,
-    play: () => new Promise((_, reject) => { rejectPlayback = reject; }), pause() {},
-  };
-  const stream = { getVideoTracks: () => [{ readyState: "live", ...fakeEventTarget() }] };
+  video.play = () => new Promise((_, reject) => { rejectPlayback = reject; });
   const messages = [];
   const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
   cleanup();
   rejectPlayback(new DOMException("blocked", "NotAllowedError"));
+  video.emit("error");
   await Promise.resolve();
-  assert.equal(messages.some((message) => message.includes("playback was blocked")), false);
+  assert.equal(messages.some((message) => message.includes("could not start")), false);
+  assert.equal(messages.some((message) => message.includes("failed")), false);
+});
+
+test("does not clear a video stream replaced by a later owner", () => {
+  const { video, stream } = fixture();
+  const replacement = { marker: "replacement" };
+  const cleanup = attachCameraPreview(video, stream, () => {});
+  video.srcObject = replacement;
+  cleanup();
+  assert.equal(video.srcObject, replacement);
 });

@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
 import ai.interviewos.ai.AiRequestQuotaService;
+import ai.interviewos.ai.AiRuntimeService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,17 +23,27 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiProviderController {
     private final AiProviderService providers;
     private final AiRequestQuotaService quota;
-    public AiProviderController(AiProviderService providers, AiRequestQuotaService quota) { this.providers = providers; this.quota = quota; }
+    private final AiRuntimeService runtime;
+    public AiProviderController(AiProviderService providers, AiRequestQuotaService quota, AiRuntimeService runtime) {
+        this.providers = providers; this.quota = quota; this.runtime = runtime;
+    }
 
     public record CredentialInput(String apiKey, String model) {}
     public record ActiveInput(boolean active) {}
+    public record FallbackInput(boolean allowed) {}
     public record ModelInput(String model) {}
+    public record QuotaLimitInput(int dailyLimit) {}
 
     @GetMapping("/status")
     public Map<String,Object> status(@AuthenticationPrincipal Jwt jwt) { return providers.status(owner(jwt)); }
 
     @GetMapping("/usage")
     public Map<String,Integer> usage(@AuthenticationPrincipal Jwt jwt) { return quota.usage(owner(jwt)); }
+
+    @PutMapping("/usage/limit")
+    public Map<String,Integer> quotaLimit(@RequestBody QuotaLimitInput input, @AuthenticationPrincipal Jwt jwt) {
+        return quota.setDailyLimit(owner(jwt), input.dailyLimit());
+    }
 
     @GetMapping("/providers")
     public List<Map<String,Object>> list(@AuthenticationPrincipal Jwt jwt) { return providers.list(owner(jwt)); }
@@ -50,6 +61,18 @@ public class AiProviderController {
         return Map.of("connected", true, "models", models);
     }
 
+    @PostMapping("/providers/{provider}/inference-test")
+    public Map<String,Object> inferenceTest(@PathVariable String provider, @AuthenticationPrincipal Jwt jwt) {
+        String ownerId = jwt.getSubject();
+        var active = providers.activeProvider(UUID.fromString(ownerId));
+        if (active == null || !active.provider().equalsIgnoreCase(provider)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                "Activate this provider before running its inference test");
+        }
+        String testedProvider = runtime.testPrimaryProvider(UUID.fromString(ownerId));
+        return Map.of("inferenceSucceeded", true, "provider", testedProvider);
+    }
+
     @PutMapping("/providers/{provider}/model")
     public Map<String,Object> model(@PathVariable String provider, @RequestBody ModelInput input, @AuthenticationPrincipal Jwt jwt) {
         providers.selectModel(owner(jwt), provider, input.model());
@@ -60,6 +83,12 @@ public class AiProviderController {
     public Map<String,Object> active(@PathVariable String provider, @RequestBody ActiveInput input, @AuthenticationPrincipal Jwt jwt) {
         providers.activate(owner(jwt), provider, input.active());
         return Map.of("active", input.active());
+    }
+
+    @PutMapping("/providers/{provider}/fallback")
+    public Map<String,Object> fallback(@PathVariable String provider, @RequestBody FallbackInput input, @AuthenticationPrincipal Jwt jwt) {
+        providers.setFallbackAllowed(owner(jwt), provider, input.allowed());
+        return Map.of("allowFallback", input.allowed());
     }
 
     @DeleteMapping("/providers/{provider}")

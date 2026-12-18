@@ -10,7 +10,7 @@
 .primary,.secondary,.danger{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;font:600 10px 'DM Sans',sans-serif;cursor:pointer}
 .primary{border:1px solid #6c58dc;background:#715ee7;color:#fff}.primary:disabled{opacity:.55;cursor:not-allowed}
 .secondary{border:1px solid #e4e0ef;background:#fff;color:#5c5681}.danger{border:1px solid #f1d8dc;background:#fff7f8;color:#9f4351}
-.hint{margin:10px 0 0;color:#72639e}.status{margin:10px 0 0;color:#4e6859}.error{margin:10px 0 0;color:#a3384c}
+.hint{margin:10px 0 0;color:#72639e}.status{margin:10px 0 0;color:#4e6859}.waiting{margin:10px 0 0;padding:9px 11px;border:1px solid #e9d9a9;border-radius:8px;background:#fffaf0;color:#765c1d;font-size:11px;line-height:1.5}.cameraNote{display:inline-flex;align-items:center;min-height:34px;padding:0 10px;border:1px dashed #ded9ea;border-radius:8px;color:#79758e;font:500 10px 'DM Sans',sans-serif}.error{margin:10px 0 0;color:#a3384c}
 .remoteAudio{display:contents}.remoteAudio audio{display:none}
 .visuallyHidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:520px){.panel{padding:13px}.controls>*{flex:1 1 42%}}

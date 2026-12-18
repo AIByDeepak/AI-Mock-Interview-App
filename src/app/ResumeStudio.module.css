@@ -1,0 +1,42 @@
+.comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.comparison > div {
+  min-width: 0;
+}
+
+.helperText {
+  min-height: 34px;
+  margin: 7px 0;
+  color: #89899b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.sourcePreview {
+  min-height: 290px;
+  max-height: 520px;
+  overflow: auto;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid #e8e7f0;
+  border-radius: 10px;
+  background: #fbfbfe;
+  color: #4d4c63;
+  font: 400 12px/1.6 "DM Sans", sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.comparison textarea {
+  min-height: 290px;
+}
+
+@media (max-width: 700px) {
+  .comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

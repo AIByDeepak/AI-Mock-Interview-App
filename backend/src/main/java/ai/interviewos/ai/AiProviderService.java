@@ -5,6 +5,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.math.BigDecimal;
 
 import javax.crypto.SecretKey;
 
@@ -29,7 +30,11 @@ public class AiProviderService {
     }
 
     public record Provider(String id, String name, String baseUrl, String modelsPath, String chatBaseUrl, String chatPath, String defaultModel, String family) {}
-    public record StoredProvider(String provider, String model, boolean active, String encryptedApiKey) {}
+    public record StoredProvider(String provider, String model, boolean active, String encryptedApiKey, boolean allowFallback) {
+        public StoredProvider(String provider, String model, boolean active, String encryptedApiKey) {
+            this(provider, model, active, encryptedApiKey, false);
+        }
+    }
 
     private static final List<Provider> CATALOG = List.of(
         new Provider("openai", "OpenAI", "https://api.openai.com", "/v1/models", "https://api.openai.com", "/v1/chat/completions", "gpt-4o-mini", "openai"),
@@ -43,30 +48,37 @@ public class AiProviderService {
 
     public List<Map<String, Object>> list(UUID ownerId) {
         Map<String, StoredProvider> configured = jdbc.query(
-            "SELECT provider,model,active,encrypted_api_key FROM user_ai_provider WHERE owner_id=?",
+            "SELECT provider,model,active,encrypted_api_key,allow_fallback FROM user_ai_provider WHERE owner_id=?",
             (rs) -> {
                 Map<String, StoredProvider> values = new java.util.HashMap<>();
                 while (rs.next()) {
                     String id = rs.getString("provider");
-                    values.put(id, new StoredProvider(id, rs.getString("model"), rs.getBoolean("active"), rs.getString("encrypted_api_key")));
+                    values.put(id, new StoredProvider(id, rs.getString("model"), rs.getBoolean("active"), rs.getString("encrypted_api_key"), rs.getBoolean("allow_fallback")));
                 }
                 return values;
             }, ownerId);
         return CATALOG.stream().map(p -> {
             StoredProvider row = configured.get(p.id());
             return Map.<String,Object>of("id", p.id(), "name", p.name(), "model", row == null ? p.defaultModel() : row.model(),
-                "configured", row != null, "active", row != null && row.active(), "family", p.family());
+                "configured", row != null, "active", row != null && row.active(), "family", p.family(),
+                "allowFallback", row != null && row.allowFallback());
         }).toList();
     }
 
     public void save(UUID ownerId, String providerId, String apiKey, String model) {
         Provider provider = catalog(providerId);
         if (apiKey == null || apiKey.isBlank() || apiKey.length() > 4096) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid provider API key");
-        String selectedModel = model == null || model.isBlank() ? provider.defaultModel() : model.trim();
-        validateModel(selectedModel);
+        String requestedModel = model == null || model.isBlank() ? null : model.trim();
+        if (requestedModel != null) validateModel(requestedModel);
         List<String> availableModels = discoverModels(provider, apiKey.trim());
         if (availableModels.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The provider returned no models for this credential; the key was not saved");
+        }
+        String selectedModel = requestedModel == null
+            ? (availableModels.contains(provider.defaultModel()) ? provider.defaultModel() : availableModels.getFirst())
+            : requestedModel;
+        if (!availableModels.contains(selectedModel)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected model is not available for this credential; choose a model returned by discovery");
         }
         String encrypted = cipher.encrypt(ownerId, provider.id(), apiKey.trim());
         jdbc.update("INSERT INTO user_ai_provider(owner_id,provider,encrypted_api_key,model,active) VALUES (?,?,?,?,FALSE) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted_api_key=EXCLUDED.encrypted_api_key,model=EXCLUDED.model,updated_at=now()",
@@ -81,6 +93,16 @@ public class AiProviderService {
         jdbc.update("UPDATE user_ai_provider SET active=?,updated_at=now() WHERE owner_id=? AND provider=?", active, ownerId, providerId);
     }
 
+    public void setFallbackAllowed(UUID ownerId, String providerId, boolean allowed) {
+        catalog(providerId);
+        if (!providerId.equalsIgnoreCase("groq") && !providerId.equalsIgnoreCase("gemini") && !providerId.equalsIgnoreCase("openrouter")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Fallback consent is currently supported only for Groq, Gemini, and metadata-verified OpenRouter models");
+        }
+        int changed = jdbc.update("UPDATE user_ai_provider SET allow_fallback=?,updated_at=now() WHERE owner_id=? AND provider=?",
+            allowed, ownerId, providerId.toLowerCase(java.util.Locale.ROOT));
+        if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before changing fallback consent");
+    }
+
     public void delete(UUID ownerId, String providerId) {
         catalog(providerId);
         jdbc.update("DELETE FROM user_ai_provider WHERE owner_id=? AND provider=?", ownerId, providerId);
@@ -91,6 +113,43 @@ public class AiProviderService {
         String apiKey = getApiKey(ownerId, providerId);
         if (apiKey == null || apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before testing its connection");
         return discoverModels(provider, apiKey);
+    }
+
+    /**
+     * OpenRouter is an eligible fallback only when its own current catalog explicitly
+     * reports zero prompt, completion, and per-request prices for this exact model. Fail closed on
+     * missing, malformed, ambiguous, or unavailable metadata.
+     */
+    public boolean isVerifiedZeroPriceOpenRouterModel(String model) {
+        try {
+            JsonNode catalog = http.get().uri("https://openrouter.ai/api/v1/models").retrieve().body(JsonNode.class);
+            return openRouterModelHasZeroTextPricing(catalog, model);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean openRouterModelHasZeroTextPricing(JsonNode catalog, String model) {
+        if (catalog == null || model == null || model.isBlank() || !catalog.path("data").isArray()) return false;
+        JsonNode match = null;
+        for (JsonNode entry : catalog.path("data")) {
+            if (!model.equals(entry.path("id").asText(null))) continue;
+            if (match != null) return false; // Duplicate IDs make the metadata ambiguous.
+            match = entry;
+        }
+        if (match == null) return false;
+        JsonNode pricing = match.path("pricing");
+        return isExactNumericZero(pricing.get("prompt"))
+            && isExactNumericZero(pricing.get("completion"))
+            && isExactNumericZero(pricing.get("request"));
+    }
+
+    private static boolean isExactNumericZero(JsonNode price) {
+        if (price == null || (!price.isTextual() && !price.isNumber())) return false;
+        String raw = price.asText();
+        if (!raw.matches("(?:0|[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)")) return false;
+        try { return new BigDecimal(raw).compareTo(BigDecimal.ZERO) == 0; }
+        catch (NumberFormatException ignored) { return false; }
     }
 
     private List<String> discoverModels(Provider provider, String apiKey) {
@@ -124,17 +183,30 @@ public class AiProviderService {
     }
 
     public void selectModel(UUID ownerId, String providerId, String model) {
-        catalog(providerId);
+        Provider provider = catalog(providerId);
         if (model == null || model.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a valid model");
         String selectedModel = model.trim();
         validateModel(selectedModel);
+        String apiKey = getApiKey(ownerId, providerId);
+        if (apiKey == null || apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
+        List<String> availableModels = discoverModels(provider, apiKey);
+        if (!availableModels.contains(selectedModel)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected model is not available for this credential; choose a model returned by discovery");
+        }
         int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", selectedModel, ownerId, providerId);
         if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
     }
 
     public StoredProvider activeProvider(UUID ownerId) {
-        return jdbc.query("SELECT provider,model,active,encrypted_api_key FROM user_ai_provider WHERE owner_id=? AND active=TRUE",
-            rs -> rs.next() ? new StoredProvider(rs.getString(1), rs.getString(2), rs.getBoolean(3), rs.getString(4)) : null, ownerId);
+        return jdbc.query("SELECT provider,model,active,encrypted_api_key,allow_fallback FROM user_ai_provider WHERE owner_id=? AND active=TRUE",
+            rs -> rs.next() ? new StoredProvider(rs.getString(1), rs.getString(2), rs.getBoolean(3), rs.getString(4), rs.getBoolean(5)) : null, ownerId);
+    }
+
+    /** Returns only this account's stored provider configurations; callers must still respect activation policy. */
+    public List<StoredProvider> configuredProviders(UUID ownerId) {
+        return jdbc.query("SELECT provider,model,active,encrypted_api_key,allow_fallback FROM user_ai_provider WHERE owner_id=?",
+            (rs, row) -> new StoredProvider(rs.getString("provider"), rs.getString("model"),
+                rs.getBoolean("active"), rs.getString("encrypted_api_key"), rs.getBoolean("allow_fallback")), ownerId);
     }
 
     public String decrypt(StoredProvider provider, UUID ownerId) {

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
@@ -14,6 +15,7 @@ import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
 import ai.interviewos.ai.AiRequestQuotaService;
+import ai.interviewos.ai.AiRuntimeService;
 import ai.interviewos.security.ApiSecurityErrors;
 import ai.interviewos.security.SecurityConfiguration;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,7 @@ class AiProviderAuthorizationTest {
     @Autowired MockMvc mvc;
     @MockBean AiProviderService providers;
     @MockBean AiRequestQuotaService quota;
+    @MockBean AiRuntimeService runtime;
 
     @Test
     void newlyRegisteredUserCanReadAiProviderStatusAndList() throws Exception {
@@ -94,5 +97,56 @@ class AiProviderAuthorizationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.apiKey").doesNotExist());
         verify(providers).save(owner, "groq", "test-key-not-real", "llama-test");
+    }
+
+    @Test
+    void fallbackConsentWriteUsesOnlyTheAuthenticatedOwner() throws Exception {
+        UUID owner = UUID.randomUUID();
+        mvc.perform(put("/api/ai/providers/groq/fallback")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"allowed\":true}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.allowFallback").value(true));
+
+        verify(providers).setFallbackAllowed(owner, "groq", true);
+    }
+
+    @Test
+    void requestLimitUpdateUsesOnlyTheAuthenticatedOwner() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(quota.setDailyLimit(owner, 7)).thenReturn(Map.of("dailyLimit", 7, "serverMax", 100,
+            "requestsUsed", 2, "requestsRemaining", 5));
+
+        mvc.perform(put("/api/ai/usage/limit")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dailyLimit\":7}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dailyLimit").value(7))
+            .andExpect(jsonPath("$.serverMax").value(100));
+
+        verify(quota).setDailyLimit(owner, 7);
+    }
+
+    @Test
+    void inferenceTestUsesOnlyTheAuthenticatedOwnersActiveProviderAndReturnsNoModelOutput() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(providers.activeProvider(owner)).thenReturn(new AiProviderService.StoredProvider(
+            "groq", "model-id", true, "encrypted-key"));
+        when(runtime.testPrimaryProvider(owner)).thenReturn("groq");
+
+        mvc.perform(post("/api/ai/providers/groq/inference-test")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.inferenceSucceeded").value(true))
+            .andExpect(jsonPath("$.provider").value("groq"))
+            .andExpect(jsonPath("$.output").doesNotExist());
+
+        verify(providers).activeProvider(owner);
+        verify(runtime).testPrimaryProvider(owner);
     }
 }

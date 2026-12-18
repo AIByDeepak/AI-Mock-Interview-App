@@ -74,6 +74,12 @@ public class InterviewKnowledgeService {
 
     public int size() { return documents.size(); }
 
+    public List<Match> matchesByIds(List<String> ids) {
+        return ids.stream().distinct().map(id -> documents.stream().filter(document -> document.id().equals(id)).findFirst()
+            .map(document -> new Match(document.id(), document.topic(), document.content(), document.provenance(), document.license(), 0))
+            .orElse(null)).filter(java.util.Objects::nonNull).toList();
+    }
+
     private static Document doc(String id, String topic, String tags, String content) {
         return new Document(id, topic, Set.copyOf(tokens(tags)), content, PROVENANCE, LICENSE);
     }

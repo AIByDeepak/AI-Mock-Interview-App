@@ -3,6 +3,7 @@ package ai.interviewos.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -10,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.UUID;
+import java.sql.ResultSet;
+import org.springframework.jdbc.core.ResultSetExtractor;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -63,6 +66,52 @@ class AiProviderCredentialSaveTest {
         verify(jdbc).update(anyString(), org.mockito.ArgumentMatchers.<Object>any(),
             org.mockito.ArgumentMatchers.<Object>any(), org.mockito.ArgumentMatchers.<Object>any(),
             org.mockito.ArgumentMatchers.<Object>any());
+    }
+
+    @Test
+    void rejectsModelNotReturnedByCredentialCatalogWithoutPersistingKey() throws Exception {
+        when(responseSpec.body(com.fasterxml.jackson.databind.JsonNode.class))
+            .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"gpt-4.1-mini\"}]}"));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.save(UUID.randomUUID(), "openai", providedKey, "gpt-4o-mini"));
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(jdbc, never()).update(anyString(), org.mockito.ArgumentMatchers.<Object>any());
+    }
+
+    @Test
+    void selectsAUsableDiscoveredModelWhenNewCredentialHasNoCatalogDefault() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(responseSpec.body(com.fasterxml.jackson.databind.JsonNode.class))
+            .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"provider/custom-chat\"}]}"));
+
+        service.save(owner, "openai", providedKey, " ");
+
+        verify(jdbc).update(anyString(), eq(owner), eq("openai"), org.mockito.ArgumentMatchers.anyString(), eq("provider/custom-chat"));
+    }
+
+    @Test
+    void rejectsModelSelectionAbsentFromCredentialCatalogWithoutUpdatingDatabase() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String encrypted = new CredentialCipher(signingKey()).encrypt(owner, "openai", providedKey);
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<ResultSetExtractor<String>>any(), eq(owner), eq("openai")))
+            .thenAnswer(invocation -> {
+                ResultSetExtractor<String> extractor = invocation.getArgument(1);
+                ResultSet resultSet = mock(ResultSet.class);
+                when(resultSet.next()).thenReturn(true);
+                when(resultSet.getString(1)).thenReturn(encrypted);
+                return extractor.extractData(resultSet);
+            });
+        when(responseSpec.body(com.fasterxml.jackson.databind.JsonNode.class))
+            .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"gpt-4.1-mini\"}]}"));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.selectModel(owner, "openai", "gpt-4o-mini"));
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(jdbc, never()).update(anyString(), org.mockito.ArgumentMatchers.<Object>any(),
+            org.mockito.ArgumentMatchers.<Object>any(), org.mockito.ArgumentMatchers.<Object>any());
     }
 
     private static SecretKey signingKey() {

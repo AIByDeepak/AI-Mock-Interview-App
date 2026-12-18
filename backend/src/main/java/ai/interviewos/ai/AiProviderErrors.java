@@ -17,13 +17,13 @@ final class AiProviderErrors {
         String name = "anthropic".equalsIgnoreCase(provider) ? "Claude" : "AI provider";
         return switch (upstreamStatus) {
             case 400, 404 -> new SanitizedProviderException(HttpStatus.BAD_GATEWAY,
-                name + " rejected the selected model or request. Discover available models and check the selection.");
+                name + " rejected the selected model or request. Discover available models and check the selection.", false);
             case 401, 403 -> new SanitizedProviderException(HttpStatus.BAD_GATEWAY,
-                name + " rejected the configured credential or account permissions.");
+                name + " rejected the configured credential or account permissions.", false);
             case 429 -> new SanitizedProviderException(HttpStatus.TOO_MANY_REQUESTS,
-                name + " rate limit reached. Try again shortly.");
+                name + " rate limit reached. Try again shortly.", true);
             default -> new SanitizedProviderException(HttpStatus.BAD_GATEWAY,
-                "AI provider request failed. Check provider health and model selection.");
+                "AI provider request failed. Check provider health and model selection.", upstreamStatus >= 500);
         };
     }
 
@@ -32,7 +32,10 @@ final class AiProviderErrors {
         Matcher matcher = ERROR_TYPE.matcher(responseBody == null ? "" : responseBody);
         String errorType = matcher.find() ? matcher.group(1).toLowerCase(Locale.ROOT) : "unknown";
         String reason;
-        if (body.contains("credit balance") || body.contains("insufficient credits") || body.contains("billing")) {
+        boolean billingFailure = body.contains("credit balance") || body.contains("insufficient credits") || body.contains("billing");
+        boolean fallbackAllowed = (billingFailure && upstreamStatus == 402)
+            || (!billingFailure && (upstreamStatus == 429 || upstreamStatus >= 500));
+        if (billingFailure) {
             reason = "Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry.";
         } else if (upstreamStatus == 401) {
             reason = "Anthropic rejected this API key. Replace it with a valid key for an account with API access.";
@@ -48,20 +51,40 @@ final class AiProviderErrors {
             reason = "Anthropic is temporarily unavailable. Retry shortly.";
         }
         LOGGER.log(System.Logger.Level.WARNING, "Anthropic request rejected: status={0}, type={1}", upstreamStatus, errorType);
-        return new SanitizedProviderException(upstreamStatus == 429 ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.BAD_GATEWAY, reason);
+        return new SanitizedProviderException(upstreamStatus == 429 ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.BAD_GATEWAY,
+            reason, fallbackAllowed);
     }
 
     static boolean isSanitized(RuntimeException failure) {
         return failure instanceof SanitizedProviderException;
     }
 
-    static final class SanitizedProviderException extends ResponseStatusException {
-        SanitizedProviderException(HttpStatus status, String reason) {
-            super(status, reason);
+    static boolean allowsFallback(RuntimeException failure) {
+        if (failure instanceof SanitizedProviderException safe) return safe.fallbackAllowed();
+        if (failure instanceof org.springframework.web.client.RestClientResponseException response) {
+            int status = response.getStatusCode().value();
+            return status == 429 || status >= 500;
         }
+        if (failure instanceof ResponseStatusException response) {
+            int status = response.getStatusCode().value();
+            return status == 429 || status >= 500;
+        }
+        return false;
+    }
+
+    static final class SanitizedProviderException extends ResponseStatusException {
+        private final boolean fallbackAllowed;
+
+        SanitizedProviderException(HttpStatus status, String reason, boolean fallbackAllowed) {
+            super(status, reason);
+            this.fallbackAllowed = fallbackAllowed;
+        }
+
+        boolean fallbackAllowed() { return fallbackAllowed; }
     }
 
     static ResponseStatusException sanitized(String provider, RuntimeException failure) {
+        if (failure instanceof SanitizedProviderException safe) return safe;
         if (failure instanceof org.springframework.web.client.RestClientResponseException response) {
             return sanitized(provider, response.getStatusCode().value());
         }

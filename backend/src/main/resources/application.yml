@@ -22,6 +22,12 @@ ai.provider.connect-timeout: ${AI_PROVIDER_CONNECT_TIMEOUT:3s}
 ai.provider.read-timeout: ${AI_PROVIDER_READ_TIMEOUT:60s}
 ai.provider.circuit-breaker.failure-threshold: ${AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD:5}
 ai.provider.circuit-breaker.open-duration: ${AI_PROVIDER_CIRCUIT_OPEN_DURATION:30s}
+knowledge.qdrant.url: ${KNOWLEDGE_QDRANT_URL:}
+knowledge.qdrant.collection: ${KNOWLEDGE_QDRANT_COLLECTION:}
+knowledge.qdrant.api-key: ${KNOWLEDGE_QDRANT_API_KEY:}
+knowledge.embedding.url: ${KNOWLEDGE_EMBEDDING_URL:}
+knowledge.embedding.api-key: ${KNOWLEDGE_EMBEDDING_API_KEY:}
+knowledge.embedding.model: ${KNOWLEDGE_EMBEDDING_MODEL:}
 management.endpoints.web.exposure.include: health,info,metrics,prometheus
 spring.autoconfigure.exclude: org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
 management.health.redis.enabled: false

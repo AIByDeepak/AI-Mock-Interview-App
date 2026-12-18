@@ -1,13 +1,15 @@
 # InterviewOS AI build status
 
-Updated: 2026-12-18 (Asia/Kolkata)
+Updated: 2026-12-19 (Asia/Kolkata)
 
-## Authoritative current status (reconciled 2026-12-18)
+## Authoritative current status (reconciled 2026-12-19, pre-deploy)
 
-- Requirement ledger `MASTER_TASK_CHECKLIST.md`: **226 total; 3 verified; 111 not started; 32 in progress; 80 partial; 0 tracker-blocked; 0 skipped. Full verification is 1.33% (3/226).** One overlapping evidence flag: RQ-021 resume optimization has no dedicated endpoint success-path test in the current tests. One external blocker flag: RQ-196 Anthropic live inference is rejected for billing/credits; this does not block other work.
-- Deployment evidence: Render API source `9cb83b3` is Live as deployment `dep-dcigd7m7bikc7398ph9g`. Netlify production published `95fb571` as `6b2507fff9cfd21ea03debc0`; this commit changes documentation only and includes the application source already published at `9cb83b3` (`6b25069eef8f5bd6434785b5`). Public `/api/health` returned API UP and PostgreSQL UP; authenticated public UI displayed the current interview room and sanitized billing/credits error.
-- Verification of `9cb83b3`: Node tests 47/47; Java 21 Docker `test package` 114 tests, 0 failures/errors/skips; frontend lint, TypeScript check, production build, and `git diff --check` passed.
-- Earlier deployment notes below are historical snapshots. They are retained to preserve the audit trail; use this section and the latest checklist deployment checkpoint as authoritative.
+- Requirement ledger MASTER_TASK_CHECKLIST.md: **226 total; 3 verified; 62 not started; 32 in progress; 129 partial; 0 tracker-blocked; 0 skipped. Full acceptance is 1.33% (3/226).** Status counts are mutually exclusive. **223** requirements are not fully acceptance-verified.
+- Diagnostic flags: **0** rows explicitly classified as implemented-but-untested (the ledger has no IMPLEMENTED status rows); **1** externally blocked requirement, RQ-196, because the configured Anthropic API returned a billing/credits error. No paid inference retry was made.
+- Current working tree: **78 requirement rows** have code changes awaiting push/deploy. Those deployment cells are explicitly marked pending. Public services still run the prior release until a deployment for the new SHA is verified.
+- Local verification: frontend Node **82/82**; Java 21 Docker Maven **181/181**; npm run lint, npx tsc --noEmit, npm run build, and git diff check all pass. No live AI provider request or physical media permission was used for these tests.
+- Last recorded public baseline: Render source 9cb83b3, deployment dep-dcigd7m7bikc7398ph9g; Netlify production deploy 6b2507fff9cfd21ea03debc0 published from documentation-only commit 95fb571, containing the prior app source. This does not include the current working-tree changes.
+- Remaining live acceptance blockers include: no free-provider credential available for a real cloud inference test; Anthropic billing/credits rejection; LiveKit/Judge0/Qdrant and embedding services are not configured for public integration testing; physical camera/microphone and authorized ADMIN browser acceptance have not been performed. They do not prevent unrelated local implementation.
 
 ## Historical production deployment and interview authorization snapshot (`e8523a3`, 2026-12-18)
 
