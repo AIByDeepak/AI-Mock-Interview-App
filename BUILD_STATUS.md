@@ -170,3 +170,11 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 - Pushed code commit `28aaf20` to GitHub main. Netlify root responds HTTP 200 after push. GitHub deployment metadata now confirms Render deployment SHA `28aaf2084f9afed06f2727f706bb91d93caff057` succeeded (deployment `8630186724`). Public `/api/health` returned 200 with PostgreSQL UP; however an authenticated new-user call to `/api/interview/start` returns 403, so public interview access is not correct yet. Public opening-question generation also needs an authorized user provider; the last successful health response reported `aiConfigured=false`.
 
 - Local end-to-end AI text loop verified using Ollama Qwen2.5 1.5B at no cloud API cost: opening question returned HTTP 200, a synthetic candidate answer was persisted, contextual Java concurrency follow-up returned HTTP 200, and transcript readback contained interviewer/candidate turns. This verifies local behavior only; public Render still returns 403 for the new opening route, and public AI has no provider key.
+
+## 2026-12-18 browser voice milestone
+
+- Added optional browser speech recognition (English and Hindi/Hinglish) that appends final transcript text to the interview answer, with permission/unsupported-browser feedback and explicit notice that the browser provider may process recognition audio.
+- Added opt-in browser speech synthesis for AI interviewer replies. Playback stays disabled until a signed-in user's AI provider is configured; no microphone audio is uploaded or stored by InterviewOS.
+- Component unmount cancels recognition and speech synthesis. The full frontend lint and optimized Next.js production build (including TypeScript) pass.
+- This is partial browser-native speech support. It does not deliver or verify hosted ASR/TTS, LiveKit/WebRTC, full duplex audio, webcam interview flow, physical-device/browser E2E, or live cloud AI (still blocked on production BYOK key).
+- Checklist now has 196 individual rows. Status counts are updated in `MASTER_TASK_CHECKLIST.md`; no other feature has been marked complete by this frontend change.

@@ -1,0 +1,127 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
+
+type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
+type RecognitionEvent = Event & { resultIndex: number; results: ArrayLike<RecognitionResult> };
+type RecognitionErrorEvent = Event & { error: string };
+type BrowserRecognition = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: RecognitionEvent) => void) | null;
+  onerror: ((event: RecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+type RecognitionConstructor = new () => BrowserRecognition;
+type SpeechWindow = Window & {
+  SpeechRecognition?: RecognitionConstructor;
+  webkitSpeechRecognition?: RecognitionConstructor;
+};
+
+type Props = {
+  canSpeak: boolean;
+  reply: string;
+  onTranscript: (text: string) => void;
+};
+
+export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }: Props) {
+  const [listening, setListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const [language, setLanguage] = useState("en-US");
+  const [voiceNotice, setVoiceNotice] = useState("");
+  const recognition = useRef<BrowserRecognition | null>(null);
+
+  function stopListening() {
+    const current = recognition.current;
+    recognition.current = null;
+    if (current) {
+      current.onresult = null;
+      current.onerror = null;
+      current.onend = null;
+      current.stop();
+    }
+    setListening(false);
+  }
+
+  function startListening() {
+    if (recognition.current) return;
+    const browser = window as SpeechWindow;
+    const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
+    if (!Recognition) {
+      setVoiceNotice("Speech input is not supported in this browser. Type your answer instead.");
+      return;
+    }
+    try {
+      const instance = new Recognition();
+      instance.lang = language;
+      instance.continuous = true;
+      instance.interimResults = false;
+      instance.onresult = (event) => {
+        const transcript = Array.from(event.results)
+          .slice(event.resultIndex)
+          .filter((result) => result.isFinal)
+          .map((result) => result[0]?.transcript.trim() ?? "")
+          .filter(Boolean)
+          .join(" ");
+        if (transcript) onTranscript(transcript);
+      };
+      instance.onerror = (event) => {
+        setVoiceNotice(event.error === "not-allowed"
+          ? "Microphone permission was denied. Allow microphone access or type your answer."
+          : `Speech input stopped (${event.error}). You can retry or type your answer.`);
+      };
+      instance.onend = () => {
+        if (recognition.current === instance) {
+          recognition.current = null;
+          setListening(false);
+        }
+      };
+      recognition.current = instance;
+      setVoiceNotice("");
+      instance.start();
+      setListening(true);
+    } catch {
+      recognition.current = null;
+      setListening(false);
+      setVoiceNotice("Could not start speech input. Check microphone permission or type your answer.");
+    }
+  }
+
+  useEffect(() => {
+    if (!canSpeak || !speakReplies || !reply.trim() || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(reply);
+    utterance.lang = language;
+    window.speechSynthesis.speak(utterance);
+    return () => window.speechSynthesis.cancel();
+  }, [canSpeak, language, reply, speakReplies]);
+
+  useEffect(() => () => {
+    const current = recognition.current;
+    recognition.current = null;
+    if (current) current.abort();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+
+  return <div className="voice-controls" aria-label="Voice interview controls">
+    <label className="voice-language">Speech language
+      <select value={language} onChange={(event) => { stopListening(); setLanguage(event.target.value); }}>
+        <option value="en-US">English</option>
+        <option value="hi-IN">Hindi / Hinglish</option>
+      </select>
+    </label>
+    <button type="button" className={`device-toggle ${listening ? "device-active" : ""}`} aria-pressed={listening} onClick={listening ? stopListening : startListening}>
+      {listening ? <MicOff size={15}/> : <Mic size={15}/>} {listening ? "Stop listening" : "Answer by voice"}
+    </button>
+    <button type="button" className={`device-toggle ${speakReplies ? "device-active" : ""}`} aria-pressed={speakReplies} disabled={!canSpeak} title={!canSpeak ? "Configure an AI provider to enable spoken interviewer replies" : undefined} onClick={() => setSpeakReplies((value) => !value)}>
+      {speakReplies ? <VolumeX size={15}/> : <Volume2 size={15}/>} {speakReplies ? "Voice replies on" : "Hear interviewer"}
+    </button>
+    <small className="voice-privacy">Speech recognition may be processed by your browser provider. Audio is not uploaded to or stored by InterviewOS.</small>
+    {voiceNotice && <p className="device-error" role="status">{voiceNotice}</p>}
+  </div>;
+}
