@@ -19,6 +19,8 @@ function deviceError(error: unknown, label: string) {
 export default function InterviewDeviceSetup() {
   const [cameraOn, setCameraOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [micBusy, setMicBusy] = useState(false);
   const [cameraDevices, setCameraDevices] = useState<DeviceOption[]>([]);
   const [micDevices, setMicDevices] = useState<DeviceOption[]>([]);
   const [cameraId, setCameraId] = useState("");
@@ -74,6 +76,7 @@ export default function InterviewDeviceSetup() {
     if (cameraRequest.current) return;
     if (!navigator.mediaDevices?.getUserMedia) { setDeviceNotice("Camera access requires a secure HTTPS page and a supported browser."); return; }
     cameraRequest.current = true;
+    setCameraBusy(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { ...(cameraId ? { deviceId: { exact: cameraId } } : { facingMode: "user" }), width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
       if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
@@ -83,7 +86,7 @@ export default function InterviewDeviceSetup() {
       setCameraOn(true);
       await refreshDevices();
     } catch (error) { if (mounted.current) setDeviceNotice(deviceError(error, "Camera")); }
-    finally { cameraRequest.current = false; }
+    finally { cameraRequest.current = false; if (mounted.current) setCameraBusy(false); }
   }
 
   async function toggleMic() {
@@ -92,6 +95,7 @@ export default function InterviewDeviceSetup() {
     if (micRequest.current) return;
     if (!navigator.mediaDevices?.getUserMedia) { setDeviceNotice("Microphone access requires a secure HTTPS page and a supported browser."); return; }
     micRequest.current = true;
+    setMicBusy(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(micId ? { deviceId: { exact: micId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
@@ -121,7 +125,7 @@ export default function InterviewDeviceSetup() {
       audioContext.current = null;
       if (mounted.current) setDeviceNotice(deviceError(error, "Microphone"));
     }
-    finally { micRequest.current = false; }
+    finally { micRequest.current = false; if (mounted.current) setMicBusy(false); }
   }
 
   async function changeCamera(deviceId: string) {
@@ -133,6 +137,7 @@ export default function InterviewDeviceSetup() {
     if (!navigator.mediaDevices?.getUserMedia) return;
     if (cameraRequest.current) return;
     cameraRequest.current = true;
+    setCameraBusy(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
       if (!mounted.current) { stream.getTracks().forEach((track) => track.stop()); return; }
@@ -141,7 +146,7 @@ export default function InterviewDeviceSetup() {
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStream.current === stream) stopCamera(); }, { once: true });
       setCameraOn(true);
     } catch (error) { if (mounted.current) setDeviceNotice(deviceError(error, "Camera")); }
-    finally { cameraRequest.current = false; }
+    finally { cameraRequest.current = false; if (mounted.current) setCameraBusy(false); }
   }
 
   async function changeMic(deviceId: string) {
@@ -149,6 +154,7 @@ export default function InterviewDeviceSetup() {
     if (!micOn) return;
     if (micRequest.current) return;
     micRequest.current = true;
+    setMicBusy(true);
     stopMic();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
@@ -162,7 +168,7 @@ export default function InterviewDeviceSetup() {
       animationFrame.current = requestAnimationFrame(measure); setMicOn(true);
       stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) stopMic(); }, { once: true });
     } catch (error) { stopMic(); if (mounted.current) setDeviceNotice(deviceError(error, "Microphone")); }
-    finally { micRequest.current = false; }
+    finally { micRequest.current = false; if (mounted.current) setMicBusy(false); }
   }
 
   useEffect(() => {
@@ -186,10 +192,10 @@ export default function InterviewDeviceSetup() {
   return <section className="device-setup" aria-label="Camera and microphone setup">
     <div className="device-setup-head"><div><strong>Device check</strong><small>Camera preview stays on this device. Microphone audio only drives the live input meter.</small></div></div>
     <div className="device-controls">
-      <button className={`device-toggle ${cameraOn ? "device-active" : ""}`} type="button" onClick={() => void toggleCamera()} aria-pressed={cameraOn}><span>{cameraOn ? <Camera size={15}/> : <CameraOff size={15}/>}</span>{cameraOn ? "Camera on" : "Turn camera on"}</button>
-      <button className={`device-toggle ${micOn ? "device-active" : ""}`} type="button" onClick={() => void toggleMic()} aria-pressed={micOn}><span>{micOn ? <Mic size={15}/> : <MicOff size={15}/>}</span>{micOn ? "Microphone on" : "Test microphone"}</button>
-      {cameraDevices.length > 1 && <label className="device-select">Camera<select value={cameraId} onChange={(event) => void changeCamera(event.target.value)}>{cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
-      {micDevices.length > 1 && <label className="device-select">Microphone<select value={micId} onChange={(event) => void changeMic(event.target.value)}>{micDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
+      <button className={`device-toggle ${cameraOn ? "device-active" : ""}`} type="button" onClick={() => void toggleCamera()} aria-pressed={cameraOn} aria-busy={cameraBusy} disabled={cameraBusy}><span>{cameraOn ? <Camera size={15}/> : <CameraOff size={15}/>}</span>{cameraBusy ? "Waiting for camera permission…" : cameraOn ? "Camera on" : "Turn camera on"}</button>
+      <button className={`device-toggle ${micOn ? "device-active" : ""}`} type="button" onClick={() => void toggleMic()} aria-pressed={micOn} aria-busy={micBusy} disabled={micBusy}><span>{micOn ? <Mic size={15}/> : <MicOff size={15}/>}</span>{micBusy ? "Waiting for microphone permission…" : micOn ? "Microphone on" : "Test microphone"}</button>
+      {cameraDevices.length > 1 && <label className="device-select">Camera<select value={cameraId} disabled={cameraBusy} onChange={(event) => void changeCamera(event.target.value)}>{cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
+      {micDevices.length > 1 && <label className="device-select">Microphone<select value={micId} disabled={micBusy} onChange={(event) => void changeMic(event.target.value)}>{micDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
       {micOn && <div className="mic-level" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}><span style={{ width: `${Math.round(level * 100)}%` }}/></div>}
     </div>
     {cameraOn && <div className="camera-preview"><video ref={videoRef} autoPlay muted playsInline aria-label="Local camera preview"/><span>Preview only · not recorded or sent</span></div>}
