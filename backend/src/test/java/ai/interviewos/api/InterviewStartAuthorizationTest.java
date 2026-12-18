@@ -163,6 +163,24 @@ class InterviewStartAuthorizationTest {
     }
 
     @Test
+    void resumeExportsRequireAuthenticationAndProducePdfAndDocxAttachments() throws Exception {
+        UUID owner = UUID.randomUUID();
+        mvc.perform(post("/api/resume/export/pdf").contentType(MediaType.APPLICATION_JSON).content("{\"resume\":\"Java Engineer\"}"))
+            .andExpect(status().isUnauthorized());
+        var auth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        mvc.perform(post("/api/resume/export/pdf").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"resume\":\"Java Engineer\\nBuilt APIs\"}"))
+            .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", "attachment; filename=\"resume.pdf\""))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentType(MediaType.APPLICATION_PDF));
+        mvc.perform(post("/api/resume/export/docx").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"resume\":\"Java Engineer\"}"))
+            .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", "attachment; filename=\"resume.docx\""));
+        mvc.perform(post("/api/resume/export/doc").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"resume\":\"Java Engineer\"}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/resume/export/pdf").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"resume\":\"" + "x".repeat(30001) + "\"}"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void jobDescriptionAnalysisUsesAccountProviderAndTreatsInputAsUntrustedData() throws Exception {
         UUID owner = UUID.randomUUID();
         when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("Required skills: Java, Spring Boot");
