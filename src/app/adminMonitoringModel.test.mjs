@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { formatMonitoringValue, monitoringError, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 
 test("exposes only the small approved metric set from the actuator catalog", () => {
-  assert.deepEqual(supportedMetricNames(["jvm.memory.used", "user.email", "system.cpu.usage", "custom.secret"]), ["jvm.memory.used", "system.cpu.usage"]);
+  assert.deepEqual(supportedMetricNames(["jvm.memory.used", "user.email", "system.cpu.usage", "custom.secret", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]), ["jvm.memory.used", "system.cpu.usage", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]);
   assert.deepEqual(supportedMetricNames(undefined), []);
 });
 
@@ -18,4 +18,11 @@ test("gives clear access denied and service error states", () => {
   assert.match(monitoringError(403, "metrics"), /Administrator access is required/);
   assert.equal(monitoringError(503, "health"), "Could not read platform health.");
   assert.equal(monitoringError(500, "metrics"), "Could not load platform metrics.");
+});
+
+test("reads bounded admin counters and maximum timer measurements", () => {
+  assert.deepEqual(readMetricValue({ measurements: [{ statistic: "COUNT", value: 8 }] }, "interviewos.admin.summary.requests"), { value: 8, unit: "requests" });
+  assert.deepEqual(readMetricValue({ measurements: [{ statistic: "COUNT", value: 2 }] }, "interviewos.admin.summary.errors"), { value: 2, unit: "errors" });
+  assert.deepEqual(readMetricValue({ measurements: [{ statistic: "COUNT", value: 4 }, { statistic: "TOTAL_TIME", value: 0.2 }, { statistic: "MAX", value: 0.08 }], baseUnit: "seconds" }, "interviewos.admin.summary.duration"), { value: 0.08, unit: "seconds" });
+  assert.deepEqual(readMetricValue({ measurements: [{ statistic: "COUNT", value: 17 }, { statistic: "TOTAL_TIME", value: 2.3 }] }, "http.server.requests"), { value: 17, unit: "requests" });
 });

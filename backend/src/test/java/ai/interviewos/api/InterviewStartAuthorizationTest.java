@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -38,6 +40,11 @@ import org.springframework.test.web.servlet.MockMvc;
 @Import({SecurityConfiguration.class, ApiSecurityErrors.class})
 class InterviewStartAuthorizationTest {
     private static final String LOOKUP = "SELECT mode FROM interview_session WHERE id=? AND owner_id=?";
+    private static final String LATEST_TURN = "SELECT id,turn_index,speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 1";
+    private static final String FIRST_INTERVIEWER = "SELECT id,turn_index,speaker,content FROM interview_turn WHERE session_id=? AND speaker='interviewer' ORDER BY turn_index LIMIT 1";
+    private static final String MAX_TURN = "SELECT COALESCE(MAX(turn_index),0)+1 FROM interview_turn WHERE session_id=?";
+    private static final String INSERT_TURN = "INSERT INTO interview_turn(id,session_id,turn_index,speaker,content) VALUES (?,?,?,?,?)";
+    private static final String LOCK_SESSION = "SELECT id FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
 
     @Autowired MockMvc mvc;
     @MockBean SkillRegistry skills;
@@ -45,6 +52,7 @@ class InterviewStartAuthorizationTest {
     @MockBean AiRuntimeService ai;
     @MockBean InterviewStrategy strategy;
     @MockBean ResumeDocumentParser resumeParser;
+    @MockBean InterviewTurnPersistenceService turnPersistence;
 
     @Test
     void newlyRegisteredUserCanStartTheirOwnInterview() throws Exception {
@@ -54,8 +62,7 @@ class InterviewStartAuthorizationTest {
         when(strategy.openingPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString()))
             .thenReturn("Ask a backend question");
         when(ai.generate(eq(owner), any(), any())).thenReturn("How would you design a thread-safe cache?");
-        when(jdbc.queryForObject(eq("SELECT COALESCE(MAX(turn_index),0)+1 FROM interview_turn WHERE session_id=?"), eq(Integer.class), eq(session)))
-            .thenReturn(1);
+        when(turnPersistence.persistOpening(eq(owner), eq(session), anyString())).thenReturn("How would you design a thread-safe cache?");
 
         mvc.perform(post("/api/interview/start")
                 .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
@@ -76,6 +83,7 @@ class InterviewStartAuthorizationTest {
         when(strategy.openingPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString()))
             .thenReturn("Ask an opening question");
         when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("How did you use Spring Boot?");
+        when(turnPersistence.persistOpening(eq(owner), eq(session), anyString())).thenReturn("How did you use Spring Boot?");
         mvc.perform(post("/api/interview/start")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -100,6 +108,7 @@ class InterviewStartAuthorizationTest {
         allowOwnedMode(session, owner, "Backend Engineering");
         when(jdbc.queryForList(eq("SELECT speaker,content FROM (SELECT turn_index,speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 12) recent ORDER BY turn_index"), eq(session)))
             .thenReturn(java.util.List.of());
+        when(turnPersistence.persistFollowUp(eq(owner), eq(session), anyString())).thenReturn("Tell me more about that work.");
         when(strategy.followUpPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString(), anyString()))
             .thenReturn("Ask a grounded follow-up");
         when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("Tell me more about that work.");
@@ -118,6 +127,87 @@ class InterviewStartAuthorizationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"mode\":\"Backend Engineering\",\"answer\":\"x\",\"resumeContext\":\"" + "x".repeat(30001) + "\"}"))
             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void openingRequestRetryReturnsPersistedQuestionWithoutCallingAiAgain() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering");
+        when(strategy.openingPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn("Ask an opening question");
+        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("How would you design a cache?");
+        when(jdbc.queryForList(eq(FIRST_INTERVIEWER), eq(session)))
+            .thenReturn(java.util.List.of(), java.util.List.of(java.util.Map.of("content", "How would you design a cache?")));
+        when(turnPersistence.persistOpening(eq(owner), eq(session), anyString())).thenReturn("How would you design a cache?");
+        var auth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        var request = post("/api/interview/start").with(auth).contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"sessionId":"%s","mode":"Backend Engineering","role":"Backend Engineer"}
+                """.formatted(session));
+
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.response").value("How would you design a cache?"));
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.response").value("How would you design a cache?"));
+
+        verify(ai, times(1)).generate(eq(owner), anyString(), anyString());
+        verify(turnPersistence, times(1)).persistOpening(eq(owner), eq(session), eq("How would you design a cache?"));
+    }
+
+    @Test
+    void followUpRetryReturnsPersistedQuestionWithoutCallingAiAgain() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering");
+        when(jdbc.queryForList(eq(LATEST_TURN), eq(session)))
+            .thenReturn(java.util.List.of(java.util.Map.of("id", questionId, "turn_index", 2, "speaker", "candidate", "content", "I built an API")),
+                java.util.List.of(java.util.Map.of("id", UUID.randomUUID(), "turn_index", 3, "speaker", "interviewer", "content", "How did you handle retries?")));
+        when(jdbc.queryForList(eq("SELECT speaker,content FROM (SELECT turn_index,speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 12) recent ORDER BY turn_index"), eq(session)))
+            .thenReturn(java.util.List.of(java.util.Map.of("speaker", "candidate", "content", "I built an API")));
+        when(strategy.followUpPrompt(eq("Backend Engineering"), anyString(), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn("Ask one next question");
+        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("How did you handle retries?");
+        when(turnPersistence.persistFollowUp(eq(owner), eq(session), anyString())).thenReturn("How did you handle retries?");
+        var auth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        var request = post("/api/interview/turn").with(auth).contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"sessionId":"%s","mode":"Backend Engineering","answer":"I built an API"}
+                """.formatted(session));
+
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.response").value("How did you handle retries?"));
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.response").value("How did you handle retries?"));
+
+        verify(ai, times(1)).generate(eq(owner), anyString(), anyString());
+        verify(turnPersistence, times(1)).persistFollowUp(eq(owner), eq(session), eq("How did you handle retries?"));
+    }
+
+    @Test
+    void duplicateLatestTurnSaveReturnsExistingTurnAndPreservesOwnerIsolation() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID otherOwner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        UUID existingTurn = UUID.randomUUID();
+        when(jdbc.query(eq(LOCK_SESSION), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(owner)))
+            .thenReturn(java.util.List.of(session));
+        when(jdbc.query(eq(LOCK_SESSION), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(otherOwner)))
+            .thenReturn(java.util.List.of());
+        when(jdbc.queryForList(eq(LATEST_TURN), eq(session)))
+            .thenReturn(java.util.List.of(java.util.Map.of("id", existingTurn, "turn_index", 2, "speaker", "candidate", "content", "I built an API")));
+        var ownerAuth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        var otherAuth = jwt().jwt(token -> token.subject(otherOwner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+
+        mvc.perform(post("/api/sessions/{id}/turns", session).with(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"speaker\":\"candidate\",\"content\":\"I built an API\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(existingTurn.toString()));
+        mvc.perform(post("/api/sessions/{id}/turns", session).with(otherAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"speaker\":\"candidate\",\"content\":\"I built an API\"}"))
+            .andExpect(status().isNotFound());
+
+        verify(jdbc, never()).update(eq(INSERT_TURN), any(), any(), any(), any(), any());
     }
 
     @Test

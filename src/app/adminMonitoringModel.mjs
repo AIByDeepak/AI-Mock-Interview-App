@@ -3,6 +3,9 @@ export const MONITORED_METRICS = Object.freeze([
   "jvm.memory.used",
   "system.cpu.usage",
   "http.server.requests",
+  "interviewos.admin.summary.requests",
+  "interviewos.admin.summary.errors",
+  "interviewos.admin.summary.duration",
 ]);
 
 export function supportedMetricNames(names) {
@@ -11,11 +14,21 @@ export function supportedMetricNames(names) {
   return MONITORED_METRICS.filter((name) => available.has(name));
 }
 
-export function readMetricValue(payload) {
+export function readMetricValue(payload, name = "") {
+  const statistic = name.endsWith(".duration")
+    ? "MAX"
+    : name.endsWith(".requests") || name.endsWith(".errors") || name === "http.server.requests"
+      ? "COUNT"
+      : "VALUE";
   const measurement = Array.isArray(payload?.measurements)
-    ? payload.measurements.find((item) => item?.statistic === "VALUE" && Number.isFinite(item.value))
+    ? payload.measurements.find((item) => item?.statistic === statistic && Number.isFinite(item.value))
     : undefined;
-  return { value: measurement?.value ?? null, unit: typeof payload?.baseUnit === "string" ? payload.baseUnit : "" };
+  const defaultUnit = name.endsWith(".duration") ? "seconds (max)"
+    : name.endsWith(".requests") ? "requests"
+      : name.endsWith(".errors") ? "errors"
+        : name === "http.server.requests" ? "requests"
+          : "";
+  return { value: measurement?.value ?? null, unit: typeof payload?.baseUnit === "string" ? payload.baseUnit : defaultUnit };
 }
 
 export function monitoringError(status, resource) {

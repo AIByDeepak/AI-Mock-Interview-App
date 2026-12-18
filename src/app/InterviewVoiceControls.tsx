@@ -6,6 +6,7 @@ import { cancelSpeechOutput, createRecognitionRestartController, isExpectedSpeec
 import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
+import { isMicrophonePermissionDenied, isSpeechRecognitionPermissionDenied } from "./microphonePermission.mjs";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
 type RecognitionEvent = Event & { resultIndex: number; results: ArrayLike<RecognitionResult> };
@@ -45,6 +46,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   const [cloudRecording, setCloudRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [autoConversation, setAutoConversation] = useState(false);
+  const [microphonePermissionBlocked, setMicrophonePermissionBlocked] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
   const [language, setLanguage] = useState("en-US");
   const [voiceNotice, setVoiceNotice] = useState("");
@@ -141,6 +143,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
 
   const startListening = useCallback(() => {
     if (recognition.current) return;
+    setMicrophonePermissionBlocked(false);
     const browser = window as SpeechWindow;
     const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
     if (!Recognition) {
@@ -165,8 +168,10 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
         }
       };
       instance.onerror = (event) => {
-        setVoiceNotice(event.error === "not-allowed"
-          ? "Microphone permission was denied. Allow microphone access or type your answer."
+        const permissionBlocked = isSpeechRecognitionPermissionDenied(event.error);
+        setMicrophonePermissionBlocked(permissionBlocked);
+        setVoiceNotice(permissionBlocked
+          ? "Microphone permission is blocked. Allow microphone access in your browser’s site settings, then choose Retry microphone access. You can also type your answer."
           : event.error === "audio-capture"
             ? "No usable microphone was found. Connect or select a microphone, then retry."
           : `Speech input stopped (${event.error}). You can retry or type your answer.`);
@@ -200,7 +205,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       lastSpokenReply.current = replyRef.current;
       setListening(true);
       setVoiceState("listening");
-    } catch {
+    } catch (error) {
       const current = recognition.current;
       recognition.current = null;
       releaseSpeechRecognition(current, "abort");
@@ -208,11 +213,16 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       listeningRef.current = false;
       restartController.current?.cancel();
       setVoiceState("idle");
-      setVoiceNotice("Could not start speech input. Check microphone permission or type your answer.");
+      const permissionBlocked = isMicrophonePermissionDenied(error);
+      setMicrophonePermissionBlocked(permissionBlocked);
+      setVoiceNotice(permissionBlocked
+        ? "Microphone permission is blocked. Allow microphone access in your browser’s site settings, then choose Retry microphone access. You can also type your answer."
+        : "Could not start speech input. Check microphone permission or type your answer.");
     }
   }, [language, setVoiceState]);
 
   async function startCloudRecording() {
+    setMicrophonePermissionBlocked(false);
     if (!accessToken || !sessionId) {
       setVoiceNotice("Sign in and start a saved interview before using cloud transcription.");
       return;
@@ -282,8 +292,10 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       recorder.current = null;
       setCloudRecording(false);
       setVoiceState("idle");
-      setVoiceNotice(error instanceof DOMException && error.name === "NotAllowedError"
-        ? "Microphone permission was denied. Allow access or switch to browser speech input."
+      const permissionBlocked = isMicrophonePermissionDenied(error);
+      setMicrophonePermissionBlocked(permissionBlocked);
+      setVoiceNotice(permissionBlocked
+        ? "Microphone permission is blocked. Allow microphone access in your browser’s site settings, then choose Retry microphone access."
         : "Could not start recording. Check microphone availability or switch to browser speech input.");
     }
   }
@@ -379,9 +391,9 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       {autoConversation ? "End hands-free interview" : "Start hands-free interview"}
     </button>
     {inputMode === "browser" ? <button type="button" className={`device-toggle ${listening ? "device-active" : ""}`} aria-pressed={listening} onClick={listening ? stopListening : startListening}>
-      {listening ? <MicOff size={15}/> : <Mic size={15}/>} {listening ? "Stop listening" : "Answer by voice"}
+      {listening ? <MicOff size={15}/> : <Mic size={15}/>} {listening ? "Stop listening" : microphonePermissionBlocked ? "Retry microphone access" : "Answer by voice"}
     </button> : <button type="button" className={`device-toggle ${cloudRecording ? "device-active" : ""}`} aria-pressed={cloudRecording} aria-busy={transcribing} disabled={transcribing || (!accessToken || !sessionId)} onClick={cloudRecording ? stopCloudRecording : () => void startCloudRecording()}>
-      {cloudRecording ? <MicOff size={15}/> : <Mic size={15}/>} {transcribing ? "Transcribing…" : cloudRecording ? "Stop and transcribe" : "Record for cloud transcription"}
+      {cloudRecording ? <MicOff size={15}/> : <Mic size={15}/>} {transcribing ? "Transcribing…" : cloudRecording ? "Stop and transcribe" : microphonePermissionBlocked ? "Retry microphone access" : "Record for cloud transcription"}
     </button>}
     <button type="button" className={`device-toggle ${speakReplies ? "device-active" : ""}`} aria-pressed={speakReplies} disabled={!canSpeak || !speechAvailable} title={!canSpeak ? "Configure an AI provider to enable spoken interviewer replies" : !speechAvailable ? "Spoken replies are not supported in this browser" : undefined} onClick={() => { setVoiceNotice(""); setSpeakReplies((value) => !value); }}>
       {speakReplies ? <VolumeX size={15}/> : <Volume2 size={15}/>} {speakReplies ? "Voice replies on" : "Hear interviewer"}

@@ -31,7 +31,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
         const response = await fetch(`${API_BASE}/actuator/metrics/${encodeURIComponent(name)}`, { headers: auth });
         if (!response.ok) return { name, value: null, unit: "" };
         const payload = await response.json() as { measurements?: { statistic: string; value: number }[]; baseUnit?: string };
-        return { name, ...readMetricValue(payload) };
+        return { name, ...readMetricValue(payload, name) };
       }));
       setMetrics(resolved);
     } catch (cause) {
