@@ -259,3 +259,18 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Added `SkillStudio.tsx` and `SkillStudio.module.css`, exposing the authenticated 50-skill catalog with search, bounded input, owner-scoped execution, and clear provider setup errors. Replaced duplicated generic bodies in all 50 manifests with task-specific instructions and added an all-skill execution test. The clean Java 21 suite passed 45 tests including `SkillRegistryTest`; true provider-backed output remains pending the account holder’s BYOK key.
 - Added `DesignWorkshop.tsx` and its module CSS for HLD/LLD component placement, labeled directed connections, editing, remove/clear, browser-local storage, and JSON export. `designDiagram.test.mjs` covers input validation, movement bounds, duplicate/invalid connections, and cleanup. Combined browser-independent Node checks: 13/13 pass; `npm run lint` and `npm run build` pass.
 - Both features are committed and deployed only after their scoped changes are pushed; no public deployment acceptance is recorded yet. The design workspace does not yet include Excalidraw or actual HLD/LLD public-page acceptance.
+
+## Coding Studio, voice room UI, provider quota and deployment evidence (2026-12-18)
+
+- Added and pushed Monaco-based Coding Studio at `0e3553e`: five language modes, local bounded drafts, AI code review via the existing owner-scoped coding-analysis skill, and explicit disabled code execution until a secure Judge0 service is configured. Draft helper tests passed 3/3.
+- Frontend checks after the Monaco dependency update: Node suite 22/22, `npm run lint` clean, `npm run build` passed, `npm audit --omit=dev --audit-level=high` reports 0 vulnerabilities, and `git diff --check` passed.
+- Netlify CLI production deployment `6b24de64bb4b67e9cdbbfee5` is `ready` on branch `main`; Netlify metadata `commit_ref` is null for this CLI deploy. The local build at source SHA `0e3553e` completed successfully. Public home returns HTTP 200; downloaded bundles contain Monaco, Coding Studio, Skills Studio, and the LiveKit room UI.
+- Render deployment `8656429360` reports `success` for source SHA `a4b7474`; public `/api/health` returns HTTP 200, database `UP`, modes `30`, `aiConfigured=false`. Daily AI request quotas are deployed; the provider key is not configured, so real cloud inference remains blocked.
+- LiveKit token service and client room controls are deployed. The route fails closed with 503 until `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` are configured in Render. No real room, device, speech-agent, Whisper, or Kokoro acceptance is claimed.
+- Current checklist snapshot: 226 total; 3 verified, 118 not started, 32 in progress, 72 partial, 1 blocked. These counts were recalculated from the checklist rows; no requirements were removed or skipped.
+
+## Bounded privacy export implementation (2026-12-18)
+
+- Pushed `061c174` adding authenticated `GET /api/privacy/export` JSON attachment. It uses the JWT subject, returns the caller’s profile, owned sessions/transcripts and provider metadata, and omits password hashes and encrypted API keys. Bounds are 1,000 sessions, 2 MiB of transcript text, and 16 MiB encoded JSON.
+- Privacy export focused tests passed 5/5; full clean Java 21 suite passed 71/71. Account deletion is intentionally still pending access-token revocation; consent records and audit logging are also not yet implemented.
+- Render deployment `8656589609` for SHA `061c174` was `in_progress` at the latest check. Public health still reported UP and database UP during rollout; verify the deployment reaches success and exercise an authenticated export before marking the route deployed/verified.
