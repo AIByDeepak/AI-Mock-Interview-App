@@ -1,6 +1,16 @@
 # InterviewOS AI build status
 
-Updated: 2026-12-17 (Asia/Kolkata)
+Updated: 2026-12-18 (Asia/Kolkata)
+
+## Current production deployment and interview authorization (`e8523a3`, verified 2026-12-18)
+
+- Pushed implementation commit `e8523a3` to `main`. Netlify production deploy `6b24aca013b11ca79b400779` is `ready` for this exact Git SHA; its generated client assets contain the Render API origin, interview-start route, provider settings, and Resume Studio UI. Render deployment `8653134334` reports `success` for the same SHA.
+- Public Render health returns HTTP 200 with PostgreSQL `UP`, 30 interview modes, and `aiConfigured=false`. Netlify-origin CORS preflight returns 200 and permits Authorization and Content-Type.
+- Reproduced the interview-start 403 using newly registered public users before the fix. The error response identified `/error`, meaning Spring's internal ERROR dispatch was being denied by the terminal deny-all rule. Security now permits only container `DispatcherType.ERROR`; direct `/error` stays protected. User-owned session/mode checks remain unchanged.
+- Post-deploy public workflow: registration 201; `/api/auth/me` 200; `/api/ai/status` 200; creating an owned session 200; owned interview start returns explicit HTTP 503 explaining that no AI provider is configured; attempting to start that session as a different account returns 404. The misleading 403 is fixed and tenant isolation is verified. Live AI generation is still blocked by the missing provider key.
+- Skills now receive the authenticated owner ID and use the account-scoped active provider through `AiRuntimeService`, with 20,000-character input bounds. The runtime returns a deterministic 503 if neither account BYOK nor an authorized global key exists, rather than falling through to an unconfigured client.
+- Verification on this change: Java 21 Docker Maven suite 26/26 passing; `npm run lint`, `npm run build`, and `git diff --check` pass. Checklist expanded to 196 requirement rows with all 40 AI capabilities, 32 pages, 50 skills and 30 modes individually tracked. Counts: 1 verified, 194 pending, 1 externally blocked.
+- To unblock real public cloud inference, the account holder must open **AI Providers & API Keys** on the live site, enter an API key directly into the provider form, select **Test**, choose a model, then **Activate**. Do not send the secret in chat or commit it.
 
 ## Account-scoped AI provider settings and authorization
 
