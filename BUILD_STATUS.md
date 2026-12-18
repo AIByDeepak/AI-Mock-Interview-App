@@ -224,3 +224,8 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Verification: Java 21 Docker/Maven build passed (40 tests, 0 failures/errors/skips); `npm run lint`, `npm run build`, and `git diff --check` passed.
 - Not yet deployed or publicly accepted. Live model generation remains gated on account BYOK configuration.
 - Public follow-up: owned transcript request returns the intended 503 at `/api/insights/analyze` because BYOK is absent; anonymous requests return 401 and cross-account session requests return 404. The Netlify bundle is ready on `7ad6829`. Render's GitHub deployment record `8654913683` still says `in_progress` even though the handler is responding; retain this as a provider/status discrepancy rather than claiming deployment success or generated inference.
+
+## 2026-12-18 — History-based learning path implementation
+
+- Replaced the Learning Path placeholder with four interview modes having the fewest saved practice sessions for the signed-in account. Each recommendation launches that mode. The UI identifies its source as practice history; adaptive sequencing and milestone tracking remain incomplete.
+- Frontend verification and deployment pending.
