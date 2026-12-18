@@ -115,7 +115,7 @@ public class SecurityConfiguration {
                 .requestMatchers(HttpMethod.GET, "/api/skills/**").permitAll()
                 .requestMatchers("/api/ai/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
-                .requestMatchers(HttpMethod.POST, "/api/sessions", "/api/sessions/**", "/api/interview/**", "/api/resume/**", "/api/skills/*/execute")
+                .requestMatchers(HttpMethod.POST, "/api/sessions", "/api/sessions/**", "/api/interview/**", "/api/resume/**", "/api/job-description/**", "/api/skills/*/execute")
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/sessions", "/api/sessions/**")
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")

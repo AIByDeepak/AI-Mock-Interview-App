@@ -189,3 +189,10 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 ### Public parser acceptance follow-up
 
 Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both succeeded for source SHA `850b9780df28433b36c75e254f67dbc810305c3e`. Live Netlify JavaScript includes the Resume Studio import UI and `/api/resume/parse` call. Render health/database are UP. A temporary public user registered with HTTP 201; anonymous upload returned 401; authenticated TXT, PDF, and DOCX uploads returned HTTP 200 and the expected extracted content. RQ-018 is verified. No user resume was persisted. Public AI inference remains unconfigured.
+
+## Job description analysis implementation (2026-12-18)
+
+- Added authenticated `POST /api/job-description/analyze`, bounded at 20,000 characters and routed through the requesting account's active AI provider. The prompt treats JD text as untrusted data, separates stated facts from inference, and requests role/seniority, responsibilities, required/preferred qualifications, skills, repeated keywords, and ambiguities without inventing company facts.
+- Resume Studio now provides a dedicated job-description analysis action/result area separate from resume optimization. Security requires USER or ADMIN authority.
+- MockMvc tests cover provider routing, prompt boundary, blank input and oversized input. Java 21 Maven suite passes 36 tests with no failures/errors; frontend lint and production build including TypeScript pass.
+- Requirement RQ-019 remains PARTIAL until successful production inference is verified with a configured provider key; deployment and public no-key response checks are pending.
