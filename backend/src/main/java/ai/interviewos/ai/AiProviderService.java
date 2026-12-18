@@ -63,7 +63,11 @@ public class AiProviderService {
         Provider provider = catalog(providerId);
         if (apiKey == null || apiKey.isBlank() || apiKey.length() > 4096) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid provider API key");
         String selectedModel = model == null || model.isBlank() ? provider.defaultModel() : model.trim();
-        if (selectedModel.length() > 160 || selectedModel.contains("\n")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid model name");
+        validateModel(selectedModel);
+        List<String> availableModels = discoverModels(provider, apiKey.trim());
+        if (availableModels.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The provider returned no models for this credential; the key was not saved");
+        }
         String encrypted = cipher.encrypt(ownerId, provider.id(), apiKey.trim());
         jdbc.update("INSERT INTO user_ai_provider(owner_id,provider,encrypted_api_key,model,active) VALUES (?,?,?,?,FALSE) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted_api_key=EXCLUDED.encrypted_api_key,model=EXCLUDED.model,updated_at=now()",
             ownerId, provider.id(), encrypted, selectedModel);
@@ -85,6 +89,11 @@ public class AiProviderService {
     public List<String> discoverModels(UUID ownerId, String providerId) {
         Provider provider = catalog(providerId);
         String apiKey = getApiKey(ownerId, providerId);
+        if (apiKey == null || apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before testing its connection");
+        return discoverModels(provider, apiKey);
+    }
+
+    private List<String> discoverModels(Provider provider, String apiKey) {
         try {
             JsonNode result;
             if (provider.family().equals("gemini")) {
@@ -116,8 +125,10 @@ public class AiProviderService {
 
     public void selectModel(UUID ownerId, String providerId, String model) {
         catalog(providerId);
-        if (model == null || model.isBlank() || model.length() > 160) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a valid model");
-        int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", model.trim(), ownerId, providerId);
+        if (model == null || model.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a valid model");
+        String selectedModel = model.trim();
+        validateModel(selectedModel);
+        int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", selectedModel, ownerId, providerId);
         if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
     }
 
@@ -145,5 +156,11 @@ public class AiProviderService {
         List<String> values = new java.util.ArrayList<>();
         root.path(arrayName).forEach(item -> { String value = item.path(valueName).asText(""); if (!value.isBlank() && values.size() < 100) values.add(value); });
         return List.copyOf(values);
+    }
+
+    private static void validateModel(String model) {
+        if (model.isBlank() || model.length() > 160 || model.codePoints().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid model name");
+        }
     }
 }
