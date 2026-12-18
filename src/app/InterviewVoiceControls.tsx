@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { cancelSpeechOutput, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, isExpectedSpeechCancellation, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
 import { localeForVoiceLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
@@ -112,7 +112,9 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript }
     lastSpokenReply.current = reply;
     const utterance = new SpeechSynthesisUtterance(reply);
     utterance.lang = localeForVoiceLanguage(language);
-    utterance.onerror = () => setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
+    utterance.onerror = (event) => {
+      if (!isExpectedSpeechCancellation(event.error)) setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
+    };
     window.speechSynthesis.speak(utterance);
     return () => { cancelSpeechOutput(window.speechSynthesis); };
   }, [canSpeak, language, listening, reply, speakReplies, speechAvailable]);

@@ -8,6 +8,10 @@ export function cancelSpeechOutput(speechSynthesis) {
   return true;
 }
 
+export function isExpectedSpeechCancellation(error) {
+  return error === "canceled" || error === "interrupted";
+}
+
 export function releaseSpeechRecognition(recognition, action = "stop") {
   if (!recognition) return false;
   recognition.onresult = null;

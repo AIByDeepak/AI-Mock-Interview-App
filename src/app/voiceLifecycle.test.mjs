@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelSpeechOutput, isTerminalSpeechError, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, isExpectedSpeechCancellation, isTerminalSpeechError, releaseSpeechRecognition } from "./voiceLifecycle.mjs";
 
 test("permission and missing-device failures end a voice capture attempt", () => {
   for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) assert.equal(isTerminalSpeechError(error), true);
@@ -24,4 +24,10 @@ test("recognition cleanup clears callbacks and aborts an errored capture", () =>
   assert.deepEqual([recognition.onresult, recognition.onerror, recognition.onend], [null, null, null]);
   assert.deepEqual(events, ["abort"]);
   assert.equal(releaseSpeechRecognition(null), false);
+});
+
+test("intentional speech cancellation is distinct from playback failure", () => {
+  assert.equal(isExpectedSpeechCancellation("canceled"), true);
+  assert.equal(isExpectedSpeechCancellation("interrupted"), true);
+  assert.equal(isExpectedSpeechCancellation("audio-busy"), false);
 });
