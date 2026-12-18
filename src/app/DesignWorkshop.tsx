@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, Plus, RotateCcw, Server, Trash2 } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { connectDiagram, moveDiagramNode, parseDiagram, removeDiagramNode } from "./designDiagram.mjs";
+import { connectDiagram, createDebouncedDiagramWriter, moveDiagramNode, parseDiagram, removeDiagramNode } from "./designDiagram.mjs";
 
 type DiagramMode = "HLD" | "LLD";
 type NodeKind = "client" | "service" | "database" | "queue" | "class";
@@ -25,6 +25,7 @@ function freshDiagram(): SavedDiagram { return { nodes: [], edges: [] }; }
 
 export default function DesignWorkshop() {
   const boardRef = useRef<HTMLDivElement>(null);
+  const persistence = useRef<ReturnType<typeof createDebouncedDiagramWriter> | null>(null);
   const [mode, setMode] = useState<DiagramMode>("HLD");
   const [diagram, setDiagram] = useState<SavedDiagram>(freshDiagram);
   const [selectedId, setSelectedId] = useState("");
@@ -48,9 +49,17 @@ export default function DesignWorkshop() {
   }, []);
 
   useEffect(() => {
+    const writer = createDebouncedDiagramWriter((value: SavedDiagram) => {
+      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value)); }
+      catch { window.setTimeout(() => setNotice("Local storage is full. Export this board before continuing."), 0); }
+    });
+    persistence.current = writer;
+    return () => { writer.flush(); persistence.current = null; };
+  }, []);
+
+  useEffect(() => {
     if (!ready) return;
-    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(diagram)); }
-    catch { window.setTimeout(() => setNotice("Local storage is full. Export this board before continuing."), 0); }
+    persistence.current?.schedule(diagram);
   }, [diagram, ready]);
 
   const selected = diagram.nodes.find((node) => node.id === selectedId);

@@ -1,5 +1,38 @@
 export const NODE_KINDS = ["client", "service", "database", "queue", "class"];
 
+/** Coalesce frequent drag updates into one storage write and flush the last draft on teardown. */
+export function createDebouncedDiagramWriter(write, delayMs = 250, setTimer = setTimeout, clearTimer = clearTimeout) {
+  let timer = null;
+  let pending;
+  let hasPending = false;
+  const clear = () => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  };
+  const flush = () => {
+    if (!hasPending) return;
+    clear();
+    const value = pending;
+    pending = undefined;
+    hasPending = false;
+    write(value);
+  };
+  return {
+    schedule(value) {
+      pending = value;
+      hasPending = true;
+      clear();
+      timer = setTimer(flush, delayMs);
+    },
+    flush,
+    cancel() {
+      clear();
+      pending = undefined;
+      hasPending = false;
+    },
+  };
+}
+
 export function parseDiagram(value) {
   if (!value || typeof value !== "object") return null;
   const candidate = value;

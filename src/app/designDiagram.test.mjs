@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connectDiagram, moveDiagramNode, parseDiagram, removeDiagramNode } from "./designDiagram.mjs";
+import { connectDiagram, createDebouncedDiagramWriter, moveDiagramNode, parseDiagram, removeDiagramNode } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
@@ -33,4 +33,37 @@ test("drag coordinates stay inside the canvas and remove cleans incident edges",
   assert.equal(moved[0].y, 8);
   const connected = connectDiagram(emptyEdges, "a", "b", "calls", "edge-1");
   assert.deepEqual(removeDiagramNode(connected, "a"), { nodes: [nodes[1]], edges: [] });
+});
+
+test("coalesces rapid pointer updates into one storage write with the latest board", () => {
+  let id = 0;
+  const timers = new Map();
+  const writes = [];
+  const writer = createDebouncedDiagramWriter((value) => writes.push(value), 250,
+    (callback) => { const timerId = ++id; timers.set(timerId, callback); return timerId; },
+    (timerId) => timers.delete(timerId));
+  writer.schedule("drag-1");
+  writer.schedule("drag-2");
+  writer.schedule("pointer-up");
+  assert.equal(timers.size, 1);
+  assert.deepEqual(writes, []);
+  [...timers.values()][0]();
+  assert.deepEqual(writes, ["pointer-up"]);
+});
+
+test("flush preserves the latest draft on teardown and cancel discards an unwanted write", () => {
+  let id = 0;
+  const timers = new Map();
+  const writes = [];
+  const writer = createDebouncedDiagramWriter((value) => writes.push(value), 250,
+    (callback) => { const timerId = ++id; timers.set(timerId, callback); return timerId; },
+    (timerId) => timers.delete(timerId));
+  writer.schedule("latest-board");
+  writer.flush();
+  assert.deepEqual(writes, ["latest-board"]);
+  assert.equal(timers.size, 0);
+  writer.schedule("cancelled-board");
+  writer.cancel();
+  assert.deepEqual(writes, ["latest-board"]);
+  assert.equal(timers.size, 0);
 });
