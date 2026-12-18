@@ -119,7 +119,7 @@ Statuses: `NOT STARTED`, `IN PROGRESS`, `IMPLEMENTED`, `TESTED`, `DEPLOYED`, `VE
 | RQ-191 | Application page | Admin dashboard must be a complete responsive page with working controls, role-aware access, and acceptance tests. | NOT STARTED | — | — | — | — | — | — | — | — | Not deployed/verified; implement route, integrated workflow, automated coverage, accessibility, and public verification. |
 | RQ-192 | Application page | Knowledge base administration must be a complete responsive page with working controls, role-aware access, and acceptance tests. | NOT STARTED | — | — | — | — | — | — | — | — | Not deployed/verified; implement route, integrated workflow, automated coverage, accessibility, and public verification. |
 | RQ-193 | Application page | AI provider administration must be a complete responsive page with working controls, role-aware access, and acceptance tests. | NOT STARTED | — | — | — | — | — | — | — | — | Not deployed/verified; implement route, integrated workflow, automated coverage, accessibility, and public verification. |
-| RQ-194 | Application page | Platform monitoring must be a complete responsive page with working controls, role-aware access, and acceptance tests. | NOT STARTED | — | — | — | — | — | — | — | — | Not deployed/verified; implement route, integrated workflow, automated coverage, accessibility, and public verification. |
+| RQ-194 | Application page | Platform monitoring must be a complete responsive page with working controls, role-aware access, and acceptance tests. | PARTIAL | `src/app/AdminMonitoring.tsx`; admin-only navigation and rendering in `src/app/page.tsx`; backend admin-only Actuator metrics from RQ-037 | `/actuator/health`, `/actuator/metrics`, `/actuator/metrics/{name}` | Role-gated dashboard with health, uptime, memory, CPU, metric availability, and refresh control | Frontend `npm run lint` and `npm run build` pass; backend role authorization verified for regular USER in RQ-037 | Local build only; deployed admin role workflow not verified | Pending | Pending | Pending | Needs admin-account public acceptance, responsive/accessibility review, and automated UI coverage. |
 | RQ-195 | Application page | Privacy and data management must be a complete responsive page with working controls, role-aware access, and acceptance tests. | NOT STARTED | — | — | — | — | — | — | — | — | Not deployed/verified; implement route, integrated workflow, automated coverage, accessibility, and public verification. |
 
 ## Individually tracked AI skills and interview modes
@@ -279,9 +279,14 @@ The following are process gates for every feature row, rather than feature claim
 
 - Total requirements: **226** (IDs RQ-001 through RQ-226).
 - Verified: **3**.
-- Not started: **175**.
+- Not started: **174**.
 - In progress: **33**.
-- Partial: **14**.
+- Partial: **15**.
 - Blocked: **1**.
 - Pending/incomplete including blocked: **223**; excluding the externally blocked provider-credential requirement: **222**.
 - The new rows retain all original requirements and decompose provider, infrastructure, security, observability, knowledge-base, and scale acceptance explicitly. Counts indicate tracker status only, not product completion.
+
+## New milestone evidence (2026-12-18)
+
+- RQ-194 now has a role-aware Platform Monitoring UI in `src/app/AdminMonitoring.tsx`, shown only when `/api/auth/me` supplies the `ADMIN` role. It reads the protected Spring Actuator health/metric endpoints and offers refresh; it deliberately shows aggregate runtime values only.
+- Fresh frontend verification passed: `npm run lint` and `npm run build`. The admin dashboard is not yet deployed or accepted through an actual admin account; its requirement remains PARTIAL.
