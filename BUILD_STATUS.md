@@ -2,7 +2,16 @@
 
 Updated: 2026-12-18 (Asia/Kolkata)
 
-## Current production deployment and interview authorization (`e8523a3`, verified 2026-12-18)
+## Authoritative current status (reconciled 2026-12-18)
+
+- Requirement ledger `MASTER_TASK_CHECKLIST.md`: **226 total; 3 verified; 111 not started; 32 in progress; 80 partial; 0 tracker-blocked; 0 skipped. Full verification is 1.33% (3/226).** One overlapping evidence flag: RQ-021 resume optimization has no dedicated endpoint success-path test in the current tests. One external blocker flag: RQ-196 Anthropic live inference is rejected for billing/credits; this does not block other work.
+- Deployment evidence: Render API source `9cb83b3` is Live as deployment `dep-dcigd7m7bikc7398ph9g`. Netlify production published `95fb571` as `6b2507fff9cfd21ea03debc0`; this commit changes documentation only and includes the application source already published at `9cb83b3` (`6b25069eef8f5bd6434785b5`). Public `/api/health` returned API UP and PostgreSQL UP; authenticated public UI displayed the current interview room and sanitized billing/credits error.
+- Verification of `9cb83b3`: Node tests 47/47; Java 21 Docker `test package` 114 tests, 0 failures/errors/skips; frontend lint, TypeScript check, production build, and `git diff --check` passed.
+- Earlier deployment notes below are historical snapshots. They are retained to preserve the audit trail; use this section and the latest checklist deployment checkpoint as authoritative.
+
+## Historical production deployment and interview authorization snapshot (`e8523a3`, 2026-12-18)
+
+This section records the earlier `e8523a3` release. The authoritative current production source and deployment IDs are in the reconciliation section at the top of this file.
 
 - Pushed implementation commit `e8523a3` to `main`. Netlify production deploy `6b24aca013b11ca79b400779` is `ready` for this exact Git SHA; its generated client assets contain the Render API origin, interview-start route, provider settings, and Resume Studio UI. Render deployment `8653134334` reports `success` for the same SHA.
 - Public Render health returns HTTP 200 with PostgreSQL `UP`, 30 interview modes, and `aiConfigured=false`. Netlify-origin CORS preflight returns 200 and permits Authorization and Content-Type.
