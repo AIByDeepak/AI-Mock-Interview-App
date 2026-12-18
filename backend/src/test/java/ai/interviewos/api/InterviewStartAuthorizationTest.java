@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import ai.interviewos.ai.AiRuntimeService;
 import ai.interviewos.ai.InterviewStrategy;
+import ai.interviewos.resume.ResumeDocumentParser;
 import ai.interviewos.security.ApiSecurityErrors;
 import ai.interviewos.security.SecurityConfiguration;
 import ai.interviewos.skill.SkillRegistry;
@@ -41,6 +42,7 @@ class InterviewStartAuthorizationTest {
     @MockBean JdbcTemplate jdbc;
     @MockBean AiRuntimeService ai;
     @MockBean InterviewStrategy strategy;
+    @MockBean ResumeDocumentParser resumeParser;
 
     @Test
     void newlyRegisteredUserCanStartTheirOwnInterview() throws Exception {
@@ -84,6 +86,26 @@ class InterviewStartAuthorizationTest {
     void directRequestsToInternalErrorRouteRemainDenied() throws Exception {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/error"))
             .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void resumeParsingRequiresAuthentication() throws Exception {
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "resume.txt", "text/plain", "Java engineer".getBytes());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/resume/parse").file(file))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void authenticatedResumeCanBeParsedWithoutSavingTheUpload() throws Exception {
+        UUID owner = UUID.randomUUID();
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "resume.txt", "text/plain", "Java engineer".getBytes());
+        when(resumeParser.parse(any())).thenReturn(new ResumeDocumentParser.ParsedResume("resume.txt", "Java engineer"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/resume/parse").file(file)
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.filename").value("resume.txt"))
+            .andExpect(jsonPath("$.text").value("Java engineer"));
     }
 
     @Test

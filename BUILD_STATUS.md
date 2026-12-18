@@ -178,3 +178,10 @@ The following requirements remain incomplete. Dependencies, manifests, screen la
 - Component unmount cancels recognition and speech synthesis. The full frontend lint and optimized Next.js production build (including TypeScript) pass.
 - This is partial browser-native speech support. It does not deliver or verify hosted ASR/TTS, LiveKit/WebRTC, full duplex audio, webcam interview flow, physical-device/browser E2E, or live cloud AI (still blocked on production BYOK key).
 - Checklist now has 196 individual rows. Status counts are updated in `MASTER_TASK_CHECKLIST.md`; no other feature has been marked complete by this frontend change.
+
+## Resume document parsing milestone (2026-12-18)
+
+- Added authenticated multipart `POST /api/resume/parse` and a Resume Studio import control for PDF, DOCX, and UTF-8 TXT. The parser uses Apache PDFBox 3.0.8 and Apache POI 6.0.1, the current releases listed by their official download pages at implementation time.
+- Uploads are limited to 5 MB (6 MB multipart request), PDF parsing to 50 pages, and extracted text to 30,000 characters. It validates file signatures/UTF-8, strips path components from returned filenames, rejects empty/unsupported/textless files, and returns extracted text without persisting the resume.
+- Six parser tests cover PDF/DOCX/TXT extraction, path handling, size/length bounds, malformed input, and unsupported types. MockMvc tests verify authentication is required and the authenticated endpoint returns extracted content. Full Java 21 Maven suite passes 33 tests. Frontend lint and production build including TypeScript pass.
+- Status is tested locally only until the commit is deployed and the public authenticated upload flow is checked. Scanned PDF OCR, malware scanning, saved resume versions, and public acceptance remain open requirements.
