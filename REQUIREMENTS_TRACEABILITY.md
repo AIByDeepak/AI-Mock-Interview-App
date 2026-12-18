@@ -92,3 +92,7 @@ RQ-020 now supports user-opted resume and JD context in the interview opening an
 ### Public JD/personalized-interview deployment snapshot
 
 Commit `c5d0d38` is published to Netlify as `6b24c3d230efe274c16ea314` and deployed to Render as `8654656908`. Live bundle contains the JD analysis and consent UI. Public JD analysis and opt-in personalized interview calls are authenticated and route correctly, but return explicit provider-configuration 503 because no account key is set; public model output is not claimed. Render health/database are UP. Keep RQ-019 and RQ-020 PARTIAL pending authorized BYOK inference.
+
+### Resume export follow-up (2026-12-18)
+
+RQ-022 is verified by authenticated PDF and DOCX export endpoints and Resume Studio download controls. Public files returned valid PDF and DOCX signatures. Detailed code, test, commit, and deployment evidence is recorded in `MASTER_TASK_CHECKLIST.md` and `BUILD_STATUS.md`; this does not claim completion of the broader resume-optimization requirement.

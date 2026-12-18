@@ -209,3 +209,11 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Current commit `c5d0d38` is deployed on Netlify (`6b24c3d230efe274c16ea314`, ready) and Render (`8654656908`, success, exact source SHA).
 - Netlify live JavaScript contains the JD analysis action and the resume/JD context consent fields. Render health and database return UP.
 - New account smoke: registration 201, owned session 200, personalized interview start returns structured 503 with the actionable provider configuration message. A separate public JD analysis request also returns structured 503 at `/api/job-description/analyze`. These confirm endpoint wiring and safe no-key behavior; actual model output remains blocked by RQ-196. RQ-019 and RQ-020 remain partial.
+
+## 2026-12-18 — Resume PDF/DOCX export acceptance
+
+- Added authenticated `POST /api/resume/export/pdf` and `/docx` handlers with a 30,000-character cap, safe attachment names and no persistence. Resume Studio now downloads either format.
+- Verification: Java 21 Docker build and Maven suite passed (39 tests, 0 failures/errors/skips); `npm run lint`, `npm run build`, and `git diff --check` passed.
+- Public acceptance on the deployed API: authenticated PDF and DOCX returned 200 with expected MIME types, attachment headers and `%PDF-` / `PK` signatures; anonymous access is denied. `/api/health` reports status/database UP.
+- Source commit: `8da164dbe64dd63add9c0467103b2f4366391e52`; Netlify deploy `6b24c60ff5c33de071ad8b56` ready; Render deploy `8654803748` success.
+- Scope remains a simple text-flow export, not a designed resume template. RQ-022 is verified for the stated file export requirement; broader resume optimization and versioning requirements remain separate.
