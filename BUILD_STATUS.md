@@ -231,3 +231,9 @@ Netlify deploy `6b24b72f775c24a532ddf425` and Render deploy `8653819988` both su
 - Frontend verification and deployment pending.
 - Acceptance update: Netlify deploy `6b24c90b4f6809def29618c7` is ready on source `65bc893899ce2c0e98b8b8dbc282880e41f93792`; the public bundle contains the history-based learning plan and practice action. No logged-in visual walkthrough was performed; adaptive planning is still partial.
 - The transcript insights backend deployment `8654913683` has since reached success; public API health and database are UP. The response remains provider-blocked as recorded above.
+
+## 2026-12-18 — Prometheus monitoring access implementation
+
+- Added Micrometer's Prometheus registry and restricted Prometheus, metrics and info actuator routes to administrator role. Public health remains available; operator endpoints are not opened to anonymous or regular user accounts.
+- Verification and deployment pending.
+- Verification: Java 21 Docker/Maven build passed (41 tests, 0 failures/errors/skips). The security test confirms anonymous monitoring requests are unauthorized and regular users are forbidden. Deployment pending.

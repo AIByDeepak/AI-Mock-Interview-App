@@ -111,6 +111,7 @@ public class SecurityConfiguration {
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health", "/api/modes", "/api/skills", "/actuator/health").permitAll()
+                .requestMatchers("/actuator/prometheus", "/actuator/metrics", "/actuator/info").hasAuthority("ROLE_ADMIN")
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/skills/**").permitAll()
                 .requestMatchers("/api/ai/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")

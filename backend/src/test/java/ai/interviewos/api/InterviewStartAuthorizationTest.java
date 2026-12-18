@@ -143,6 +143,16 @@ class InterviewStartAuthorizationTest {
     }
 
     @Test
+    void monitoringEndpointsAreNotPublicAndRequireAdministratorRole() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/actuator/prometheus"))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/actuator/prometheus")
+                .with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
     void resumeParsingRequiresAuthentication() throws Exception {
         var file = new org.springframework.mock.web.MockMultipartFile("file", "resume.txt", "text/plain", "Java engineer".getBytes());
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/resume/parse").file(file))
