@@ -50,6 +50,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   const [voiceNotice, setVoiceNotice] = useState("");
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const recognition = useRef<BrowserRecognition | null>(null);
+  const listeningRef = useRef(false);
   const lastSpokenReply = useRef("");
   const recorder = useRef<MediaRecorder | null>(null);
   const microphoneStream = useRef<MediaStream | null>(null);
@@ -86,6 +87,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     recognition.current = null;
     releaseSpeechRecognition(current, "stop");
     setListening(false);
+    listeningRef.current = false;
     setVoiceState("thinking");
     try {
       const interviewerReply = await voiceTurnRef.current?.(transcript);
@@ -125,6 +127,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     recognition.current = null;
     releaseSpeechRecognition(current, "stop");
     setListening(false);
+    listeningRef.current = false;
     setVoiceState("idle");
   }
 
@@ -165,6 +168,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
           silenceSubmitter.current?.cancel();
           recognition.current = null;
           setListening(false);
+          listeningRef.current = false;
           setVoiceState("idle");
           releaseSpeechRecognition(instance, "abort");
         }
@@ -173,6 +177,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
         if (recognition.current === instance) {
           recognition.current = null;
           setListening(false);
+          listeningRef.current = false;
           if (autoConversationRef.current) {
             setVoiceState("listening");
             window.setTimeout(() => { if (autoConversationRef.current) startListeningRef.current(); }, 150);
@@ -185,12 +190,14 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
       lastSpokenReply.current = replyRef.current;
       setListening(true);
+      listeningRef.current = true;
       setVoiceState("listening");
     } catch {
       const current = recognition.current;
       recognition.current = null;
       releaseSpeechRecognition(current, "abort");
       setListening(false);
+      listeningRef.current = false;
       setVoiceState("idle");
       setVoiceNotice("Could not start speech input. Check microphone permission or type your answer.");
     }
@@ -229,6 +236,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
         microphoneStream.current = null;
         recorder.current = null;
         setCloudRecording(false);
+        setVoiceState("idle");
       };
       instance.onstop = async () => {
         const chunks = audioChunks.current;
@@ -240,26 +248,31 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
         const blob = new Blob(chunks, { type: instance.mimeType || "audio/webm" });
         const extension = blob.type.includes("mp4") ? "m4a" : "webm";
         const file = new File([blob], `answer.${extension}`, { type: blob.type });
-        if (!file.size) { setVoiceNotice("No audio was captured. Try recording again."); return; }
+        if (!file.size) { setVoiceNotice("No audio was captured. Try recording again."); setVoiceState("idle"); return; }
         setTranscribing(true);
+        setVoiceState("thinking");
         setVoiceNotice("Transcribing with your active OpenAI or Groq provider…");
         try {
           const transcript = await transcribeCloudAudio({ apiBase: API_BASE, accessToken, sessionId, audio: file });
           onTranscript(transcript);
           setVoiceNotice("Transcript added to your answer. Review it before submitting.");
+          setVoiceState("idle");
         } catch (error) {
           setVoiceNotice(error instanceof Error ? error.message : "Cloud transcription failed. Try browser speech input.");
+          setVoiceState("idle");
         } finally { setTranscribing(false); }
       };
       recorder.current = instance;
       instance.start();
       setVoiceNotice("Recording locally. Stop when finished to send audio for cloud transcription.");
       setCloudRecording(true);
+      setVoiceState("listening");
     } catch (error) {
       microphoneStream.current?.getTracks().forEach((track) => track.stop());
       microphoneStream.current = null;
       recorder.current = null;
       setCloudRecording(false);
+      setVoiceState("idle");
       setVoiceNotice(error instanceof DOMException && error.name === "NotAllowedError"
         ? "Microphone permission was denied. Allow access or switch to browser speech input."
         : "Could not start recording. Check microphone availability or switch to browser speech input.");
@@ -300,15 +313,25 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     lastSpokenReply.current = reply;
     const utterance = new SpeechSynthesisUtterance(reply);
     utterance.lang = localeForVoiceLanguage(language);
+    utterance.onstart = () => { if (!listeningRef.current) setVoiceState("speaking"); };
+    utterance.onend = () => { setVoiceState(listeningRef.current ? "listening" : "idle"); };
     utterance.onerror = (event) => {
       if (!isExpectedSpeechCancellation(event.error)) setVoiceNotice("Spoken reply failed in this browser. You can still read the interviewer response.");
+      setVoiceState(listeningRef.current ? "listening" : "idle");
     };
     window.speechSynthesis.speak(utterance);
-    return () => { cancelSpeechOutput(window.speechSynthesis); };
-  }, [canSpeak, cloudRecording, language, listening, reply, speakReplies, speechAvailable]);
+    return () => {
+      cancelSpeechOutput(window.speechSynthesis);
+      if (!listeningRef.current) setVoiceState("idle");
+    };
+  }, [canSpeak, cloudRecording, language, listening, reply, setVoiceState, speakReplies, speechAvailable]);
 
   useEffect(() => {
-    const handle = window.setTimeout(() => setSpeechAvailable("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined"), 0);
+    const handle = window.setTimeout(() => {
+      const available = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+      setSpeechAvailable(available);
+      if (available) setSpeakReplies(true);
+    }, 0);
     return () => window.clearTimeout(handle);
   }, []);
 
@@ -327,7 +350,8 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     microphoneStream.current?.getTracks().forEach((track) => track.stop());
     microphoneStream.current = null;
     if ("speechSynthesis" in window) cancelSpeechOutput(window.speechSynthesis);
-  }, []);
+    setVoiceState("idle");
+  }, [setVoiceState]);
 
   return <div className="voice-controls" aria-label="Voice interview controls">
     <label className="voice-language">Speech language
