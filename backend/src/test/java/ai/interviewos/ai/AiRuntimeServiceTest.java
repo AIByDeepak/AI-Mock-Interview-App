@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.UUID;
 
@@ -23,7 +24,8 @@ class AiRuntimeServiceTest {
     void missingAccountAndGlobalProvidersReturnsServiceUnavailableWithoutCallingAnUnconfiguredClient() {
         AiProviderService providers = mock(AiProviderService.class);
         ObjectProvider<org.springframework.ai.chat.client.ChatClient.Builder> clients = mock(ObjectProvider.class);
-        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, " ");
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, " ", quota);
         UUID owner = UUID.randomUUID();
         when(providers.activeProvider(owner)).thenReturn(null);
 
@@ -32,6 +34,7 @@ class AiRuntimeServiceTest {
 
         assertEquals(503, exception.getStatusCode().value());
         verify(clients, never()).getIfAvailable();
+        verifyNoInteractions(quota);
     }
 
     @Test
@@ -43,10 +46,13 @@ class AiRuntimeServiceTest {
         when(providers.activeProvider(org.mockito.ArgumentMatchers.any())).thenReturn(null);
         when(clients.getIfAvailable()).thenReturn(fallback);
         when(fallback.build().prompt().system(anyString()).user(anyString()).call().content()).thenReturn("global response");
-        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key");
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key", quota);
 
-        assertEquals("global response", service.generate(UUID.randomUUID(), "system", "prompt"));
+        UUID owner = UUID.randomUUID();
+        assertEquals("global response", service.generate(owner, "system", "prompt"));
         verify(clients).getIfAvailable();
+        verify(quota).reserve(owner);
     }
 
     @Test
@@ -73,7 +79,8 @@ class AiRuntimeServiceTest {
         doReturn(body).when(body).body(org.mockito.ArgumentMatchers.any());
         when(body.retrieve()).thenReturn(response);
         when(response.body(com.fasterxml.jackson.databind.JsonNode.class)).thenThrow(new IllegalStateException("upstream rejected " + secret));
-        AiRuntimeService service = new AiRuntimeService(providers, builder, clients, "configured-server-key");
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiRuntimeService service = new AiRuntimeService(providers, builder, clients, "configured-server-key", quota);
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
             () -> service.generate(owner, "system", "prompt"));
@@ -82,6 +89,28 @@ class AiRuntimeServiceTest {
         org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains(secret));
         verify(providers).activeProvider(owner);
         verify(providers).decrypt(stored, owner);
+        verify(clients, never()).getIfAvailable();
+        verify(quota).reserve(owner);
+    }
+
+    @Test
+    void quotaRejectionStopsBeforeCredentialDecryptionOrProviderCall() {
+        AiProviderService providers = mock(AiProviderService.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ChatClient.Builder> clients = mock(ObjectProvider.class);
+        UUID owner = UUID.randomUUID();
+        AiProviderService.StoredProvider stored = new AiProviderService.StoredProvider("anthropic", "claude-test", true, "ciphertext");
+        when(providers.activeProvider(owner)).thenReturn(stored);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Daily limit reached"))
+            .when(quota).reserve(owner);
+        AiRuntimeService service = new AiRuntimeService(providers, RestClient.builder(), clients, "configured-server-key", quota);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, error.getStatusCode());
+        verify(providers, never()).decrypt(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         verify(clients, never()).getIfAvailable();
     }
 }

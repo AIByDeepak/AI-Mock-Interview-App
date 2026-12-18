@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
+import ai.interviewos.ai.AiRequestQuotaService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,7 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/ai")
 public class AiProviderController {
     private final AiProviderService providers;
-    public AiProviderController(AiProviderService providers) { this.providers = providers; }
+    private final AiRequestQuotaService quota;
+    public AiProviderController(AiProviderService providers, AiRequestQuotaService quota) { this.providers = providers; this.quota = quota; }
 
     public record CredentialInput(String apiKey, String model) {}
     public record ActiveInput(boolean active) {}
@@ -28,6 +30,9 @@ public class AiProviderController {
 
     @GetMapping("/status")
     public Map<String,Object> status(@AuthenticationPrincipal Jwt jwt) { return providers.status(owner(jwt)); }
+
+    @GetMapping("/usage")
+    public Map<String,Integer> usage(@AuthenticationPrincipal Jwt jwt) { return quota.usage(owner(jwt)); }
 
     @GetMapping("/providers")
     public List<Map<String,Object>> list(@AuthenticationPrincipal Jwt jwt) { return providers.list(owner(jwt)); }

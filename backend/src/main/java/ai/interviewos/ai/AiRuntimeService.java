@@ -22,13 +22,16 @@ public class AiRuntimeService {
     private final RestClient http;
     private final ObjectProvider<ChatClient.Builder> configuredClients;
     private final String globalApiKey;
+    private final AiRequestQuotaService quota;
 
     public AiRuntimeService(AiProviderService providers, RestClient.Builder builder, ObjectProvider<ChatClient.Builder> configuredClients,
-                            @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") String globalApiKey) {
+                            @Value("${AI_API_KEY:${GROQ_API_KEY:${GEMINI_API_KEY:${OPENROUTER_API_KEY:${GOOGLE_API_KEY:${OPENAI_API_KEY:}}}}}}") String globalApiKey,
+                            AiRequestQuotaService quota) {
         this.providers = providers;
         this.http = builder.build();
         this.configuredClients = configuredClients;
         this.globalApiKey = globalApiKey == null ? "" : globalApiKey.trim();
+        this.quota = quota;
     }
 
     public String generate(UUID ownerId, String system, String prompt) {
@@ -37,8 +40,10 @@ public class AiRuntimeService {
             if (globalApiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure an AI provider in AI Providers & API Keys");
             ChatClient.Builder fallback = configuredClients.getIfAvailable();
             if (fallback == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure an AI provider in AI Providers & API Keys");
+            quota.reserve(ownerId);
             return fallback.build().prompt().system(system).user(prompt).call().content();
         }
+        quota.reserve(ownerId);
         AiProviderService.Provider provider = providers.catalog(stored.provider());
         String key = providers.decrypt(stored, ownerId);
         if (provider.family().equals("anthropic")) return anthropic(provider, key, stored.model(), system, prompt);

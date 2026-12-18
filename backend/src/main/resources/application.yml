@@ -17,6 +17,7 @@ spring:
   ai.openai.base-url: ${AI_BASE_URL:https://api.openai.com}
   ai.openai.chat.completions-path: ${AI_CHAT_COMPLETIONS_PATH:/v1/chat/completions}
   ai.openai.chat.options.model: ${AI_MODEL:gpt-4o-mini}
+ai.request-quota.daily-limit: ${AI_DAILY_REQUEST_LIMIT:100}
 management.endpoints.web.exposure.include: health,info,metrics,prometheus
 spring.autoconfigure.exclude: org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration,org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
 management.health.redis.enabled: false

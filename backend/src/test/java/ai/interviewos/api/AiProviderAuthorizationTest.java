@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
+import ai.interviewos.ai.AiRequestQuotaService;
 import ai.interviewos.security.ApiSecurityErrors;
 import ai.interviewos.security.SecurityConfiguration;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class AiProviderAuthorizationTest {
     @Autowired MockMvc mvc;
     @MockBean AiProviderService providers;
+    @MockBean AiRequestQuotaService quota;
 
     @Test
     void newlyRegisteredUserCanReadAiProviderStatusAndList() throws Exception {
