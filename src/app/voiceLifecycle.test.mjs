@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelSpeechOutput, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 test("permission and missing-device failures end a voice capture attempt", () => {
   for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) assert.equal(isTerminalSpeechError(error), true);
@@ -63,6 +63,17 @@ test("reply effect defers during auto-turn TTS so it cannot cancel the awaited A
   assert.equal(replyEffectAction({ listening: true, cloudRecording: false, autoReplyPending: true }), "cancel");
   assert.equal(replyEffectAction({ listening: false, cloudRecording: true, autoReplyPending: false }), "cancel");
   assert.equal(replyEffectAction({ listening: false, cloudRecording: false, autoReplyPending: false }), "speak");
+});
+
+test("a manual voice capture stops for a new spoken AI reply without interrupting hands-free or cloud turns", () => {
+  const manualReply = { listening: true, cloudRecording: false, autoConversation: false, autoReplyPending: false, hasNewReply: true, canSpeak: true, speechAvailable: true, speakReplies: true };
+  assert.equal(shouldStopManualCaptureForReply(manualReply), true);
+  assert.equal(shouldStopManualCaptureForReply({ ...manualReply, autoConversation: true }), false);
+  assert.equal(shouldStopManualCaptureForReply({ ...manualReply, cloudRecording: true }), false);
+  assert.equal(shouldStopManualCaptureForReply({ ...manualReply, autoReplyPending: true }), false);
+  assert.equal(shouldStopManualCaptureForReply({ ...manualReply, hasNewReply: false }), false);
+  assert.equal(shouldStopManualCaptureForReply({ ...manualReply, speakReplies: false }), false);
+  assert.equal(shouldStopManualCaptureForReply({ ...manualReply, speechAvailable: false }), false);
 });
 
 test("natural recognition end can restart hands-free capture, while manual stop cancels restart", () => {

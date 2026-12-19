@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 import { interviewLanguageForLocale, localeForInterviewLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -467,6 +467,25 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   useEffect(() => {
     const action = replyEffectAction({ listening, cloudRecording, autoReplyPending: autoReplyPending.current });
     if (action === "cancel") {
+      if (shouldStopManualCaptureForReply({
+        listening,
+        cloudRecording,
+        autoConversation: autoConversationRef.current,
+        autoReplyPending: autoReplyPending.current,
+        hasNewReply: Boolean(reply.trim()) && lastSpokenReply.current !== reply,
+        canSpeak,
+        speechAvailable,
+        speakReplies,
+      }) && recognition.current) {
+        const current = recognition.current;
+        recognition.current = null;
+        restartController.current?.cancel();
+        releaseSpeechRecognition(current, "stop");
+        setListening(false);
+        listeningRef.current = false;
+        setVoiceState("idle");
+        return;
+      }
       speechOutput.current?.cancel();
       lastSpokenReply.current = reply;
       return;

@@ -125,6 +125,11 @@ export function replyEffectAction({ listening, cloudRecording, autoReplyPending 
   return "speak";
 }
 
+/** Manual speech capture must stop before a new interviewer reply is spoken. */
+export function shouldStopManualCaptureForReply({ listening, cloudRecording, autoConversation, autoReplyPending, hasNewReply, canSpeak, speechAvailable, speakReplies }) {
+  return Boolean(listening && !cloudRecording && !autoConversation && !autoReplyPending && hasNewReply && canSpeak && speechAvailable && speakReplies);
+}
+
 /** Stop interviewer speech before opening the microphone to prevent TTS echo capture. */
 export function startSpeechRecognitionAfterBargeIn(recognition, speechSynthesis) {
   if (!recognition || typeof recognition.start !== "function") return false;
