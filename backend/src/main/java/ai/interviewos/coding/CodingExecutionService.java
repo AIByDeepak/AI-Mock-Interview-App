@@ -105,9 +105,10 @@ public class CodingExecutionService {
             );
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("status", safe(result.status()));
-            response.put("stdout", truncate(result.stdout()));
-            response.put("stderr", truncate(result.stderr()));
-            response.put("compileOutput", truncate(result.compileOutput()));
+            response.put("stdout", safeOutput(result.stdout()));
+            response.put("stderr", safeOutput(result.stderr()));
+            response.put("compileOutput", safeOutput(result.compileOutput()));
+            response.put("message", safeOutput(result.message()));
             response.put("exitCode", result.exitCode());
             response.put("completed", result.exitCode() != null);
             response.put("successful", result.exitCode() != null && result.exitCode() == 0
@@ -138,9 +139,10 @@ public class CodingExecutionService {
         }
     }
 
-    private static String truncate(String value) {
+    private static String safeOutput(String value) {
         if (value == null) return "";
-        return value.length() <= MAX_OUTPUT_CHARS ? value : value.substring(0, MAX_OUTPUT_CHARS) + "\n[output truncated]";
+        String sanitized = value.replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", "");
+        return sanitized.length() <= MAX_OUTPUT_CHARS ? sanitized : sanitized.substring(0, MAX_OUTPUT_CHARS) + "\n[output truncated]";
     }
 
     private static String safe(String value) {

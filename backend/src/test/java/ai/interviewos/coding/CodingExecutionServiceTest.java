@@ -104,6 +104,25 @@ class CodingExecutionServiceTest {
     }
 
     @Test
+    void sanitizesAndBoundsRunnerMessageAsWellAsExecutionOutput() throws Exception {
+        CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "");
+        String noisy = "runner\u0000\u001bmessage";
+        String oversized = "x".repeat(CodingExecutionService.MAX_OUTPUT_CHARS + 100);
+        when(client.execute(eq("https://judge.example.test"), eq(""), eq(71), eq(""), anyString(), anyString(), eq(2), eq(5)))
+            .thenReturn(new Judge0Client.RunResult(noisy, noisy, noisy, "Accepted", oversized, 0));
+
+        Map<String, Object> result = service.execute(UUID.randomUUID(), request("python", "print(1)", ""));
+
+        assertEquals("runnermessage", result.get("stdout"));
+        assertEquals("runnermessage", result.get("stderr"));
+        assertEquals("runnermessage", result.get("compileOutput"));
+        assertEquals(CodingExecutionService.MAX_OUTPUT_CHARS + "\n[output truncated]".length(),
+            result.get("message").toString().length());
+        assertFalse(result.get("message").toString().contains("\u0000"));
+        assertFalse(result.get("message").toString().contains("\u001b"));
+    }
+
+    @Test
     void usesExplicitCpp20LanguageIdAndCompilerStandard() throws Exception {
         CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "");
         when(client.execute(eq("https://judge.example.test"), eq(""), eq(105), eq("-std=c++20"), anyString(), anyString(), eq(2), eq(5)))
