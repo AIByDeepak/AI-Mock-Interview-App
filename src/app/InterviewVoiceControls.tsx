@@ -36,14 +36,15 @@ type Props = {
   accessToken?: string;
   sessionId?: string;
   interviewLanguage?: string;
-  onInterviewLanguageChange?: (language: string) => void;
+  onInterviewLanguageChange?: (language: string) => void | Promise<void>;
+  languageChangePending?: boolean;
   onVoiceSubmit?: (transcript: string) => Promise<string | void>;
   onVoiceStateChange?: (state: "idle" | "listening" | "thinking" | "speaking") => void;
 };
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 
-export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, accessToken = "", sessionId = "", interviewLanguage = "English", onInterviewLanguageChange, onVoiceSubmit, onVoiceStateChange }: Props) {
+export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, accessToken = "", sessionId = "", interviewLanguage = "English", onInterviewLanguageChange, languageChangePending = false, onVoiceSubmit, onVoiceStateChange }: Props) {
   const [listening, setListening] = useState(false);
   const [inputMode, setInputMode] = useState<"browser" | "cloud">("browser");
   const [cloudRecording, setCloudRecording] = useState(false);
@@ -544,11 +545,11 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
 
   return <div className="voice-controls" aria-label="Voice interview controls">
     <label className="voice-language">Interview language
-      <select value={voiceLocale} onChange={(event) => {
+      <select value={voiceLocale} disabled={languageChangePending} onChange={(event) => {
         stopListening();
         const nextLanguage = interviewLanguageForLocale(event.target.value);
         setLocalInterviewLanguage(nextLanguage);
-        onInterviewLanguageChange?.(nextLanguage);
+        void onInterviewLanguageChange?.(nextLanguage);
       }}>
         {VOICE_LANGUAGE_OPTIONS.map((option) => <option key={option.locale} value={option.locale}>{option.label}</option>)}
       </select>
