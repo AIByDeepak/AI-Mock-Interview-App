@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, MoveDown, MoveLeft, MoveRight, MoveUp, Plus, Redo2, RotateCcw, Server, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
 import { loadDesignBoard, saveDesignBoard, saveLocalDesignBoard } from "./designBoardPersistence.mjs";
 
 type DiagramMode = "HLD" | "LLD";
-type NodeKind = "client" | "service" | "database" | "queue" | "class";
+type NodeKind = "client" | "service" | "database" | "queue" | "class" | "load-balancer" | "api-gateway" | "cache" | "cdn" | "object-storage" | "kubernetes" | "interface" | "participant";
 type DiagramNode = { id: string; kind: NodeKind; title: string; detail: string; x: number; y: number };
 type DiagramEdge = { id: string; from: string; to: string; label: string };
 type SavedDiagram = { nodes: DiagramNode[]; edges: DiagramEdge[] };
@@ -23,8 +23,16 @@ const templates: Record<NodeKind, Omit<DiagramNode, "id"|"x"|"y">> = {
   database: { kind: "database", title: "Database", detail: "Persistent storage" },
   queue: { kind: "queue", title: "Message queue", detail: "Async work" },
   class: { kind: "class", title: "Class / module", detail: "Responsibility + interface" },
+  "load-balancer": { kind: "load-balancer", title: "Load balancer", detail: "Distribute incoming traffic" },
+  "api-gateway": { kind: "api-gateway", title: "API gateway", detail: "Routing, auth, and rate limits" },
+  cache: { kind: "cache", title: "Cache", detail: "Low-latency data access" },
+  cdn: { kind: "cdn", title: "CDN", detail: "Edge content delivery" },
+  "object-storage": { kind: "object-storage", title: "Object storage", detail: "Files and blob data" },
+  kubernetes: { kind: "kubernetes", title: "Kubernetes", detail: "Container orchestration" },
+  interface: { kind: "interface", title: "Interface", detail: "Contract and operations" },
+  participant: { kind: "participant", title: "Sequence participant", detail: "Actor or service lifeline" },
 };
-const icons: Record<NodeKind, typeof Server> = { client: Blocks, service: Server, database: Database, queue: GitBranch, class: Braces };
+const icons: Record<NodeKind, typeof Server> = { client: Blocks, service: Server, database: Database, queue: GitBranch, class: Braces, "load-balancer": MoveRight, "api-gateway": GitBranch, cache: RotateCcw, cdn: Layers3, "object-storage": ArrowDownToLine, kubernetes: Blocks, interface: Braces, participant: GitBranch };
 
 function freshDiagram(): SavedDiagram { return { nodes: [], edges: [] }; }
 
@@ -273,6 +281,25 @@ export default function DesignWorkshop({ token }: { token: string }) {
     setNotice("Diagram exported as JSON.");
   }
 
+  async function importDiagram(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || !ready) return;
+    try {
+      const imported = parseDiagramImport(await file.text(), mode) as SavedDiagram;
+      const width = Math.max(260, boardRef.current?.clientWidth ?? 1200,
+        imported.nodes.reduce((max, node) => Math.max(max, node.x + NODE_WIDTH + 16), 0));
+      const height = Math.max(570, imported.nodes.reduce((max, node) => Math.max(max, node.y + NODE_HEIGHT + 16), 0));
+      setCanvasSize({ width, height });
+      updateDiagram(imported);
+      setSelectedId("");
+      setTransform({ scale: 1, x: 0, y: 0 });
+      setNotice("Diagram imported and saved to this board.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not import this diagram file.");
+    }
+  }
+
   function resetDiagram() {
     if (!ready) return;
     updateDiagram(freshDiagram()); setSelectedId(""); setNotice("Board cleared.");
@@ -283,13 +310,14 @@ export default function DesignWorkshop({ token }: { token: string }) {
     <header className={styles.heading}><div><div className={styles.eyebrow}><Layers3 size={13}/> SYSTEM DESIGN PRACTICE</div><h1>Design workshop</h1><p>Sketch service boundaries or class relationships. HLD and LLD boards sync to your account and remain available in this browser.</p><small className={styles.syncStatus} role="status">{!ready ? "Loading your board…" : savedToAccount ? "Saved to your account" : "Saving a local draft"}</small></div><div className={styles.modeSwitch} role="group" aria-label="Diagram detail level"><button className={mode === "HLD" ? styles.modeActive : ""} onClick={() => changeMode("HLD")}>High-level design</button><button className={mode === "LLD" ? styles.modeActive : ""} onClick={() => changeMode("LLD")}>Low-level design</button></div></header>
     <div className={styles.toolbar}>
       <div className={styles.palette} aria-label="Add design component">
-        {(mode === "HLD" ? ["client","service","database","queue"] as NodeKind[] : ["client","class","database","queue"] as NodeKind[]).map((kind) => { const Icon = icons[kind]; return <button key={kind} className={styles.tool} onClick={() => addNode(kind)}><Icon size={15}/><span>{templates[kind].title}</span><Plus size={12}/></button>; })}
+        {(mode === "HLD" ? ["client","load-balancer","api-gateway","service","cache","database","queue","cdn","object-storage","kubernetes"] as NodeKind[] : ["class","interface","participant","service","database","queue"] as NodeKind[]).map((kind) => { const Icon = icons[kind]; return <button key={kind} className={styles.tool} onClick={() => addNode(kind)}><Icon size={15}/><span>{templates[kind].title}</span><Plus size={12}/></button>; })}
       </div>
       <div className={styles.actions} role="group" aria-label="Diagram editing actions">
         <button onClick={() => restoreHistory("undo")} className={styles.action} disabled={!ready || !historyState.canUndo} aria-label="Undo diagram change" title="Undo (Ctrl/Command+Z)"><Undo2 size={14}/> Undo</button>
         <button onClick={() => restoreHistory("redo")} className={styles.action} disabled={!ready || !historyState.canRedo} aria-label="Redo diagram change" title="Redo (Ctrl/Command+Shift+Z)"><Redo2 size={14}/> Redo</button>
         <button onClick={autoLayout} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Automatically arrange components" title="Arrange components in a non-overlapping grid"><Layers3 size={14}/> Auto layout</button>
         <button onClick={exportDiagram} className={styles.action} disabled={!ready} aria-label="Export diagram as JSON"><ArrowDownToLine size={14}/> Export</button>
+        <label className={styles.action} aria-label={`Import ${mode} diagram JSON`}>Import<input className={styles.fileInput} type="file" accept="application/json,.json" disabled={!ready} onChange={importDiagram}/></label>
         <button onClick={resetDiagram} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Clear diagram board"><RotateCcw size={14}/> Clear board</button>
       </div>
       <div className={styles.viewControls} role="group" aria-label="Diagram view controls">

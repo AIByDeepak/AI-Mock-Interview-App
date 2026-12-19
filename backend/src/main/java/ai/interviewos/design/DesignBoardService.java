@@ -15,7 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class DesignBoardService {
     private static final Set<String> MODES = Set.of("HLD", "LLD");
-    private static final Set<String> KINDS = Set.of("client", "service", "database", "queue", "class");
+    private static final Set<String> KINDS = Set.of("client", "service", "database", "queue", "class", "load-balancer", "api-gateway", "cache", "cdn", "object-storage", "kubernetes", "interface", "participant");
     private static final int MAX_JSON_CHARS = 100_000;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;

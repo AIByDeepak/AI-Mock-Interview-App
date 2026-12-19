@@ -2,6 +2,7 @@ package ai.interviewos.voice;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -39,20 +40,60 @@ class VoiceRoomControllerAuthorizationTest {
     }
 
     @Test
+    void authenticatedPrincipalWithoutUserOrAdminRoleCannotReadVoiceStatusOrRequestToken() throws Exception {
+        UUID subject = UUID.randomUUID();
+        var roleless = jwt().jwt(token -> token.subject(subject.toString()))
+            .authorities(new SimpleGrantedAuthority("ROLE_GUEST"));
+
+        mvc.perform(get("/api/voice/sessions/status").with(roleless))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/api/voice/sessions/{sessionId}/token", UUID.randomUUID()).with(roleless))
+            .andExpect(status().isForbidden());
+
+        verifyNoInteractions(tokens);
+    }
+
+    @Test
     void readinessRequiresAuthenticationAndNeverReturnsCredentials() throws Exception {
         mvc.perform(get("/api/voice/sessions/status")).andExpect(status().isUnauthorized());
 
         UUID owner = UUID.randomUUID();
-        when(tokens.readiness()).thenReturn(Map.of("configured", false, "status", "not_configured"));
+        when(tokens.readiness()).thenReturn(Map.of(
+            "configured", false,
+            "status", "not_configured",
+            "missingConfiguration", java.util.List.of("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            "invalidConfiguration", java.util.List.of(),
+            "message", "Configure the listed LiveKit settings in the backend environment, then restart or redeploy the backend."
+        ));
+        mvc.perform(get("/api/voice/sessions/status")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.configured").value(false))
+            .andExpect(jsonPath("$.status").value("not_configured"))
+            .andExpect(jsonPath("$.missingConfiguration[0]").value("LIVEKIT_URL"))
+            .andExpect(jsonPath("$.missingConfiguration[1]").value("LIVEKIT_API_KEY"))
+            .andExpect(jsonPath("$.missingConfiguration[2]").value("LIVEKIT_API_SECRET"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.apiKey").doesNotExist())
+            .andExpect(jsonPath("$.apiSecret").doesNotExist())
+            .andExpect(jsonPath("$.participantToken").doesNotExist());
+        verify(tokens).readiness();
+    }
+
+    @Test
+    void configuredReadinessReturnsOnlySanitizedReadyStatus() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(tokens.readiness()).thenReturn(Map.of("configured", true, "status", "ready"));
         mvc.perform(get("/api/voice/sessions/status")
                 .with(jwt().jwt(token -> token.subject(owner.toString()))
                     .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.configured").value(false))
-            .andExpect(jsonPath("$.status").value("not_configured"))
+            .andExpect(jsonPath("$.configured").value(true))
+            .andExpect(jsonPath("$.status").value("ready"))
             .andExpect(jsonPath("$.apiKey").doesNotExist())
-            .andExpect(jsonPath("$.apiSecret").doesNotExist());
-        verify(tokens).readiness();
+            .andExpect(jsonPath("$.apiSecret").doesNotExist())
+            .andExpect(jsonPath("$.participantToken").doesNotExist());
     }
 
     @Test

@@ -28,5 +28,6 @@ class AiProviderResilienceConfigurationTest {
         var factory = (AiProviderResilienceConfiguration.ProviderTimeoutRequestFactory) captor.getValue();
         assertEquals(Duration.ofSeconds(2), factory.connectTimeout());
         assertEquals(Duration.ofSeconds(17), factory.readTimeout());
+        assertEquals(Duration.ofSeconds(17), factory.requestTimeout(), "provider calls need a total request deadline");
     }
 }

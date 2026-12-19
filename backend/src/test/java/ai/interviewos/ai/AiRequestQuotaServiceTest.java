@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.inOrder;
 
 import java.util.List;
 import java.util.UUID;
@@ -18,6 +19,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.mockito.InOrder;
 import org.springframework.web.server.ResponseStatusException;
 
 class AiRequestQuotaServiceTest {
@@ -30,7 +32,10 @@ class AiRequestQuotaServiceTest {
 
         quota.reserve(owner);
 
-        verify(jdbc).query(contains("ON CONFLICT (owner_id, usage_date) DO UPDATE"),
+        InOrder order = inOrder(jdbc);
+        order.verify(jdbc).query(contains("SELECT id FROM app_user WHERE id=? FOR UPDATE"),
+            any(RowMapper.class), eq(owner));
+        order.verify(jdbc).query(contains("ON CONFLICT (owner_id, usage_date) DO UPDATE"),
             any(RowMapper.class), eq(owner), eq(12), eq(12));
         verify(jdbc).query(contains("user_ai_request_limit"), any(RowMapper.class), eq(owner), eq(12), eq(12));
     }
@@ -79,7 +84,10 @@ class AiRequestQuotaServiceTest {
         assertEquals(10, usage.get("serverMax"));
         assertEquals(4, usage.get("requestsUsed"));
         assertEquals(2, usage.get("requestsRemaining"));
-        verify(jdbc).update(contains("ON CONFLICT (owner_id) DO UPDATE"), eq(owner), eq(6));
+        InOrder order = inOrder(jdbc);
+        order.verify(jdbc).query(contains("SELECT id FROM app_user WHERE id=? FOR UPDATE"),
+            any(RowMapper.class), eq(owner));
+        order.verify(jdbc).update(contains("ON CONFLICT (owner_id) DO UPDATE"), eq(owner), eq(6));
         verify(jdbc).queryForList(contains("user_ai_request_limit WHERE owner_id=?"), eq(Integer.class), eq(owner));
     }
 

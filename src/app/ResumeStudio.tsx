@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { createLatestRequestGate } from "./latestRequestGate.mjs";
-import { fetchResumeExport, validateResumeUpload } from "./resumeStudioModel.mjs";
+import { canShareCareerContext, careerContextBlockReason, readResumeAnalysis, validateResumeUpload } from "./resumeStudioModel.mjs";
 import styles from "./ResumeStudio.module.css";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
@@ -47,11 +47,44 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   const resumeImportGate = useRef(createLatestRequestGate());
   const resumeAnalysisGate = useRef(createLatestRequestGate());
   const jdAnalysisGate = useRef(createLatestRequestGate());
+  const resumeImportAbort = useRef<AbortController | null>(null);
+  const resumeAnalysisAbort = useRef<AbortController | null>(null);
+  const jdAnalysisAbort = useRef<AbortController | null>(null);
+  const currentToken = useRef(token);
+  const mounted = useRef(false);
+  const contextPermission = { token, consent: includeCareerContext, consentReady: contextConsentReady, consentBusy: contextConsentBusy };
+  const canAnalyzeWithContext = canShareCareerContext(contextPermission);
+
+  useEffect(() => {
+    currentToken.current = token;
+    const importGate = resumeImportGate.current;
+    const analysisGate = resumeAnalysisGate.current;
+    const jobDescriptionGate = jdAnalysisGate.current;
+    const importAbort = resumeImportAbort;
+    const analysisAbort = resumeAnalysisAbort;
+    const jobDescriptionAbort = jdAnalysisAbort;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      importGate.invalidate();
+      analysisGate.invalidate();
+      jobDescriptionGate.invalidate();
+      importAbort.current?.abort();
+      analysisAbort.current?.abort();
+      jobDescriptionAbort.current?.abort();
+      importAbort.current = null;
+      analysisAbort.current = null;
+      jobDescriptionAbort.current = null;
+    };
+  }, [token]);
 
   async function importResume(event: React.ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
+    resumeImportAbort.current?.abort();
+    const controller = new AbortController();
+    resumeImportAbort.current = controller;
     const request = resumeImportGate.current.begin();
     resumeAnalysisGate.current.invalidate();
     setResumeLoading(false);
@@ -67,7 +100,7 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     try {
       const form = new FormData();
       form.append("file", file);
-      const response = await fetch(`${API_BASE}/api/resume/parse`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+      const response = await fetch(`${API_BASE}/api/resume/parse`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: controller.signal });
       const payload = await readApiJson<{ filename: string; text: string }>(response, "Could not parse this resume");
       if (!resumeImportGate.current.isCurrent(request)) return;
       if (typeof payload.text !== "string" || !payload.text.trim() || payload.text.length > 30_000) throw new Error("The parser returned empty or oversized resume text.");
@@ -81,7 +114,8 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
       // Keep the previous source and editable draft intact when a new upload fails.
       if (resumeImportGate.current.isCurrent(request)) setNotice(error instanceof Error ? error.message : "Could not parse this resume");
     } finally {
-      if (resumeImportGate.current.isCurrent(request)) setResumeParsing(false);
+      if (mounted.current && (resumeImportGate.current.isCurrent(request) || currentToken.current !== token)) setResumeParsing(false);
+      if (resumeImportAbort.current === controller) resumeImportAbort.current = null;
       input.value = "";
     }
   }
@@ -89,6 +123,10 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   function updateResumeText(value: string) {
     resumeImportGate.current.invalidate();
     resumeAnalysisGate.current.invalidate();
+    resumeImportAbort.current?.abort();
+    resumeAnalysisAbort.current?.abort();
+    resumeImportAbort.current = null;
+    resumeAnalysisAbort.current = null;
     setResumeParsing(false);
     setResumeLoading(false);
     onResumeTextChange(value);
@@ -101,6 +139,10 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   function updateJobDescription(value: string) {
     jdAnalysisGate.current.invalidate();
     resumeAnalysisGate.current.invalidate();
+    jdAnalysisAbort.current?.abort();
+    resumeAnalysisAbort.current?.abort();
+    jdAnalysisAbort.current = null;
+    resumeAnalysisAbort.current = null;
     setJdLoading(false);
     setResumeLoading(false);
     onJobDescriptionChange(value);
@@ -112,36 +154,48 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   async function analyzeJobDescription() {
     setNotice("");
     setJdAnalysis("");
-    if (!includeCareerContext) { setNotice("Record consent before sharing a job description with your AI provider."); return; }
+    const consentBlock = careerContextBlockReason(contextPermission);
+    if (consentBlock) { setNotice(consentBlock); return; }
     if (!jobDescription.trim()) { setNotice("Add a target job description first."); return; }
+    jdAnalysisAbort.current?.abort();
+    const controller = new AbortController();
+    jdAnalysisAbort.current = controller;
     const request = jdAnalysisGate.current.begin();
     setJdLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/api/job-description/analyze`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ jobDescription }) });
+      const response = await fetch(`${API_BASE}/api/job-description/analyze`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ jobDescription }), signal: controller.signal });
       const payload = await readApiJson<{ analysis: string }>(response, "Job description analysis is unavailable");
-      if (jdAnalysisGate.current.isCurrent(request)) setJdAnalysis(payload.analysis);
+      const analysis = readResumeAnalysis(payload.analysis);
+      if (jdAnalysisGate.current.isCurrent(request)) setJdAnalysis(analysis);
     } catch (error) {
       if (jdAnalysisGate.current.isCurrent(request)) setNotice(error instanceof Error ? error.message : "Job description analysis is unavailable");
     } finally {
-      if (jdAnalysisGate.current.isCurrent(request)) setJdLoading(false);
+      if (mounted.current && (jdAnalysisGate.current.isCurrent(request) || currentToken.current !== token)) setJdLoading(false);
+      if (jdAnalysisAbort.current === controller) jdAnalysisAbort.current = null;
     }
   }
 
   async function optimizeResume() {
     setNotice("");
     setResumeAnalysis("");
-    if (!includeCareerContext) { setNotice("Record consent before sharing resume or job description content with your AI provider."); return; }
+    const consentBlock = careerContextBlockReason(contextPermission);
+    if (consentBlock) { setNotice(consentBlock); return; }
     if (!resumeText.trim() || !jobDescription.trim()) { setNotice("Add both your resume and the target job description."); return; }
+    resumeAnalysisAbort.current?.abort();
+    const controller = new AbortController();
+    resumeAnalysisAbort.current = controller;
     const request = resumeAnalysisGate.current.begin();
     setResumeLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/api/resume/optimize`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ resume: resumeText, jobDescription }) });
+      const response = await fetch(`${API_BASE}/api/resume/optimize`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ resume: resumeText, jobDescription }), signal: controller.signal });
       const payload = await readApiJson<{ analysis: string }>(response, "Resume analysis is unavailable");
-      if (resumeAnalysisGate.current.isCurrent(request)) setResumeAnalysis(payload.analysis);
+      const analysis = readResumeAnalysis(payload.analysis);
+      if (resumeAnalysisGate.current.isCurrent(request)) setResumeAnalysis(analysis);
     } catch (error) {
       if (resumeAnalysisGate.current.isCurrent(request)) setNotice(error instanceof Error ? error.message : "Resume analysis is unavailable");
     } finally {
-      if (resumeAnalysisGate.current.isCurrent(request)) setResumeLoading(false);
+      if (mounted.current && (resumeAnalysisGate.current.isCurrent(request) || currentToken.current !== token)) setResumeLoading(false);
+      if (resumeAnalysisAbort.current === controller) resumeAnalysisAbort.current = null;
     }
   }
 
@@ -149,7 +203,9 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     setNotice("");
     setExportingFormat(format);
     try {
-      const { blob, filename } = await fetchResumeExport({ apiBase: API_BASE, accessToken: token, format, draft: draftText });
+      const { createResumeExport } = await import("./resumeDocumentExport.mjs");
+      const blob = await createResumeExport(format, draftText);
+      const filename = `resume.${format}`;
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -158,7 +214,7 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      setNotice(`Downloaded ${filename}.`);
+      setNotice(`Downloaded ${filename}. Your draft was exported on this device.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Resume export is unavailable");
     } finally {
@@ -169,11 +225,11 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   return <div className="resume-studio">
     <div className="page-title"><div className="eyebrow">CAREER WORKSPACE</div><h1>Make your experience relevant.</h1><p>Compare your resume with a target role. Suggestions must stay grounded in what you actually did.</p></div>
     <div className="resume-form">
-      <label className="resume-upload">Import a resume (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importResume} disabled={resumeParsing}/><small>{resumeParsing ? "Extracting text…" : resumeFilename ? `Loaded ${resumeFilename}` : "Files up to 5 MB; text-based PDFs only"}</small></label>
+      <label className="resume-upload">Import a resume (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importResume} disabled={resumeParsing || !token}/><small>{resumeParsing ? "Extracting text…" : !token ? "Sign in to parse a resume" : resumeFilename ? `Loaded ${resumeFilename}` : "Files up to 5 MB; text-based PDFs only"}</small></label>
       <label>Resume source<textarea className="resume-input" value={resumeText} onChange={event => updateResumeText(event.target.value)} placeholder="Paste your resume text..." maxLength={30_000}/><small>{resumeText.length}/30000 characters. The original is used for grounded AI analysis.</small></label>
       <label>Target job description<textarea className="resume-input" value={jobDescription} onChange={event => updateJobDescription(event.target.value)} placeholder="Paste the job description..." maxLength={20_000}/><small>{jobDescription.length}/20000 characters</small></label>
       <label className="resume-context-toggle"><input type="checkbox" checked={includeCareerContext} disabled={!token || !contextConsentReady || contextConsentBusy} onChange={event => void onConsentChange(event.target.checked)}/> I consent to sending my resume and job description to my active AI provider for analysis and interview personalization. Consent is versioned and can be revoked here. {contextConsentBusy && "Saving choice…"}</label>
-      <div className="resume-actions"><button className="button-secondary" onClick={analyzeJobDescription} disabled={jdLoading || !includeCareerContext}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-primary" onClick={optimizeResume} disabled={resumeLoading || !includeCareerContext}>{resumeLoading ? "Analyzing evidence…" : "Optimize resume for role"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
+      <div className="resume-actions"><button className="button-secondary" onClick={analyzeJobDescription} disabled={jdLoading || !canAnalyzeWithContext || !jobDescription.trim()}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-primary" onClick={optimizeResume} disabled={resumeLoading || !canAnalyzeWithContext || !resumeText.trim() || !jobDescription.trim()}>{resumeLoading ? "Analyzing evidence…" : "Optimize resume for role"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
       {notice && <p className="inline-notice" role="status">{notice}</p>}
     </div>
     {jdAnalysis && <section className="resume-result"><span className="eyebrow">JOB DESCRIPTION ANALYSIS</span><pre>{jdAnalysis}</pre></section>}

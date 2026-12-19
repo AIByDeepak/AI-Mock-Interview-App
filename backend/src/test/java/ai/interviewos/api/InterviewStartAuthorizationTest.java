@@ -45,6 +45,9 @@ class InterviewStartAuthorizationTest {
     private static final String MAX_TURN = "SELECT COALESCE(MAX(turn_index),0)+1 FROM interview_turn WHERE session_id=?";
     private static final String INSERT_TURN = "INSERT INTO interview_turn(id,session_id,turn_index,speaker,content) VALUES (?,?,?,?,?)";
     private static final String LOCK_SESSION = "SELECT id FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
+    private static final String LOCK_SESSION_STATUS = "SELECT status FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
+    private static final String SESSION_TURN_COUNTS = "SELECT COUNT(*) FILTER (WHERE speaker='candidate') AS candidate_turns,COUNT(*) FILTER (WHERE speaker='interviewer') AS interviewer_turns FROM interview_turn WHERE session_id=?";
+    private static final String COMPLETE_SESSION = "UPDATE interview_session SET status=?,ended_at=COALESCE(ended_at,now()) WHERE id=? AND owner_id=? AND status='IN_PROGRESS'";
 
     @Autowired MockMvc mvc;
     @MockBean SkillRegistry skills;
@@ -74,6 +77,62 @@ class InterviewStartAuthorizationTest {
                     """.formatted(session)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.response").value("How would you design a thread-safe cache?"));
+    }
+
+    @Test
+    void completingOwnedInterviewRecordsDurationAndDoesNotInventCompletionWithoutTurnPair() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        var ownerAuth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        when(jdbc.query(eq(LOCK_SESSION_STATUS), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(owner)))
+            .thenReturn(java.util.List.of("IN_PROGRESS"));
+        when(jdbc.queryForMap(eq(SESSION_TURN_COUNTS), eq(session)))
+            .thenReturn(java.util.Map.of("candidate_turns", 1L, "interviewer_turns", 1L));
+        when(jdbc.update(eq(COMPLETE_SESSION), eq("COMPLETED"), eq(session), eq(owner))).thenReturn(1);
+        when(jdbc.queryForMap(eq("SELECT CASE WHEN ended_at IS NULL THEN NULL ELSE GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (ended_at-created_at))))::BIGINT END AS duration_seconds FROM interview_session WHERE id=? AND owner_id=?"), eq(session), eq(owner)))
+            .thenReturn(java.util.Map.of("duration_seconds", 240L));
+
+        mvc.perform(post("/api/sessions/{id}/complete", session).with(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("COMPLETED"))
+            .andExpect(jsonPath("$.durationSeconds").value(240));
+    }
+
+    @Test
+    void completingInterviewWithoutQuestionAndAnswerPairMarksItAbandoned() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        var ownerAuth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        when(jdbc.query(eq(LOCK_SESSION_STATUS), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(owner)))
+            .thenReturn(java.util.List.of("IN_PROGRESS"));
+        when(jdbc.queryForMap(eq(SESSION_TURN_COUNTS), eq(session)))
+            .thenReturn(java.util.Map.of("candidate_turns", 0L, "interviewer_turns", 0L));
+        when(jdbc.update(eq(COMPLETE_SESSION), eq("ABANDONED"), eq(session), eq(owner))).thenReturn(1);
+        when(jdbc.queryForMap(eq("SELECT CASE WHEN ended_at IS NULL THEN NULL ELSE GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (ended_at-created_at))))::BIGINT END AS duration_seconds FROM interview_session WHERE id=? AND owner_id=?"), eq(session), eq(owner)))
+            .thenReturn(java.util.Map.of("duration_seconds", 0L));
+
+        mvc.perform(post("/api/sessions/{id}/complete", session).with(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ABANDONED"));
+        verify(jdbc).update(eq(COMPLETE_SESSION), eq("ABANDONED"), eq(session), eq(owner));
+    }
+
+    @Test
+    void userCannotCompleteAnotherAccountsInterview() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID otherOwner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        var otherAuth = jwt().jwt(token -> token.subject(otherOwner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        when(jdbc.query(eq(LOCK_SESSION_STATUS), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(otherOwner)))
+            .thenReturn(java.util.List.of());
+
+        mvc.perform(post("/api/sessions/{id}/complete", session).with(otherAuth))
+            .andExpect(status().isNotFound());
+        verify(jdbc, never()).queryForMap(eq(SESSION_TURN_COUNTS), eq(session));
+        verify(jdbc, never()).update(eq(COMPLETE_SESSION), any(), eq(session), eq(otherOwner));
     }
 
     @Test
@@ -334,13 +393,19 @@ class InterviewStartAuthorizationTest {
 
     @Test
     void monitoringEndpointsAreNotPublicAndRequireAdministratorRole() throws Exception {
-        for (String path : java.util.List.of("/actuator/prometheus", "/actuator/metrics", "/actuator/info")) {
+        for (String path : java.util.List.of("/actuator/prometheus", "/actuator/metrics", "/actuator/info",
+                "/actuator/metrics/jvm.memory.used", "/actuator/prometheus/custom")) {
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
                 .andExpect(status().isUnauthorized());
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
                     .with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()).claim("roles", java.util.List.of("ROLE_USER")))
                         .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
                 .andExpect(status().isForbidden());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                    .with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()).claim("roles", java.util.List.of("ROLE_ADMIN")))
+                        .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                // Actuator handlers are excluded from this MVC slice; 404 confirms ADMIN passed security.
+                .andExpect(status().isNotFound());
         }
     }
 

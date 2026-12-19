@@ -97,6 +97,7 @@ class LiveKitVoiceTokenServiceTest {
             ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> service.issueJoinToken(ownerId, sessionId));
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+            org.junit.jupiter.api.Assertions.assertTrue(error.getReason().contains("Configure LIVEKIT_URL"));
         }
     }
 
@@ -132,16 +133,29 @@ class LiveKitVoiceTokenServiceTest {
         ResponseStatusException productionError = assertThrows(ResponseStatusException.class,
             () -> service("ws://localhost:7880", API_KEY, API_SECRET, "prod").issueJoinToken(ownerId, sessionId));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, productionError.getStatusCode());
+
+        ResponseStatusException productionNamedError = assertThrows(ResponseStatusException.class,
+            () -> service("ws://localhost:7880", API_KEY, API_SECRET, "production").issueJoinToken(ownerId, sessionId));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, productionNamedError.getStatusCode());
+        assertEquals(java.util.List.of("LIVEKIT_URL"), service("ws://localhost:7880", API_KEY, API_SECRET, "production").readiness().get("invalidConfiguration"));
     }
 
     @Test
     void readinessExposesOnlyBooleanAndStatusAndRejectsControlCharactersInSecrets() {
         LiveKitVoiceTokenService valid = service(SERVER_URL, API_KEY, API_SECRET);
         assertEquals(Map.of("configured", true, "status", "ready"), valid.readiness());
-        assertEquals(Map.of("configured", false, "status", "not_configured"),
-            service(SERVER_URL, API_KEY, API_SECRET + "\nforged", "prod").readiness());
+        Map<String, Object> missing = service("", "", "").readiness();
+        assertEquals(false, missing.get("configured"));
+        assertEquals("not_configured", missing.get("status"));
+        assertEquals(java.util.List.of("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"), missing.get("missingConfiguration"));
+        assertEquals(java.util.List.of(), missing.get("invalidConfiguration"));
+        Map<String, Object> invalid = service(SERVER_URL, API_KEY, API_SECRET + "\nforged", "prod").readiness();
+        assertEquals(java.util.List.of("LIVEKIT_API_SECRET"), invalid.get("invalidConfiguration"));
+        assertEquals(java.util.List.of(), invalid.get("missingConfiguration"));
         org.junit.jupiter.api.Assertions.assertFalse(valid.readiness().containsKey("apiSecret"));
         org.junit.jupiter.api.Assertions.assertFalse(valid.readiness().containsKey("apiKey"));
+        org.junit.jupiter.api.Assertions.assertFalse(missing.toString().contains(API_KEY));
+        org.junit.jupiter.api.Assertions.assertFalse(missing.toString().contains(API_SECRET));
     }
 
     private LiveKitVoiceTokenService service(String url, String key, String secret) {

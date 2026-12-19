@@ -43,6 +43,9 @@ class PrivacyExportServiceTest {
         when(jdbc.queryForObject(contains("OCTET_LENGTH(t.content)"), eq(Long.class), eq(owner))).thenReturn(12L);
         when(jdbc.queryForList(contains("SELECT provider,model,active"), eq(owner)))
             .thenReturn(List.of(Map.of("provider", "openai", "model", "gpt-test", "active", true)));
+        when(jdbc.queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner)))
+            .thenReturn(List.of(Map.of("consent_version", ContextConsentService.CURRENT_VERSION,
+                "granted", true, "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
         when(jdbc.queryForList(contains("FROM interview_session WHERE owner_id=?"), eq(owner)))
             .thenReturn(List.of(Map.of("id", sessionId, "mode", "Java Interview", "role", "Engineer")));
         when(jdbc.queryForList(contains("WHERE t.session_id=? AND s.owner_id=?"), eq(sessionId), eq(owner)))
@@ -52,11 +55,34 @@ class PrivacyExportServiceTest {
         assertTrue(json.contains("candidate@example.test"));
         assertTrue(json.contains("my answer"));
         assertTrue(json.contains("gpt-test"));
+        assertTrue(json.contains("contextConsent"));
+        assertTrue(json.contains(ContextConsentService.CURRENT_VERSION));
+        assertTrue(json.contains("\"granted\":true"));
         assertFalse(json.contains("encrypted_api_key"));
         assertFalse(json.contains("secret"));
         verify(jdbc).queryForMap(contains("WHERE id=?"), eq(owner));
         verify(jdbc).queryForList(contains("WHERE owner_id=? ORDER BY created_at,id"), eq(owner));
         verify(jdbc).queryForList(contains("s.owner_id=?"), eq(sessionId), eq(owner));
+    }
+
+    @Test
+    void exportRecordsDefaultConsentStateWithoutPersistingResumeOrJobDescription() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(jdbc.queryForMap(contains("FROM app_user WHERE id=?"), eq(owner)))
+            .thenReturn(Map.of("id", owner, "email", "candidate@example.test", "role", "USER"));
+        when(jdbc.queryForObject(contains("COUNT(*)"), eq(Long.class), eq(owner))).thenReturn(0L);
+        when(jdbc.queryForObject(contains("OCTET_LENGTH"), eq(Long.class), eq(owner))).thenReturn(0L);
+        when(jdbc.queryForList(contains("SELECT provider,model,active"), eq(owner))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM interview_session WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
+
+        String json = new String(exports.export(owner), java.nio.charset.StandardCharsets.UTF_8);
+
+        assertTrue(json.contains("\"granted\":false"));
+        assertTrue(json.contains(ContextConsentService.CURRENT_VERSION));
+        assertFalse(json.contains("resumeText"));
+        assertFalse(json.contains("jobDescription"));
+        verify(jdbc).queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner));
     }
 
     @Test

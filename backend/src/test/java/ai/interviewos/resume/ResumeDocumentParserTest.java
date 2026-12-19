@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -58,6 +60,23 @@ class ResumeDocumentParserTest {
         }
         var parsed = parser.parse(file("resume.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx));
         assertThat(parsed.text()).contains("Product engineer, five years experience");
+    }
+
+    @Test
+    void rejectsDocxZipBombBeforeDocumentExtraction() throws IOException {
+        byte[] archive;
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream(); ZipOutputStream zip = new ZipOutputStream(output)) {
+            zip.putNextEntry(new ZipEntry("word/document.xml"));
+            zip.write(new byte[10 * 1024 * 1024 + 1]);
+            zip.closeEntry();
+            zip.finish();
+            archive = output.toByteArray();
+        }
+        assertThat(archive.length).isLessThan((int) ResumeDocumentParser.MAX_FILE_BYTES);
+
+        assertThatThrownBy(() -> parser.parse(file("resume.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", archive)))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("expanded DOCX archive exceeds the 10 MB safety limit");
     }
 
     @Test

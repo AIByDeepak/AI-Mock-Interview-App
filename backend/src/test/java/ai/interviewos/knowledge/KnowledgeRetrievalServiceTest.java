@@ -5,20 +5,25 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
 class KnowledgeRetrievalServiceTest {
     private final InterviewKnowledgeService lexical = new InterviewKnowledgeService();
+    private final UUID owner = UUID.randomUUID();
 
     @Test
     void mergesDenseAndLexicalRanksAndKeepsOnlyKnownCitableSourceIds() {
         QdrantHybridRetriever dense = mock(QdrantHybridRetriever.class);
+        KnowledgeDocumentService documents = mock(KnowledgeDocumentService.class);
         when(dense.readiness()).thenReturn(new QdrantHybridRetriever.Readiness(true, "ready"));
         when(dense.searchIds("idempotent payment retries", 3)).thenReturn(List.of("IO-Q-019", "unknown-point", "IO-Q-001"));
-        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense);
+        when(documents.retrieve(owner, "idempotent payment retries", 3)).thenReturn(List.of());
+        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense, documents);
 
-        KnowledgeRetrievalService.Result result = service.retrieve("idempotent payment retries", 3);
+        KnowledgeRetrievalService.Result result = service.retrieve(owner, "idempotent payment retries", 3);
 
         assertThat(result.mode()).isEqualTo("hybrid");
         assertThat(result.status()).isEqualTo("available");
@@ -29,10 +34,12 @@ class KnowledgeRetrievalServiceTest {
     @Test
     void clearlyLabelsLexicalOnlyWhenDensePrerequisitesAreMissing() {
         QdrantHybridRetriever dense = mock(QdrantHybridRetriever.class);
+        KnowledgeDocumentService documents = mock(KnowledgeDocumentService.class);
         when(dense.readiness()).thenReturn(new QdrantHybridRetriever.Readiness(false, "embedding_not_configured"));
-        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense);
+        when(documents.retrieve(owner, "idempotent payment retries", 3)).thenReturn(List.of());
+        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense, documents);
 
-        KnowledgeRetrievalService.Result result = service.retrieve("idempotent payment retries", 3);
+        KnowledgeRetrievalService.Result result = service.retrieve(owner, "idempotent payment retries", 3);
 
         assertThat(result.mode()).isEqualTo("lexical");
         assertThat(result.status()).isEqualTo("embedding_not_configured");
@@ -41,14 +48,61 @@ class KnowledgeRetrievalServiceTest {
     @Test
     void fallsBackToLexicalAndLabelsDenseRequestFailure() {
         QdrantHybridRetriever dense = mock(QdrantHybridRetriever.class);
+        KnowledgeDocumentService documents = mock(KnowledgeDocumentService.class);
         when(dense.readiness()).thenReturn(new QdrantHybridRetriever.Readiness(true, "ready"));
         when(dense.searchIds("idempotent payment retries", 3)).thenThrow(new IllegalStateException("internal request details"));
-        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense);
+        when(documents.retrieve(owner, "idempotent payment retries", 3)).thenReturn(List.of());
+        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense, documents);
 
-        KnowledgeRetrievalService.Result result = service.retrieve("idempotent payment retries", 3);
+        KnowledgeRetrievalService.Result result = service.retrieve(owner, "idempotent payment retries", 3);
 
         assertThat(result.mode()).isEqualTo("lexical_fallback");
         assertThat(result.status()).isEqualTo("dense_search_unavailable");
         assertThat(result.sources()).isNotEmpty();
+    }
+
+    @Test
+    void reranksMergedCandidatesByQueryTermCoverageInsteadOfDenseOrderAlone() {
+        QdrantHybridRetriever dense = mock(QdrantHybridRetriever.class);
+        KnowledgeDocumentService documents = mock(KnowledgeDocumentService.class);
+        when(dense.readiness()).thenReturn(new QdrantHybridRetriever.Readiness(true, "ready"));
+        when(dense.searchIds("tenant isolation history", 3)).thenReturn(List.of("IO-Q-012", "IO-Q-004"));
+        when(documents.retrieve(owner, "tenant isolation history", 3)).thenReturn(List.of());
+        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense, documents);
+
+        KnowledgeRetrievalService.Result result = service.retrieve(owner, "tenant isolation history", 3);
+
+        assertThat(result.mode()).isEqualTo("hybrid");
+        assertThat(result.sources()).extracting(InterviewKnowledgeService.Match::id).startsWith("IO-Q-004");
+    }
+
+    @Test
+    void passesAuthenticatedOwnerToPrivateDocumentRetrieverAndIncludesOnlyReturnedOwnerSources() {
+        QdrantHybridRetriever dense = mock(QdrantHybridRetriever.class);
+        KnowledgeDocumentService documents = mock(KnowledgeDocumentService.class);
+        when(dense.readiness()).thenReturn(new QdrantHybridRetriever.Readiness(false, "embedding_not_configured"));
+        var privateSource = new InterviewKnowledgeService.Match("USER-DOC-abc", "private.txt", "quartz velvet timeline",
+            "User-provided private document", "User-owned content", 100);
+        when(documents.retrieve(owner, "quartz velvet timeline", 3)).thenReturn(List.of(privateSource));
+        KnowledgeRetrievalService service = new KnowledgeRetrievalService(lexical, dense, documents);
+
+        KnowledgeRetrievalService.Result result = service.retrieve(owner, "quartz velvet timeline", 3);
+
+        assertThat(result.mode()).isEqualTo("lexical");
+        assertThat(result.sources()).contains(privateSource);
+        org.mockito.Mockito.verify(documents).retrieve(owner, "quartz velvet timeline", 3);
+    }
+
+    @Test
+    void deterministicRerankBreaksEqualScoresBySourceId() {
+        InterviewKnowledgeService.Match laterId = new InterviewKnowledgeService.Match(
+            "IO-Q-002", "Databases", "tenant isolation", "original", "license", 0);
+        InterviewKnowledgeService.Match earlierId = new InterviewKnowledgeService.Match(
+            "IO-Q-001", "Databases", "tenant isolation", "original", "license", 0);
+
+        List<InterviewKnowledgeService.Match> ranked = KnowledgeRetrievalService.rerank(
+            "tenant isolation", List.of(laterId, earlierId), Map.of("IO-Q-001", 0.5d, "IO-Q-002", 0.5d), 2);
+
+        assertThat(ranked).extracting(InterviewKnowledgeService.Match::id).containsExactly("IO-Q-001", "IO-Q-002");
     }
 }

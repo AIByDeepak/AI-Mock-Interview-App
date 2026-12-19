@@ -36,6 +36,7 @@ class AiProviderCircuitBreakerTest {
         String privateDetail = "timed out while sending api-key-secret and interview prompt";
         AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(2, Duration.ofSeconds(30), Clock.systemUTC());
         AtomicInteger calls = new AtomicInteger();
+        assertEquals("closed", breaker.status("openai"));
 
         ResponseStatusException first = assertThrows(ResponseStatusException.class, () ->
             breaker.execute("openai", () -> { calls.incrementAndGet(); throw new ResourceAccessException(privateDetail); }));
@@ -47,6 +48,7 @@ class AiProviderCircuitBreakerTest {
         assertEquals(HttpStatus.BAD_GATEWAY, first.getStatusCode());
         assertEquals(HttpStatus.BAD_GATEWAY, second.getStatusCode());
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, open.getStatusCode());
+        assertEquals("open", breaker.status("openai"));
         assertFalse(first.getReason().contains(privateDetail));
         assertFalse(second.getReason().contains(privateDetail));
         assertFalse(open.getReason().contains(privateDetail));
@@ -62,7 +64,9 @@ class AiProviderCircuitBreakerTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, open.getStatusCode());
 
         clock.advance(Duration.ofSeconds(31));
+        assertEquals("half_open", breaker.status("anthropic"));
         assertEquals("recovered", breaker.execute("anthropic", () -> "recovered"));
+        assertEquals("closed", breaker.status("anthropic"));
         assertEquals("available", breaker.execute("anthropic", () -> "available"));
     }
 
@@ -74,6 +78,20 @@ class AiProviderCircuitBreakerTest {
         }));
 
         assertEquals("provider available", breaker.execute("openai", () -> "provider available"));
+    }
+
+    @Test
+    void accountScopedCircuitEntriesAreBounded() {
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), Clock.systemUTC());
+        for (int i = 0; i <= AiProviderCircuitBreaker.MAX_TRACKED_CIRCUITS; i++) {
+            String key = "account-" + i + ":anthropic";
+            assertThrows(ResponseStatusException.class, () -> breaker.execute(key, () -> {
+                throw new ResourceAccessException("temporary provider failure");
+            }));
+        }
+
+        assertEquals("closed", breaker.status("account-0:anthropic"));
+        assertEquals("open", breaker.status("account-" + AiProviderCircuitBreaker.MAX_TRACKED_CIRCUITS + ":anthropic"));
     }
 
     private static final class MutableClock extends Clock {

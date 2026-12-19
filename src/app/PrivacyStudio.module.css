@@ -1,0 +1,20 @@
+.root{max-width:900px;margin:0 auto;padding:30px 20px 48px;color:#20223a}
+.card{max-width:680px;margin:0 auto;padding:30px;border:1px solid #e9e8f0;border-radius:18px;background:#fff;box-shadow:0 16px 50px #23204a0b}
+.icon{display:grid;place-items:center;width:42px;height:42px;margin-bottom:18px;border-radius:12px;background:#f0edff;color:#6958dd}
+.eyebrow{color:#7967ec;font-size:10px;font-weight:800;letter-spacing:1.2px}
+.card h1{margin:9px 0 7px;font:800 29px Manrope,sans-serif;letter-spacing:-.8px}
+.description{margin:0;color:#74768e;font-size:13px;line-height:1.6}
+.includes{margin-top:22px;padding:16px 18px;border:1px solid #edecf4;border-radius:12px;background:#fcfcfe;font-size:12px}
+.includes b{font-weight:750}
+.includes ul{display:grid;gap:7px;margin:12px 0 0;padding-left:19px;color:#66677d;line-height:1.5}
+.privacyNote{margin:16px 0;color:#85869b;font-size:11px;line-height:1.6}
+.hint,.error,.success{margin:12px 0 0;padding:10px 12px;border-radius:9px;font-size:11px;line-height:1.5}
+.hint{background:#f5f4fb;color:#71728b}
+.error{border:1px solid #f2d3d8;background:#fff7f8;color:#b94e60}
+.success{border:1px solid #d4ebdd;background:#f5fcf7;color:#31744b}
+.download{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;margin-top:12px;padding:0 18px;border:0;border-radius:10px;background:#6958dd;color:#fff;font:700 12px 'DM Sans',sans-serif;cursor:pointer;transition:transform .15s ease,opacity .15s ease}
+.download:hover:not(:disabled){transform:translateY(-1px)}
+.download:focus-visible{outline:3px solid #aa9eff;outline-offset:3px}
+.download:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:600px){.root{padding:18px 12px 32px}.card{padding:22px 18px}.card h1{font-size:25px}}
+@media(prefers-reduced-motion:reduce){.download{transition:none}}

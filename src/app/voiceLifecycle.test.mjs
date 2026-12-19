@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelSpeechOutput, createRecognitionRestartController, createSpeechOutputController, isExpectedSpeechCancellation, isTerminalSpeechError, releaseSpeechRecognition, replyEffectAction, shouldRestartAfterSpeechError, startSpeechRecognitionAfterBargeIn } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 test("permission and missing-device failures end a voice capture attempt", () => {
   for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) assert.equal(isTerminalSpeechError(error), true);
@@ -16,6 +16,14 @@ test("a normal no-speech pause resumes hands-free capture, while other errors re
   assert.equal(shouldRestartAfterSpeechError("network", true), false);
 });
 
+test("unsupported recognition stops hands-free mode while preserving manual fallback", () => {
+  assert.equal(hasBrowserSpeechRecognition({ SpeechRecognition: function SpeechRecognition() {} }), true);
+  assert.equal(hasBrowserSpeechRecognition({ webkitSpeechRecognition: function WebkitSpeechRecognition() {} }), true);
+  assert.equal(hasBrowserSpeechRecognition({}), false);
+  assert.equal(recognitionUnavailableAction(true), "stop-hands-free");
+  assert.equal(recognitionUnavailableAction(false), "keep-manual-fallback");
+});
+
 test("barge-in cancels current speech synthesis", () => {
   let cancellations = 0;
   assert.equal(cancelSpeechOutput({ cancel: () => cancellations++ }), true);
@@ -29,6 +37,25 @@ test("speech output is cancelled before recognition starts so the microphone can
   assert.equal(started, true);
   assert.deepEqual(events, ["speech-cancel", "recognition-start"]);
   assert.equal(startSpeechRecognitionAfterBargeIn(null, { cancel() {} }), false);
+});
+
+test("turning spoken replies off cancels the active utterance; turning them on leaves output idle", async () => {
+  let utterance;
+  let cancellations = 0;
+  const output = createSpeechOutputController({
+    speechSynthesis: { speak(value) { utterance = value; }, cancel() { cancellations += 1; } },
+    createUtterance: (text) => ({ text }),
+  });
+  const pending = output.speak("interviewer follow-up");
+  const disable = speechReplyToggleAction(true);
+  assert.deepEqual(disable, { enabled: false, cancelCurrentSpeech: true });
+  if (disable.cancelCurrentSpeech) output.cancel();
+  assert.deepEqual(await pending, { status: "cancelled" });
+  utterance.onend();
+  assert.equal(output.hasPending(), false);
+  const enable = speechReplyToggleAction(false);
+  assert.deepEqual(enable, { enabled: true, cancelCurrentSpeech: false });
+  assert.equal(cancellations, 2); // start replacement safety + explicit disable
 });
 
 test("reply effect defers during auto-turn TTS so it cannot cancel the awaited AI reply", () => {
@@ -61,13 +88,85 @@ test("natural recognition end can restart hands-free capture, while manual stop 
   assert.deepEqual(restarted, ["resumed"]);
 });
 
+test("push-to-talk starts once, tolerates repeated events, and stops after all hold sources release", () => {
+  const ptt = createPushToTalkController();
+  assert.equal(ptt.press("pointer"), "start");
+  assert.equal(ptt.press("pointer"), "unchanged");
+  assert.equal(ptt.press("space"), "held");
+  assert.equal(ptt.release("pointer"), "held");
+  assert.equal(ptt.isActive(), true);
+  assert.equal(ptt.release("space"), "stop");
+  assert.equal(ptt.isActive(), false);
+  assert.equal(ptt.release("space"), "unchanged");
+});
+
+test("push-to-talk cancellation is idempotent for pointer cancellation and blur cleanup", () => {
+  const ptt = createPushToTalkController();
+  assert.equal(ptt.press("pointer"), "start");
+  assert.equal(ptt.cancel(), "stop");
+  assert.equal(ptt.cancel(), "unchanged");
+  assert.equal(ptt.isActive(), false);
+});
+
+test("push-to-talk recognized speech stays in the editable answer and never auto-submits", () => {
+  assert.equal(shouldAutoSubmitRecognizedTranscript(false, true), false);
+  assert.equal(shouldAutoSubmitRecognizedTranscript(false, false), false);
+  assert.equal(shouldAutoSubmitRecognizedTranscript(true, true), false);
+  assert.equal(shouldAutoSubmitRecognizedTranscript(true, false), true);
+});
+
+test("late microphone permission results are stale after cancel or unmount", () => {
+  const requests = createVoiceMediaRequestController();
+  const first = requests.begin();
+  requests.invalidate();
+  assert.equal(requests.isCurrent(first), false);
+  const replacement = requests.begin();
+  assert.equal(requests.isCurrent(replacement), true);
+  requests.invalidate();
+  assert.equal(requests.isCurrent(replacement), false);
+});
+
+test("a stale cloud microphone stream is stopped and a current stream remains owned", () => {
+  let stops = 0;
+  const stream = { getTracks: () => [{ stop: () => { stops += 1; } }, { stop: () => { stops += 1; } }] };
+  assert.equal(keepCurrentVoiceStreamOrStop(stream, () => false), false);
+  assert.equal(stops, 2);
+  assert.equal(keepCurrentVoiceStreamOrStop(stream, () => true), true);
+  assert.equal(stops, 2);
+});
+
 test("recognition cleanup clears callbacks and aborts an errored capture", () => {
   const events = [];
-  const recognition = { onresult() {}, onerror() {}, onend() {}, stop: () => events.push("stop"), abort: () => events.push("abort") };
+  const recognition = { onresult() {}, onstart() {}, onerror() {}, onend() {}, stop: () => events.push("stop"), abort: () => events.push("abort") };
   assert.equal(releaseSpeechRecognition(recognition, "abort"), true);
-  assert.deepEqual([recognition.onresult, recognition.onerror, recognition.onend], [null, null, null]);
+  assert.deepEqual([recognition.onresult, recognition.onstart, recognition.onerror, recognition.onend], [null, null, null, null]);
   assert.deepEqual(events, ["abort"]);
   assert.equal(releaseSpeechRecognition(null), false);
+});
+
+test("interviewer activity follows actual current recognition start/end events", () => {
+  assert.equal(recognitionActivityState("start", true), "listening");
+  assert.equal(recognitionActivityState("start", false), null, "a stale recognizer cannot claim the mic");
+  assert.equal(recognitionActivityState("end", true), "idle", "normal pauses are idle while restart is pending");
+  assert.equal(recognitionActivityState("error", true), "idle");
+  assert.equal(recognitionActivityState("end", false), null);
+});
+
+test("manual stop preserves final result delivery until onend, then removes handlers", () => {
+  const events = [];
+  const recognition = {
+    onresult: () => events.push("final-result"),
+    onerror: () => events.push("error"),
+    onend: () => events.push("ended"),
+    stop: () => events.push("stop"),
+  };
+  assert.equal(stopSpeechRecognitionAndCollectFinalResult(recognition), true);
+  assert.deepEqual(events, ["stop"]);
+  assert.equal(typeof recognition.onresult, "function");
+  recognition.onresult({});
+  recognition.onend({});
+  assert.deepEqual(events, ["stop", "final-result", "ended"]);
+  assert.deepEqual([recognition.onresult, recognition.onerror, recognition.onend], [null, null, null]);
 });
 
 test("intentional speech cancellation is distinct from playback failure", () => {
@@ -124,4 +223,38 @@ test("speech controller settles when browser TTS throws or reports an error", as
   const pending = controlled.speak("hello");
   utterance.onerror({ error: "audio-busy" });
   assert.deepEqual(await pending, { status: "error" });
+});
+
+test("hands-free gate waits for a pending opening question and cannot reopen after stop", () => {
+  const gate = createHandsFreeOpeningGate();
+  assert.equal(gate.start({ canSpeak: true, reply: "" }), "waiting-opening");
+  assert.equal(gate.isWaiting(), true);
+  assert.equal(gate.openingAvailable(""), false);
+  assert.equal(gate.openingAvailable("Tell me about your experience."), true);
+  assert.equal(gate.isWaiting(), false);
+  assert.equal(gate.start({ canSpeak: true, reply: "Welcome" }), "ready");
+  assert.equal(gate.start({ canSpeak: false, reply: "" }), "ready");
+  assert.equal(gate.start({ canSpeak: true, reply: "" }), "waiting-opening");
+  gate.stop();
+  assert.equal(gate.openingAvailable("Late opening question"), false);
+  assert.equal(gate.isWaiting(), false);
+});
+
+test("hands-free can wait for an opening utterance without starting recognition early", async () => {
+  let utterance;
+  const controller = createSpeechOutputController({
+    speechSynthesis: { speak(value) { utterance = value; }, cancel() {} },
+    createUtterance: (text) => ({ text }),
+  });
+  const spoken = controller.speak("Opening question");
+  utterance.onstart();
+  assert.equal(controller.isSpeaking(), true);
+  let resumed = false;
+  const wait = controller.waitForCurrent().then(() => { resumed = true; });
+  await Promise.resolve();
+  assert.equal(resumed, false);
+  utterance.onend();
+  await Promise.all([spoken, wait]);
+  assert.equal(resumed, true);
+  assert.equal(controller.isSpeaking(), false);
 });

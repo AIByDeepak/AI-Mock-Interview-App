@@ -1,4 +1,4 @@
-export const NODE_KINDS = ["client", "service", "database", "queue", "class"];
+export const NODE_KINDS = ["client", "service", "database", "queue", "class", "load-balancer", "api-gateway", "cache", "cdn", "object-storage", "kubernetes", "interface", "participant"];
 
 /** Coalesce frequent drag updates into one storage write and flush the last draft on teardown. */
 export function createDebouncedDiagramWriter(write, delayMs = 250, setTimer = setTimeout, clearTimer = clearTimeout) {
@@ -40,9 +40,34 @@ export function parseDiagram(value) {
   const kinds = new Set(NODE_KINDS);
   const nodes = candidate.nodes.filter((item) => item && typeof item === "object" && typeof item.id === "string" && item.id.length < 80 && kinds.has(item.kind) && typeof item.title === "string" && typeof item.detail === "string" && Number.isFinite(item.x) && Number.isFinite(item.y) && item.x >= 0 && item.y >= 0 && item.x < 10000 && item.y < 10000);
   const ids = new Set(nodes.map((node) => node.id));
-  const edges = candidate.edges.filter((item) => item && typeof item === "object" && typeof item.id === "string" && typeof item.from === "string" && typeof item.to === "string" && ids.has(item.from) && ids.has(item.to) && typeof item.label === "string");
+  const edgeIds = new Set();
+  const edges = candidate.edges.filter((item) => {
+    if (!item || typeof item !== "object" || typeof item.id !== "string" || item.id.length >= 80
+      || edgeIds.has(item.id) || typeof item.from !== "string" || typeof item.to !== "string"
+      || item.from === item.to || !ids.has(item.from) || !ids.has(item.to) || typeof item.label !== "string") return false;
+    edgeIds.add(item.id);
+    return true;
+  });
+  if (ids.size !== nodes.length) return null;
   if (nodes.length !== candidate.nodes.length || edges.length !== candidate.edges.length) return null;
   return { nodes: nodes.map((node) => ({ ...node, title: node.title.slice(0, 60), detail: node.detail.slice(0, 140) })), edges: edges.map((edge) => ({ ...edge, label: edge.label.slice(0, 60) })) };
+}
+
+/** Parse the bounded, versioned JSON envelope produced by the board export action. */
+export function parseDiagramImport(text, expectedMode) {
+  if (typeof text !== "string" || new TextEncoder().encode(text).byteLength > 1_000_000) {
+    throw new Error("Diagram files must be smaller than 1 MB.");
+  }
+  let value;
+  try { value = JSON.parse(text); }
+  catch { throw new Error("This file is not valid diagram JSON."); }
+  const mode = String(expectedMode).toUpperCase();
+  if (!value || typeof value !== "object" || value.version !== 1 || value.mode !== mode) {
+    throw new Error(`Choose a version 1 ${mode} diagram export.`);
+  }
+  const diagram = parseDiagram(value);
+  if (!diagram) throw new Error("The diagram file contains invalid or oversized graph data.");
+  return diagram;
 }
 
 export function connectDiagram(diagram, from, to, label, id = crypto.randomUUID()) {

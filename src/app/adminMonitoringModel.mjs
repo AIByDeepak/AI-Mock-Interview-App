@@ -8,6 +8,15 @@ export const MONITORED_METRICS = Object.freeze([
   "interviewos.admin.summary.duration",
 ]);
 
+export function createMonitoringRequestGate() {
+  let generation = 0;
+  return {
+    begin() { generation += 1; return generation; },
+    invalidate() { generation += 1; },
+    isCurrent(request) { return request === generation; },
+  };
+}
+
 export function supportedMetricNames(names) {
   if (!Array.isArray(names)) return [];
   const available = new Set(names.filter((name) => typeof name === "string"));
@@ -32,11 +41,18 @@ export function readMetricValue(payload, name = "") {
 }
 
 export function monitoringError(status, resource) {
+  if (status === 401) return "Sign in to view platform monitoring.";
   if (status === 403) return "Administrator access is required to view platform metrics.";
   if (resource === "health") return "Could not read platform health.";
   if (resource === "metrics") return "Could not load platform metrics.";
   if (resource === "summary") return "Could not load aggregate administrator summary.";
   return "Could not load this runtime metric.";
+}
+
+export function readHealthStatus(payload) {
+  const known = new Set(["UP", "DOWN", "OUT_OF_SERVICE", "UNKNOWN"]);
+  const status = typeof payload?.status === "string" ? payload.status.trim().toUpperCase() : "";
+  return known.has(status) ? status : "Unknown";
 }
 
 export function readAdminSummary(payload) {

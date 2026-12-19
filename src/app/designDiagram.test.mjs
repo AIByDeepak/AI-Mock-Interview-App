@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, parseDiagram, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, parseDiagram, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt, NODE_KINDS } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
@@ -13,10 +13,36 @@ test("diagram restore accepts valid data and drops oversized text", () => {
   assert.equal(parsed.nodes[0].title.length, 60);
 });
 
+test("HLD infrastructure and LLD UML/sequence components survive validation", () => {
+  const diagrams = NODE_KINDS.map((kind, index) => ({ id: `node-${index}`, kind, title: kind, detail: "bounded component", x: index * 10, y: index * 5 }));
+  const parsed = parseDiagram({ nodes: diagrams, edges: [] });
+  assert.deepEqual(parsed.nodes.map((node) => node.kind), NODE_KINDS);
+  for (const kind of ["load-balancer", "api-gateway", "cache", "cdn", "object-storage", "kubernetes"]) assert.ok(NODE_KINDS.includes(kind));
+  for (const kind of ["class", "interface", "participant"]) assert.ok(NODE_KINDS.includes(kind));
+});
+
 test("diagram restore rejects malformed nodes, dangling edges, and oversized boards", () => {
   assert.equal(parseDiagram({ nodes: [{ ...nodes[0], kind: "script" }], edges: [] }), null);
   assert.equal(parseDiagram({ nodes, edges: [{ id: "e", from: "a", to: "missing", label: "x" }] }), null);
   assert.equal(parseDiagram({ nodes: Array(101).fill(nodes[0]), edges: [] }), null);
+});
+
+test("diagram restore rejects ambiguous duplicate IDs and invalid self-connections", () => {
+  assert.equal(parseDiagram({ nodes: [nodes[0], { ...nodes[1], id: "a" }], edges: [] }), null);
+  assert.equal(parseDiagram({ nodes, edges: [
+    { id: "same", from: "a", to: "b", label: "first" },
+    { id: "same", from: "b", to: "a", label: "duplicate edge ID" },
+  ] }), null);
+  assert.equal(parseDiagram({ nodes, edges: [{ id: "loop", from: "a", to: "a", label: "self loop" }] }), null);
+});
+
+test("diagram import accepts only bounded, valid JSON exports for the active board mode", () => {
+  const encoded = JSON.stringify({ version: 1, mode: "HLD", ...emptyEdges });
+  assert.deepEqual(parseDiagramImport(encoded, "HLD"), emptyEdges);
+  assert.throws(() => parseDiagramImport("{broken", "HLD"), /valid diagram JSON/);
+  assert.throws(() => parseDiagramImport(encoded, "LLD"), /LLD diagram export/);
+  assert.throws(() => parseDiagramImport(JSON.stringify({ version: 1, mode: "HLD", nodes: Array(101).fill(nodes[0]), edges: [] }), "HLD"), /invalid or oversized/);
+  assert.throws(() => parseDiagramImport(" ".repeat(1_000_001), "HLD"), /smaller than 1 MB/);
 });
 
 test("connections are labeled, bounded, and reject duplicate or invalid endpoints", () => {

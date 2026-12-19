@@ -7,6 +7,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -22,6 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class ResumeDocumentParser {
     public static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
     public static final int MAX_EXTRACTED_CHARACTERS = 30_000;
+    private static final long MAX_DOCX_UNCOMPRESSED_BYTES = 10L * 1024 * 1024;
+    private static final int MAX_DOCX_ENTRIES = 256;
     private static final int MAX_PDF_PAGES = 50;
 
     public record ParsedResume(String filename, String text) {}
@@ -82,9 +86,33 @@ public class ResumeDocumentParser {
         if (bytes.length < 4 || bytes[0] != 'P' || bytes[1] != 'K') {
             throw badRequest("The selected DOCX does not have a valid Office document signature.");
         }
+        validateDocxExpansion(bytes);
         try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(bytes));
              XWPFWordExtractor extractor = new XWPFWordExtractor(document)) {
             return extractor.getText();
+        }
+    }
+
+    /** Bound ZIP expansion before Apache POI opens potentially hostile DOCX XML or embedded files. */
+    private static void validateDocxExpansion(byte[] bytes) throws IOException {
+        long expandedBytes = 0;
+        int entries = 0;
+        byte[] buffer = new byte[8192];
+        try (ZipInputStream archive = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            ZipEntry entry;
+            while ((entry = archive.getNextEntry()) != null) {
+                if (++entries > MAX_DOCX_ENTRIES) {
+                    throw badRequest("DOCX archives must contain 256 entries or fewer.");
+                }
+                int read;
+                while ((read = archive.read(buffer)) != -1) {
+                    expandedBytes += read;
+                    if (expandedBytes > MAX_DOCX_UNCOMPRESSED_BYTES) {
+                        throw badRequest("The expanded DOCX archive exceeds the 10 MB safety limit.");
+                    }
+                }
+                archive.closeEntry();
+            }
         }
     }
 

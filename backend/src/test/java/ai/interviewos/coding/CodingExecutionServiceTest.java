@@ -35,6 +35,11 @@ class CodingExecutionServiceTest {
         assertTrue(status.get("message").toString().contains("editor and local drafts remain available"));
         assertTrue(((java.util.Set<?>) status.get("languages")).containsAll(java.util.Set.of("cpp17", "cpp20", "go")));
         assertFalse(((java.util.Set<?>) status.get("languages")).contains("sql"));
+        assertEquals(CodingExecutionService.MEMORY_LIMIT_KB, status.get("memoryLimitKb"));
+        assertEquals(CodingExecutionService.STACK_LIMIT_KB, status.get("stackLimitKb"));
+        assertEquals(CodingExecutionService.MAX_PROCESSES, status.get("maxProcesses"));
+        assertEquals(CodingExecutionService.MAX_FILE_SIZE_KB, status.get("maxFileSizeKb"));
+        assertEquals(false, status.get("networkAccessEnabled"));
         assertEquals(CodingExecutionService.MAX_CONCURRENT_RUNS, status.get("maxConcurrentRuns"));
         assertThrows(ResponseStatusException.class, () -> service.execute(UUID.randomUUID(), request("cpp17", "int main(){}", "")));
         org.mockito.Mockito.verifyNoInteractions(client);

@@ -1,11 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Check, ChevronDown, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Wifi } from "lucide-react";
+import { Activity, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Wifi } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
-type Provider = { id: string; name: string; model: string; configured: boolean; active: boolean; family: string; allowFallback: boolean };
+type Provider = { id: string; name: string; model: string; configured: boolean; active: boolean; family: string; allowFallback: boolean; credentialState: "missing" | "saved"; selectionState: "inactive" | "active"; inferenceState: "untested" | "verified" | "unavailable" | "rate_limited" | "billing_blocked"; inferenceVerified: boolean; inferenceTestedModel: string; inferenceTestedAt: string; circuitState: "closed" | "open" | "half_open" };
 type Usage = { dailyLimit: number; serverMax: number; requestsUsed: number; requestsRemaining: number };
+
+function providerStatusText(provider: Provider): string {
+  if (!provider.configured) return "Not connected";
+  if (provider.inferenceState === "billing_blocked") return "Billing blocked";
+  if (provider.inferenceState === "rate_limited") return "Rate limited";
+  if (provider.inferenceState === "unavailable") return "Unavailable";
+  if (provider.circuitState === "open") return "Temporarily unavailable";
+  if (provider.circuitState === "half_open") return "Availability probe ready";
+  if (provider.inferenceVerified) return "Inference verified";
+  return provider.active ? "Active · inference untested" : "Credential saved";
+}
+
+function providerStatusClass(provider: Provider): string {
+  if (!provider.configured) return "";
+  if (provider.inferenceState === "billing_blocked") return "billing-blocked";
+  if (provider.inferenceState === "rate_limited") return "rate-limited";
+  if (provider.inferenceState === "unavailable" || provider.circuitState === "open") return "unavailable";
+  if (provider.inferenceVerified) return "verified";
+  if (provider.active) return "active";
+  return "saved";
+}
 
 export default function AiProviderSettings({ token, onConfigured }: { token: string; onConfigured: (configured: boolean) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -19,7 +40,6 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [inferenceTested, setInferenceTested] = useState<{ provider: string; model: string } | null>(null);
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
@@ -55,7 +75,7 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
   const current = providers.find((provider) => provider.id === selected);
 
   async function configure(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError(""); setNotice(""); setInferenceTested(null);
+    event.preventDefault(); setBusy(true); setError(""); setNotice("");
     try {
       await request(`/api/ai/providers/${selected}`, { method: "POST", body: JSON.stringify({ apiKey, model: current?.configured ? (model || current.model) : model }) });
       setApiKey("");
@@ -76,26 +96,29 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
 
   async function testInference() {
     if (!current?.active || !window.confirm("This sends one short inference request to the active provider and counts toward your daily request cap. Your provider may charge usage. Continue?")) return;
-    setBusy(true); setError(""); setNotice(""); setInferenceTested(null);
+    setBusy(true); setError(""); setNotice("");
     try {
-      const result = await request(`/api/ai/providers/${selected}/inference-test`, { method: "POST" }) as { provider: string };
-      setInferenceTested({ provider: selected, model: current.model });
+      const result = await request(`/api/ai/providers/${selected}/inference-test`, { method: "POST" }) as { provider: string; state: string };
       setNotice(`One inference request succeeded directly with ${result.provider}. Provider usage may have been incurred.`);
+      await load();
       const currentUsage = await request("/api/ai/usage") as Usage;
       setUsage(currentUsage); setDailyLimitInput(String(currentUsage.dailyLimit));
-    } catch (reason) { setInferenceTested(null); setError(reason instanceof Error ? reason.message : "Inference test failed."); }
+    } catch (reason) {
+      await load().catch(() => undefined);
+      setError(reason instanceof Error ? reason.message : "Inference test failed.");
+    }
     finally { setBusy(false); }
   }
 
   async function chooseModel(value: string) {
-    setModel(value); setBusy(true); setError(""); setInferenceTested(null);
+    setModel(value); setBusy(true); setError("");
     try { await request(`/api/ai/providers/${selected}/model`, { method: "PUT", body: JSON.stringify({ model: value }) }); await load(); setNotice("Model selection saved."); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save model selection."); }
     finally { setBusy(false); }
   }
 
   async function activate() {
-    setBusy(true); setError(""); setInferenceTested(null);
+    setBusy(true); setError("");
     try { await request(`/api/ai/providers/${selected}/active`, { method: "PUT", body: JSON.stringify({ active: true }) }); await load(); setNotice(`${current?.name ?? "Provider"} is now active for your interviews.`); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Could not activate provider."); }
     finally { setBusy(false); }
@@ -131,7 +154,7 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
 
   async function remove() {
     if (!window.confirm(`Delete the encrypted ${current?.name ?? "provider"} credential from your account?`)) return;
-    setBusy(true); setError(""); setInferenceTested(null);
+    setBusy(true); setError("");
     try { await request(`/api/ai/providers/${selected}`, { method: "DELETE" }); setModels([]); setNotice("Provider credential deleted."); await load(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Could not delete provider credential."); }
     finally { setBusy(false); }
@@ -142,18 +165,18 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
     <div className="provider-security-note"><ShieldCheck size={19}/><span><b>Encrypted per account</b><small>Your credential is encrypted at rest, scoped to your user account, and only shown once when you enter it. Provider traffic is sent from the InterviewOS backend.</small></span></div>
     <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p>{usage ? `${usage.requestsUsed} requests used · ${usage.requestsRemaining} remaining today (UTC)` : "Loading today's request usage…"}</p></div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={usage?.serverMax ?? 100} step={1} value={dailyLimitInput} onChange={(event) => setDailyLimitInput(event.target.value)} disabled={busy || !usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || !usage}>Save cap</button></form><small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
     <div className="provider-layout">
-      <div className="provider-list">{providers.map((provider) => {
-        const lastTestPassed = inferenceTested?.provider === provider.id && inferenceTested.model === provider.model;
-        return <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.configured ? provider.model : "Not connected"}</small></span>{provider.active ? <span className={lastTestPassed ? "provider-active" : "provider-unverified"}>{lastTestPassed ? <Check size={12}/> : <Activity size={12}/>} {lastTestPassed ? "Inference test passed" : "Active · not tested"}</span> : provider.configured ? <span className="provider-configured">Credential saved</span> : <ChevronDown size={14}/>}</button>;
-      })}</div>
+      <div className="provider-list">{providers.map((provider) => <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.model}</small></span><span className={`provider-state-chip ${providerStatusClass(provider)}`}>{providerStatusText(provider)}</span></button>)}</div>
       <section className="provider-card">
-        <div className="provider-card-head"><div><div className="eyebrow">{current?.family === "anthropic" ? "ANTHROPIC MESSAGES API" : "SPRING AI · OPENAI-COMPATIBLE"}</div><h2>{current?.name ?? "Choose a provider"}</h2><p>Credential storage, model discovery, and inference are separate checks. Only a successful inference test verifies the selected model for this session.</p></div><span className={`provider-status ${current?.active ? inferenceTested?.provider === current.id && inferenceTested.model === current.model ? "verified" : "active" : current?.configured ? "saved" : ""}`}><i/>{current?.active ? inferenceTested?.provider === current.id && inferenceTested.model === current.model ? "Last inference test passed" : "Active · not tested" : current?.configured ? "Credential saved" : "Not connected"}</span></div>
+        <div className="provider-card-head"><div><div className="eyebrow">{current?.family === "anthropic" ? "ANTHROPIC MESSAGES API" : "SPRING AI · OPENAI-COMPATIBLE"}</div><h2>{current?.name ?? "Choose a provider"}</h2><p>Credential storage, model discovery, and inference are separate checks. Only a successful user-triggered inference test verifies this exact model, and it may incur provider usage.</p></div><span className={`provider-status ${current ? providerStatusClass(current) : ""}`}><i/>{current ? providerStatusText(current) : "Not connected"}</span></div>
+        {current?.inferenceTestedAt && <p className="provider-last-inference">Latest user-triggered inference test: {current.inferenceState.replaceAll("_", " ")} · model {current.inferenceTestedModel} · {new Date(current.inferenceTestedAt).toLocaleString()}</p>}
+        {current?.configured && <p className="provider-circuit-note">Circuit breaker: {current.circuitState.replaceAll("_", " ")}. This is shared provider health state and does not initiate a provider request.</p>}
         <form onSubmit={configure} className="provider-form"><label>API key<span style={{position:"relative",display:"block"}}><input type={showApiKey ? "text" : "password"} autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={current?.configured ? "Saved securely · enter a new key to rotate" : "Paste your provider API key"} required minLength={8} maxLength={4096} style={{paddingRight:42}}/><button type="button" aria-label={showApiKey ? "Hide API key" : "Show API key"} aria-pressed={showApiKey} onClick={() => setShowApiKey((visible) => !visible)} disabled={!apiKey} style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",border:0,background:"transparent",padding:4,color:"#74758a",display:"grid",placeItems:"center"}}><span className="sr-only">{showApiKey ? "Hide API key" : "Show API key"}</span>{showApiKey ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span><small>The key is transmitted only to this authenticated API over HTTPS. It is not stored in browser storage. After saving, the entry clears from this form.</small></label><label>Model name<input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Provider model ID" maxLength={160}/><small>Choose a model from discovery after connecting, or enter a provider model ID.</small></label><div className="provider-actions"><button className="button-primary" type="submit" disabled={busy || !apiKey}>{busy ? <LoaderCircle className="spin" size={15}/> : <KeyRound size={15}/>} Save key and check model access</button>{current?.configured && <button type="button" className="provider-secondary" onClick={() => void discover()} disabled={busy}><RefreshCw size={14}/> Discover models</button>}</div></form>
         {models.length > 0 && <label className="provider-model-select">Available models<select value={models.includes(model) ? model : ""} onChange={(event) => void chooseModel(event.target.value)}><option value="" disabled>Select a discovered model</option>{models.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
+        {models.length > 0 && current?.configured && !models.includes(current.model) && <p className="provider-error" role="alert">The saved model is not in the provider’s current discovered catalog. Select a currently returned model to continue.</p>}
         {error && <p className="provider-error" role="alert">{error}</p>}{notice && <p className="provider-success" role="status">{notice}</p>}
         {current?.configured && <div className="provider-footer"><span><Activity size={15}/> Catalog access and inference are separate checks.</span><div>{!current.active && <button type="button" className="provider-secondary" onClick={() => void activate()} disabled={busy}><Wifi size={14}/> Make active</button>}{current.active && <button type="button" className="provider-secondary" onClick={() => void testInference()} disabled={busy}><Activity size={14}/> Run one inference test</button>}<button type="button" className="provider-danger" onClick={() => void remove()} disabled={busy}><Trash2 size={14}/> Delete key</button></div></div>}
         {current?.configured && (current.id === "groq" || current.id === "gemini" || current.id === "openrouter") && <div className="provider-fallback-consent">
-          <label><input type="checkbox" checked={current.allowFallback} onChange={(event) => void setFallbackConsent(event.target.checked)} disabled={busy}/><span><b>Allow this provider as an automatic fallback</b><small>{current.id === "openrouter" ? "OpenRouter is considered only if its current official model catalog reports exactly zero prompt, completion, and per-request rates for this selected model; missing, malformed, paid, or unavailable pricing metadata means no fallback. " : "May be used after transient provider failures or when Anthropic reports insufficient credits. "}This sends interview prompts to {current.name}. InterviewOS cannot cap token/dollar spend or verify any provider free quota; enable only if you attest this model is within your free quota or approved budget.</small></span></label>
+          <label><input type="checkbox" checked={current.allowFallback} onChange={(event) => void setFallbackConsent(event.target.checked)} disabled={busy}/><span><b>Allow this provider as an automatic fallback</b><small>{current.id === "openrouter" ? "OpenRouter is considered only if its current official model catalog reports exactly zero prompt, completion, and per-request rates for this selected model; missing, malformed, paid, or unavailable pricing metadata means no fallback. " : "May be used after transient provider failures or recognized Anthropic billing/credit blocks. "}This sends interview prompts to {current.name}. Key, permission, and model-selection errors do not trigger fallback. InterviewOS cannot verify your quota or cap token/dollar spend; enable only if you attest this account is on a non-billable free tier and this selected model is within that tier&apos;s free quota. Do not enable paid fallback.</small></span></label>
         </div>}
         <div className="provider-disclosure"><b>Provider support in this milestone</b><span>OpenAI, Gemini, Groq, OpenRouter, Anthropic, DeepSeek, and Mistral. Llama and Qwen model families are available when the selected provider exposes them. Ollama, arbitrary endpoints, model pricing and hard spending limits are not yet supported.</span></div>
       </section>

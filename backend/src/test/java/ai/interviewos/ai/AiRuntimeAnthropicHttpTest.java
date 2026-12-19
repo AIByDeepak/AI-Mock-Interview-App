@@ -28,7 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 class AiRuntimeAnthropicHttpTest {
     private static final String FAKE_KEY = "test-anthropic-key-never-valid";
-    private static final String MODEL = "claude-haiku-5-5";
+    private static final String MODEL = "claude-haiku-4-5-20251001";
 
     @Test
     void sendsNativeMessagesRequestAndParsesTextContent() {
@@ -51,7 +51,7 @@ class AiRuntimeAnthropicHttpTest {
             .andExpect(header("Content-Type", "application/json"))
             .andExpect(content().json("""
                 {
-                  "model":"claude-haiku-5-5",
+                  "model":"claude-haiku-4-5-20251001",
                   "max_tokens":1200,
                   "system":"Ask one concise interview question.",
                   "messages":[{"role":"user","content":"Explain database indexing."}]

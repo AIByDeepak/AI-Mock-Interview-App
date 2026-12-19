@@ -107,7 +107,7 @@ class AiProviderCredentialSaveTest {
             .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"gpt-4.1-mini\"}]}"));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-            () -> service.selectModel(owner, "openai", "gpt-4o-mini"));
+            () -> service.selectModel(owner, "OPENAI", "gpt-4o-mini"));
 
         assertEquals(400, error.getStatusCode().value());
         verify(jdbc, never()).update(anyString(), org.mockito.ArgumentMatchers.<Object>any(),

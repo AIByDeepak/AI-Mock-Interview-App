@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountScopeFromJwt, DEFAULT_WEEKLY_TARGET, learningPlanStorageKey, normalizeWeeklyTarget, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeWeeklyTarget } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_WEEKLY_TARGET, learningPlanStorageKey, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeWeeklyTarget, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 
@@ -18,6 +18,7 @@ test("weekly target is validated and persisted in an opaque JWT-subject account 
   const key = learningPlanStorageKey(accountId);
   assert.equal(accountId, subject);
   assert.notEqual(learningPlanStorageKey(subject), learningPlanStorageKey("7ef69025-48db-47bb-8c7e-83e3513c429a"));
+  assert.notEqual(learningPlanStorageKey("Account-A"), learningPlanStorageKey("account-a"), "JWT subjects are opaque and case-sensitive");
   assert.equal(writeWeeklyTarget(storage, accountId, 5), true);
   assert.equal(readWeeklyTarget(storage, accountId), 5);
   assert.equal(readWeeklyTarget(storage, "7ef69025-48db-47bb-8c7e-83e3513c429a"), DEFAULT_WEEKLY_TARGET);
@@ -44,11 +45,74 @@ test("weekly progress counts only real saved sessions in the current UTC week", 
   assert.equal(weeklySessionProgress([{ created_at: "2026-12-18T09:00:00.000Z" }], 1, NOW).percent, 100);
 });
 
+test("daily progress counts saved sessions in the current UTC day only", () => {
+  assert.deepEqual(dailySessionProgress([
+    { created_at: "2026-12-18T00:00:00.000Z" },
+    { created_at: "2026-12-18T09:00:00.000Z" },
+    { created_at: "2026-12-17T23:59:59.999Z" },
+    { created_at: "2026-12-18T10:00:01.000Z" },
+    { created_at: "invalid" },
+  ], 2, NOW), {
+    completedCount: 2, target: 2, remaining: 0, percent: 100, dayStart: "2026-12-18T00:00:00.000Z",
+  });
+  assert.equal(dailySessionProgress([], 0, NOW).target, DEFAULT_DAILY_TARGET);
+  assert.equal(normalizeDailyTarget(MAX_DAILY_TARGET + 1), DEFAULT_DAILY_TARGET);
+});
+
 test("recommendations favor least-practiced modes without fabricating history", () => {
   assert.deepEqual(recommendPracticeModes([
-    { mode: "DSA" }, { mode: "DSA" }, { mode: "Behavioral" },
-  ], ["DSA", "Behavioral", "System Design"], 3), [
+    { mode: "DSA", created_at: "2026-12-17T10:00:00.000Z" },
+    { mode: "DSA", created_at: "2026-12-17T11:00:00.000Z" },
+    { mode: "Behavioral", created_at: "2026-12-17T12:00:00.000Z" },
+  ], ["DSA", "Behavioral", "System Design"], 3, NOW), [
     { mode: "System Design", count: 0 }, { mode: "Behavioral", count: 1 }, { mode: "DSA", count: 2 },
   ]);
-  assert.deepEqual(recommendPracticeModes([], ["A", "B"], 5), [{ mode: "A", count: 0 }, { mode: "B", count: 0 }]);
+  assert.deepEqual(recommendPracticeModes([], ["A", "B"], 5, NOW), [{ mode: "A", count: 0 }, { mode: "B", count: 0 }]);
+});
+
+test("learning recommendations ignore malformed and future-dated session records", () => {
+  assert.deepEqual(recommendPracticeModes([
+    { mode: "DSA", created_at: "2026-12-17T10:00:00.000Z" },
+    { mode: "DSA", created_at: "invalid" },
+    { mode: "DSA", created_at: "2026-12-18T10:00:01.000Z" },
+    { mode: " ", created_at: "2026-12-17T10:00:00.000Z" },
+    { mode: "Behavioral" },
+  ], ["DSA", "Behavioral"], 2, NOW), [
+    { mode: "Behavioral", count: 0 }, { mode: "DSA", count: 1 },
+  ]);
+});
+
+test("learning plan persists bounded daily, weekly, and explicit topic choices per account", () => {
+  const storage = memoryStorage();
+  const accountA = "account-a";
+  const accountB = "account-b";
+  assert.deepEqual(readLearningPlan(storage, accountA), {
+    version: 2, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [],
+  });
+  assert.equal(writeLearningPlan(storage, accountA, {
+    weeklyTarget: 6, dailyTarget: 3, completedTopics: [" DSA ", "System Design", "dsa", "x".repeat(MAX_TOPIC_NAME_CHARS + 10)],
+  }), true);
+  assert.deepEqual(readLearningPlan(storage, accountA), {
+    version: 2, weeklyTarget: 6, dailyTarget: 3,
+    completedTopics: ["DSA", "System Design", "x".repeat(MAX_TOPIC_NAME_CHARS)],
+  });
+  assert.equal(readLearningPlan(storage, accountB).dailyTarget, DEFAULT_DAILY_TARGET);
+  assert.equal(readWeeklyTarget(storage, accountA), 6);
+  assert.equal(writeWeeklyTarget(storage, accountA, 4), true);
+  assert.deepEqual(readLearningPlan(storage, accountA).completedTopics, ["DSA", "System Design", "x".repeat(MAX_TOPIC_NAME_CHARS)]);
+
+  const oversizedTopics = Array.from({ length: MAX_COMPLETED_TOPICS + 20 }, (_, index) => `Topic ${index}`);
+  assert.equal(writeLearningPlan(storage, accountB, { completedTopics: oversizedTopics }), true);
+  assert.equal(readLearningPlan(storage, accountB).completedTopics.length, MAX_COMPLETED_TOPICS);
+  assert.equal(normalizeCompletedTopics(oversizedTopics).length, MAX_COMPLETED_TOPICS);
+});
+
+test("learning plan migrates version-one weekly targets and safely rejects unavailable storage", () => {
+  const storage = memoryStorage();
+  storage.setItem(learningPlanStorageKey("legacy"), JSON.stringify({ version: 1, weeklyTarget: 7 }));
+  assert.deepEqual(readLearningPlan(storage, "legacy"), {
+    version: 2, weeklyTarget: 7, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [],
+  });
+  assert.equal(writeLearningPlan({ getItem: () => null, setItem: () => { throw new Error("quota"); } }, "legacy", { dailyTarget: 2 }), false);
+  assert.equal(learningPlanStorageKey("x".repeat(129)), null);
 });

@@ -11,20 +11,25 @@ export function validateResumeUpload(file) {
   return "";
 }
 
-export async function fetchResumeExport({ apiBase, accessToken, format, draft, fetchImpl = fetch }) {
-  if (format !== "pdf" && format !== "docx") throw new Error("Choose PDF or DOCX export.");
-  if (typeof draft !== "string" || !draft.trim()) throw new Error("Add an editable resume draft before exporting.");
-  const response = await fetchImpl(`${apiBase}/api/resume/export/${format}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ resume: draft }),
-  });
-  if (!response.ok) {
-    let detail = "";
-    try { detail = await response.text(); } catch { /* Use a status-based fallback. */ }
-    throw new Error(detail || `Resume export is unavailable (HTTP ${response.status}).`);
-  }
-  const blob = await response.blob();
-  if (!blob.size) throw new Error("The export service returned an empty file.");
-  return { blob, filename: `resume.${format}` };
+export function canShareCareerContext({ token, consent, consentReady, consentBusy }) {
+  return Boolean(token && consent && consentReady && !consentBusy);
+}
+
+export function canLoadCareerContextConsent({ token, authRole }) {
+  const role = String(authRole ?? "").trim().toUpperCase();
+  return Boolean(token && ["USER", "ADMIN", "ROLE_USER", "ROLE_ADMIN"].includes(role));
+}
+
+export function careerContextBlockReason({ token, consent, consentReady, consentBusy }) {
+  if (!token) return "Sign in before sending resume or job description content for analysis.";
+  if (consentBusy) return "Wait for your consent choice to finish saving before requesting AI analysis.";
+  if (!consentReady) return "Your consent status is still loading. Wait before requesting AI analysis.";
+  if (!consent) return "Record consent before sharing resume or job description content with your AI provider.";
+  return "";
+}
+
+export function readResumeAnalysis(value) {
+  if (typeof value !== "string" || !value.trim()) throw new Error("The AI provider returned no analysis. Retry when the service is available.");
+  if (value.length > 20_000) throw new Error("The returned analysis exceeded the 20,000 character display limit.");
+  return value;
 }

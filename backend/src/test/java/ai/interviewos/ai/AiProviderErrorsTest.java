@@ -16,19 +16,10 @@ import org.springframework.web.client.HttpClientErrorException;
 
 class AiProviderErrorsTest {
     @Test
-    void usesSupportedCurrentClaudeDefaultModel() {
+    void usesCurrentAnthropicHaikuModelAsCatalogDefaultWithoutRewritingStoredChoices() {
         AiProviderService providers = new AiProviderService(mockJdbc(),
             new SecretKeySpec(new byte[32], "HmacSHA256"), org.springframework.web.client.RestClient.builder());
-        assertEquals("claude-haiku-5-5", providers.catalog("anthropic").defaultModel());
-    }
-
-    @Test
-    void migrationReplacesOnlyTheRetiredAppDefault() throws Exception {
-        String migration = new org.springframework.core.io.ClassPathResource(
-            "db/migration/V6__replace_retired_claude_default.sql").getContentAsString(StandardCharsets.UTF_8);
-
-        assertTrue(migration.contains("SET model = 'claude-haiku-5-5'"));
-        assertTrue(migration.contains("WHERE provider = 'anthropic' AND model = 'claude-3-5-haiku-latest'"));
+        assertEquals("claude-haiku-4-5-20251001", providers.catalog("anthropic").defaultModel());
     }
 
     @Test
@@ -48,16 +39,22 @@ class AiProviderErrorsTest {
     }
 
     @Test
-    void onlyAnthropicBillingCredit402AllowsExplicitlyConsentedFallback() {
-        var creditError = AiProviderErrors.anthropic(402, "insufficient credits");
-        var billingMessageOnBadRequest = AiProviderErrors.anthropic(400, "billing error");
+    void recognizedAnthropicBillingCredit400And402AllowFallbackButAuthAndModelErrorsDoNot() {
+        var credit402 = AiProviderErrors.anthropic(402,
+            "{\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"credit balance too low: private detail\"}}");
+        var credit400 = AiProviderErrors.anthropic(400,
+            "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Billing error: account has insufficient credits; private detail\"}}");
         var modelError = AiProviderErrors.anthropic(404, "model not found");
+        var credentialError = AiProviderErrors.anthropic(401, "invalid api key and billing credits");
+        var permissionsError = AiProviderErrors.anthropic(403, "permission denied; billing credits unavailable");
 
-        assertTrue(AiProviderErrors.allowsFallback((RuntimeException) creditError));
-        assertFalse(AiProviderErrors.allowsFallback((RuntimeException) billingMessageOnBadRequest));
+        assertTrue(AiProviderErrors.allowsFallback((RuntimeException) credit402));
+        assertTrue(AiProviderErrors.allowsFallback((RuntimeException) credit400));
         assertFalse(AiProviderErrors.allowsFallback((RuntimeException) modelError));
-        assertTrue(creditError.getReason().contains("billing"));
-        assertFalse(creditError.getReason().contains("credit balance too low"));
+        assertFalse(AiProviderErrors.allowsFallback((RuntimeException) credentialError));
+        assertFalse(AiProviderErrors.allowsFallback((RuntimeException) permissionsError));
+        assertTrue(credit400.getReason().contains("billing"));
+        assertFalse(credit400.getReason().contains("private detail"));
     }
 
     private static JdbcTemplate mockJdbc() { return org.mockito.Mockito.mock(JdbcTemplate.class); }

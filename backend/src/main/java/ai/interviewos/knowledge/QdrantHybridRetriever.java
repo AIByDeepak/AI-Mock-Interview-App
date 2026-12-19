@@ -2,7 +2,9 @@ package ai.interviewos.knowledge;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,6 +70,9 @@ public class QdrantHybridRetriever {
 
     public List<String> searchIds(String query, int limit) {
         if (limit < 1 || limit > InterviewKnowledgeService.MAX_RESULTS) throw new IllegalArgumentException("Invalid result limit");
+        if (query == null || query.isBlank() || query.length() > InterviewKnowledgeService.MAX_QUERY_CHARS) {
+            throw new IllegalArgumentException("Invalid knowledge query");
+        }
         float[] vector = embed(query);
         String uri = qdrantUrl + "/collections/" + collection + "/points/search";
         RestClient.RequestBodySpec request = http.post().uri(uri).header(HttpHeaders.CONTENT_TYPE, "application/json");
@@ -77,9 +82,12 @@ public class QdrantHybridRetriever {
         JsonNode points = result == null ? null : result.path("result");
         if (points == null || !points.isArray()) return List.of();
         List<String> ids = new ArrayList<>();
-        for (JsonNode point : points) {
+        Set<String> seen = new HashSet<>();
+        int maxScannedPoints = limit * 4;
+        for (int index = 0; index < points.size() && index < maxScannedPoints && ids.size() < limit; index++) {
+            JsonNode point = points.get(index);
             String id = point.path("payload").path("source_id").asText("");
-            if (!id.isBlank()) ids.add(id);
+            if (!id.isBlank() && seen.add(id)) ids.add(id);
         }
         return ids;
     }

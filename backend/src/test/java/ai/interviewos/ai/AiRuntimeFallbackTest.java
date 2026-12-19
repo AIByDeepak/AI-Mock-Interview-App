@@ -41,6 +41,34 @@ class AiRuntimeFallbackTest {
     }
 
     @Test
+    void oneAccountsProviderFailureDoesNotOpenAnotherAccountsCircuit() {
+        UUID firstOwner = UUID.randomUUID();
+        UUID secondOwner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider first = stored("anthropic", "first-key", true);
+        AiProviderService.StoredProvider second = stored("anthropic", "second-key", true);
+        when(providers.activeProvider(firstOwner)).thenReturn(first);
+        when(providers.activeProvider(secondOwner)).thenReturn(second);
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.configuredProviders(firstOwner)).thenReturn(List.of(first));
+        when(providers.decrypt(first, firstOwner)).thenReturn("first-user-key");
+        when(providers.decrypt(second, secondOwner)).thenReturn("second-user-key");
+
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30));
+        AiRuntimeService service = service(providers, quota, breaker, (provider, key, model, system, prompt) -> {
+            if (key.equals("first-user-key")) throw AiProviderErrors.sanitized(provider.id(), 503);
+            return "second account works";
+        });
+
+        assertThrows(ResponseStatusException.class, () -> service.generate(firstOwner, "system", "prompt"));
+
+        assertEquals("open", breaker.status(AiProviderCircuitBreaker.accountKey(firstOwner, "anthropic")));
+        assertEquals("second account works", service.generate(secondOwner, "system", "prompt"));
+        assertEquals("closed", breaker.status(AiProviderCircuitBreaker.accountKey(secondOwner, "anthropic")));
+    }
+
+    @Test
     void transientFailuresFallbackOnlyToConfiguredKeysAndPreferGroqThenGemini() {
         UUID owner = UUID.randomUUID();
         UUID otherOwner = UUID.randomUUID();
@@ -69,7 +97,7 @@ class AiRuntimeFallbackTest {
 
         assertEquals(List.of("anthropic", "groq", "gemini"), attempted);
         verify(quota).reserve(owner);
-        verify(providers).configuredProviders(owner);
+        verify(providers, org.mockito.Mockito.times(3)).configuredProviders(owner);
         verify(providers, never()).configuredProviders(otherOwner);
         verify(providers).decrypt(active, owner);
         verify(providers).decrypt(groq, owner);
@@ -104,6 +132,31 @@ class AiRuntimeFallbackTest {
         verify(providers).configuredProviders(owner);
         verify(providers, never()).decrypt(org.mockito.ArgumentMatchers.argThat(candidate -> candidate.provider().equals("groq")), org.mockito.ArgumentMatchers.eq(owner));
         verify(providers, never()).decrypt(org.mockito.ArgumentMatchers.argThat(candidate -> candidate.provider().equals("gemini")), org.mockito.ArgumentMatchers.eq(owner));
+    }
+
+    @Test
+    void fallbackConsentRevokedDuringPrimaryRequestPreventsFallbackCredentialUse() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "active-ciphertext", true);
+        AiProviderService.StoredProvider consented = stored("groq", "groq-key-before-revocation", false, true);
+        AiProviderService.StoredProvider revoked = stored("groq", "groq-key-after-revocation", false, false);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.decrypt(active, owner)).thenReturn("test-key-active");
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, consented), List.of(active, revoked));
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            throw AiProviderErrors.sanitized(provider.id(), 503);
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        verify(providers, org.mockito.Mockito.times(2)).configuredProviders(owner);
+        verify(providers, never()).decrypt(consented, owner);
+        verify(providers, never()).decrypt(revoked, owner);
     }
 
     @Test
@@ -185,6 +238,36 @@ class AiRuntimeFallbackTest {
         AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
             attempted.add(provider.id());
             if (provider.id().equals("anthropic")) throw AiProviderErrors.anthropic(402, "credit balance too low");
+            return "fallback answer";
+        });
+
+        assertEquals("fallback answer", service.generate(owner, "system", "prompt"));
+
+        assertEquals(List.of("anthropic", "groq"), attempted);
+        verify(quota).reserve(owner);
+        verify(providers).decrypt(groq, owner);
+    }
+
+    @Test
+    void anthropicInvalidRequest400WithRecognizedCreditBillingFallsBackOnceToConsentedProvider() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "anthropic-ciphertext", true);
+        AiProviderService.StoredProvider groq = stored("groq", "groq-ciphertext", false, true);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, groq));
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.catalog("groq")).thenReturn(provider("groq"));
+        when(providers.decrypt(active, owner)).thenReturn("test-anthropic-key");
+        when(providers.decrypt(groq, owner)).thenReturn("test-groq-key");
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            if (provider.id().equals("anthropic")) {
+                throw AiProviderErrors.anthropic(400,
+                    "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Billing error: credit balance too low\"}}");
+            }
             return "fallback answer";
         });
 
@@ -314,10 +397,15 @@ class AiRuntimeFallbackTest {
 
     private static AiRuntimeService service(AiProviderService providers, AiRequestQuotaService quota,
                                             AiRuntimeService.ProviderInvoker invoker) {
+        return service(providers, quota, new AiProviderCircuitBreaker(20, Duration.ofSeconds(30)), invoker);
+    }
+
+    private static AiRuntimeService service(AiProviderService providers, AiRequestQuotaService quota,
+                                            AiProviderCircuitBreaker breaker, AiRuntimeService.ProviderInvoker invoker) {
         @SuppressWarnings("unchecked")
         ObjectProvider<ChatClient.Builder> clients = mock(ObjectProvider.class);
         return new AiRuntimeService(providers, RestClient.builder(), clients, "", quota,
-            new AiProviderCircuitBreaker(20, Duration.ofSeconds(30)), invoker);
+            breaker, invoker);
     }
 
     private static AiProviderService.StoredProvider stored(String id, String ciphertext, boolean active) {

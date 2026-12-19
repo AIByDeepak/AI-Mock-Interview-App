@@ -1,89 +1,158 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { Room, RoomEvent, Track } from "livekit-client";
 import styles from "./LiveKitVoiceSession.module.css";
-import { requestLiveKitJoinToken } from "./liveKitJoinToken.mjs";
+import { createLiveKitJoinAttemptController, disconnectLiveKitRoomSafely, liveKitConnectionControls, requestLiveKitJoinToken, requestLiveKitReadiness } from "./liveKitJoinToken.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 
 type Props = { accessToken: string; sessionId: string };
+type Readiness = { status: "checking" | "ready" | "not_configured" | "error" | "sign_in"; missingConfiguration: string[]; invalidConfiguration: string[]; message: string };
 
 export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
+  const [readiness, setReadiness] = useState<Readiness>({ status: "checking", missingConfiguration: [], invalidConfiguration: [], message: "" });
   const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [microphoneOn, setMicrophoneOn] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const connectionControls = liveKitConnectionControls({ connecting, connected, reconnecting, ready: readiness.status === "ready", accessToken, sessionId });
   const roomRef = useRef<Room | null>(null);
-  const joinAbortRef = useRef<AbortController | null>(null);
+  const joinAttempts = useRef(createLiveKitJoinAttemptController());
+  const readinessAttempt = useRef(0);
   const audioRef = useRef<HTMLDivElement>(null);
 
+  const checkReadiness = useCallback(async (signal?: AbortSignal) => {
+    const attempt = ++readinessAttempt.current;
+    if (!accessToken) {
+      setReadiness({ status: "sign_in", missingConfiguration: [], invalidConfiguration: [], message: "Sign in to check private voice room configuration." });
+      return;
+    }
+    setReadiness({ status: "checking", missingConfiguration: [], invalidConfiguration: [], message: "" });
+    try {
+      const result = await requestLiveKitReadiness({ apiBase: API_BASE, accessToken, signal });
+      if (attempt !== readinessAttempt.current || signal?.aborted) return;
+      setReadiness({
+        status: result.configured ? "ready" : "not_configured",
+        missingConfiguration: result.missingConfiguration,
+        invalidConfiguration: result.invalidConfiguration,
+        message: result.configured
+          ? "Server-side LiveKit settings are present. Room connectivity has not been tested."
+          : "Set the listed environment variable names in the backend service configuration. Values stay server-side; restart or redeploy the backend after configuring them.",
+      });
+    } catch (cause) {
+      if (attempt !== readinessAttempt.current || signal?.aborted) return;
+      setReadiness({ status: "error", missingConfiguration: [], invalidConfiguration: [], message: cause instanceof Error ? cause.message : "Could not check voice room configuration. Retry in a moment." });
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => { void checkReadiness(controller.signal); }, 0);
+    return () => { window.clearTimeout(timer); controller.abort(); readinessAttempt.current += 1; };
+  }, [checkReadiness]);
+
   async function joinRoom() {
-    if (connecting || connected) return;
+    if (connecting || connected || reconnecting || roomRef.current || readiness.status !== "ready") return;
     setConnecting(true);
     setError("");
     setNotice("");
     setNotice("Requesting a private room token for this saved interview…");
-    const joinAbort = new AbortController();
-    joinAbortRef.current = joinAbort;
+    const attempt = joinAttempts.current.begin();
     const room = new Room();
+    let connectionEstablished = false;
     roomRef.current = room;
     room.on(RoomEvent.ParticipantConnected, () => { if (roomRef.current === room) setRemoteCount(room.remoteParticipants.size); });
     room.on(RoomEvent.ParticipantDisconnected, () => { if (roomRef.current === room) setRemoteCount(room.remoteParticipants.size); });
     room.on(RoomEvent.TrackSubscribed, (track) => {
       if (roomRef.current === room && track.kind === Track.Kind.Audio && audioRef.current) {
-        const element = track.attach();
-        element.autoplay = true;
-        audioRef.current.appendChild(element);
+        try {
+          const element = track.attach();
+          element.autoplay = true;
+          audioRef.current.appendChild(element);
+        } catch {
+          setError("Remote audio could not be attached. Leave the room and retry the connection.");
+        }
       }
     });
-    room.on(RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((element) => element.remove()));
+    room.on(RoomEvent.TrackUnsubscribed, (track) => {
+      try { track.detach().forEach((element) => element.remove()); } catch { /* The track may already be detached during teardown. */ }
+    });
+    room.on(RoomEvent.Reconnecting, () => {
+      if (roomRef.current !== room) return;
+      setConnected(false);
+      setReconnecting(true);
+      setNotice("Connection interrupted. LiveKit is attempting to reconnect…");
+    });
+    room.on(RoomEvent.Reconnected, () => {
+      if (roomRef.current !== room) return;
+      setReconnecting(false);
+      setConnected(true);
+      setRemoteCount(room.remoteParticipants.size);
+      setNotice("Voice transport reconnected. The room connection still does not start an AI interviewer.");
+      setError("");
+    });
     room.on(RoomEvent.Disconnected, () => {
       if (roomRef.current !== room) return;
+      // A failed initial connect is finalized by the promise catch below, which can show a retryable error.
+      if (!connectionEstablished) return;
       roomRef.current = null;
       setConnected(false);
+      setConnecting(false);
+      setReconnecting(false);
       setMicrophoneOn(false);
       setRemoteCount(0);
       audioRef.current?.replaceChildren();
-      setNotice("Disconnected from the private voice room.");
+      setNotice("Voice room connection ended. Retry to join again.");
     });
 
     try {
-      const credentials = await requestLiveKitJoinToken({ apiBase: API_BASE, accessToken, sessionId, signal: joinAbort.signal });
-      if (roomRef.current !== room || joinAbort.signal.aborted) return;
+      const credentials = await requestLiveKitJoinToken({ apiBase: API_BASE, accessToken, sessionId, signal: attempt.signal });
+      if (roomRef.current !== room || !joinAttempts.current.isCurrent(attempt.id) || attempt.signal.aborted) return;
       await room.connect(credentials.serverUrl, credentials.participantToken);
-      if (roomRef.current !== room || joinAbort.signal.aborted) {
-        await room.disconnect();
+      if (roomRef.current !== room || !joinAttempts.current.isCurrent(attempt.id) || attempt.signal.aborted) {
+        await disconnectLiveKitRoomSafely(room);
         return;
       }
+      connectionEstablished = true;
       setConnected(true);
+      setReconnecting(false);
       setRemoteCount(room.remoteParticipants.size);
       setNotice(room.remoteParticipants.size > 0
         ? "Transport connected. A remote participant is present; joining this room does not start the AI interviewer."
         : "Transport connected. Waiting for an interviewer participant. Joining this room does not start the AI interviewer.");
     } catch (cause) {
-      await room.disconnect();
-      if (roomRef.current !== room) return;
+      if (roomRef.current !== room || !joinAttempts.current.isCurrent(attempt.id)) {
+        await disconnectLiveKitRoomSafely(room);
+        return;
+      }
       roomRef.current = null;
-      setError(cause instanceof Error ? cause.message : "Could not connect to the private voice room.");
+      await disconnectLiveKitRoomSafely(room);
+      const message = cause instanceof Error ? cause.message : "";
+      setError(message.includes("LIVEKIT_URL") || message.includes("Sign in") || message.includes("not found")
+        ? message
+        : "Could not connect to the private voice room. Check the network and LiveKit service, then retry.");
       setNotice("");
     } finally {
-      if (joinAbortRef.current === joinAbort) joinAbortRef.current = null;
-      if (roomRef.current === room) setConnecting(false);
+      if (joinAttempts.current.finish(attempt.id)) setConnecting(false);
     }
   }
 
   async function cancelJoiningRoom() {
     const room = roomRef.current;
-    const controller = joinAbortRef.current;
-    joinAbortRef.current = null;
-    controller?.abort();
+    joinAttempts.current.cancel();
     roomRef.current = null;
-    if (room) await room.disconnect();
+    await disconnectLiveKitRoomSafely(room);
     setConnecting(false);
+    setConnected(false);
+    setReconnecting(false);
+    setMicrophoneOn(false);
+    setRemoteCount(0);
+    audioRef.current?.replaceChildren();
     setError("");
     setNotice("Voice room connection canceled.");
   }
@@ -91,10 +160,11 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
   async function leaveRoom() {
     const room = roomRef.current;
     roomRef.current = null;
-    joinAbortRef.current?.abort();
-    joinAbortRef.current = null;
-    if (room) await room.disconnect();
+    joinAttempts.current.cancel();
+    await disconnectLiveKitRoomSafely(room);
     setConnected(false);
+    setConnecting(false);
+    setReconnecting(false);
     setMicrophoneOn(false);
     setRemoteCount(0);
     setNotice("You left the private voice room.");
@@ -114,24 +184,48 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
     }
   }
 
-  useEffect(() => () => {
-    joinAbortRef.current?.abort();
-    joinAbortRef.current = null;
-    const room = roomRef.current;
-    roomRef.current = null;
-    if (room) void room.disconnect();
-  }, [sessionId]);
+  useEffect(() => {
+    let active = true;
+    const resetTimer = window.setTimeout(() => {
+      if (!active) return;
+      setConnecting(false);
+      setConnected(false);
+      setReconnecting(false);
+      setMicrophoneOn(false);
+      setRemoteCount(0);
+      setNotice("");
+      setError("");
+    }, 0);
+    const attempts = joinAttempts.current;
+    const audioContainer = audioRef.current;
+    return () => {
+      active = false;
+      window.clearTimeout(resetTimer);
+      attempts.cancel();
+      const room = roomRef.current;
+      roomRef.current = null;
+      audioContainer?.replaceChildren();
+      void disconnectLiveKitRoomSafely(room);
+    };
+  }, [accessToken, sessionId]);
 
   return <section className={styles.panel} aria-labelledby="livekit-voice-heading">
     <div className={styles.heading}>
       <div><span className={styles.eyebrow}>PRIVATE LIVE VOICE</span><h2 id="livekit-voice-heading">Voice room</h2></div>
-      <span className={connected ? styles.connected : styles.disconnected} aria-live="polite">{connected ? "Connected" : connecting ? "Connecting" : "Not connected"}</span>
+      <span className={connected ? styles.connected : styles.disconnected} aria-live="polite">{connected ? "Connected" : reconnecting ? "Reconnecting" : connecting ? "Connecting" : "Not connected"}</span>
     </div>
     <p className={styles.description}>This joins the private LiveKit transport room for a saved interview. It does not start an AI interviewer; you will see a waiting state until a remote participant joins. The interview page owns the local camera preview.</p>
+    <div className={styles.readiness} role="status" aria-live="polite">
+      <strong>{readiness.status === "checking" ? "Checking LiveKit configuration…" : readiness.status === "ready" ? "LiveKit configuration ready" : readiness.status === "not_configured" ? "LiveKit is not configured" : readiness.status === "sign_in" ? "Sign-in required" : "LiveKit status unavailable"}</strong>
+      {readiness.message && <p>{readiness.message}</p>}
+      {(readiness.missingConfiguration.length > 0 || readiness.invalidConfiguration.length > 0) && <p>Missing: {readiness.missingConfiguration.join(", ") || "none"}. Invalid: {readiness.invalidConfiguration.join(", ") || "none"}.</p>}
+      <button type="button" className={styles.statusRetry} onClick={() => void checkReadiness()} disabled={!accessToken || readiness.status === "checking"}>{readiness.status === "checking" ? "Checking…" : "Retry status check"}</button>
+    </div>
     <div className={styles.controls}>
       {!connected ? <>
-        <button type="button" className={styles.primary} onClick={() => void joinRoom()} disabled={connecting || !accessToken || !sessionId} aria-busy={connecting}><Phone size={15}/>{connecting ? "Preparing voice room…" : "Join voice room"}</button>
-        {connecting && <button type="button" className={styles.secondary} onClick={() => void cancelJoiningRoom()}>Cancel connection</button>}
+        <button type="button" className={styles.primary} onClick={() => void joinRoom()} disabled={connectionControls.joinDisabled} aria-busy={connecting || reconnecting}><Phone size={15}/>{connectionControls.joinLabel}</button>
+        {connectionControls.showCancel && <button type="button" className={styles.secondary} onClick={() => void cancelJoiningRoom()}>Cancel connection</button>}
+        {connectionControls.showLeave && <button type="button" className={styles.danger} onClick={() => void leaveRoom()}><PhoneOff size={15}/>Leave room</button>}
       </> : <>
         <button type="button" className={styles.secondary} onClick={() => void toggleMicrophone()} aria-pressed={microphoneOn}><span className="sr-only">{microphoneOn ? "Mute microphone" : "Enable microphone"}</span>{microphoneOn ? <Mic size={15}/> : <MicOff size={15}/>} {microphoneOn ? "Mute mic" : "Enable mic"}</button>
         <span className={styles.cameraNote} role="note">Camera is controlled by the interview preview to avoid opening a second webcam stream.</span>
@@ -142,7 +236,7 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
     {!sessionId && <p className={styles.hint} role="status">Start a saved interview session before joining a voice room.</p>}
     {connected && remoteCount === 0 && <p className={styles.waiting} role="status">Waiting for an interviewer participant. Room transport is connected, but no AI interview starts from this connection alone.</p>}
     {connected && remoteCount > 0 && <p className={styles.status} role="status">Remote participant connected ({remoteCount}).</p>}
-    {notice && !connected && <p className={styles.status} role="status">{notice}</p>}
+    {(notice || reconnecting) && !connected && <p className={styles.status} role="status">{notice}</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     <div ref={audioRef} className={styles.remoteAudio} aria-label="Remote interviewer audio" />
   </section>;

@@ -41,6 +41,28 @@ class DesignBoardServiceTest {
     }
 
     @Test
+    void acceptsHldInfrastructureAndLldUmlSequenceComponents() throws Exception {
+        UUID owner = UUID.randomUUID();
+        JsonNode board = mapper.readTree("""
+            {"nodes":[
+              {"id":"lb","kind":"load-balancer","title":"Load balancer","detail":"Distribute traffic","x":10,"y":20},
+              {"id":"gateway","kind":"api-gateway","title":"API gateway","detail":"Route and authorize","x":240,"y":20},
+              {"id":"cache","kind":"cache","title":"Cache","detail":"Low latency","x":470,"y":20},
+              {"id":"cdn","kind":"cdn","title":"CDN","detail":"Edge delivery","x":700,"y":20},
+              {"id":"store","kind":"object-storage","title":"Object storage","detail":"File blobs","x":930,"y":20},
+              {"id":"k8s","kind":"kubernetes","title":"Kubernetes","detail":"Container orchestration","x":10,"y":140},
+              {"id":"contract","kind":"interface","title":"InterviewStore","detail":"Repository contract","x":240,"y":140},
+              {"id":"actor","kind":"participant","title":"Candidate","detail":"Sequence participant","x":470,"y":140}
+            ],"edges":[{"id":"e1","from":"actor","to":"contract","label":"1. submitAnswer()"}]}
+            """);
+
+        service.save(owner, "LLD", board);
+
+        verify(jdbc).update(eq("INSERT INTO user_design_board(owner_id,board_mode,board_json,updated_at) VALUES (?,?,?::jsonb,now()) ON CONFLICT(owner_id,board_mode) DO UPDATE SET board_json=EXCLUDED.board_json,updated_at=now()"),
+            eq(owner), eq("LLD"), any(String.class));
+    }
+
+    @Test
     void rejectsInvalidKindsCoordinatesAndCrossBoardEdges() throws Exception {
         assertThrows(ResponseStatusException.class, () -> service.save(UUID.randomUUID(), "HLD",
             mapper.readTree("{\"nodes\":[{\"id\":\"x\",\"kind\":\"script\",\"title\":\"X\",\"detail\":\"D\",\"x\":1,\"y\":2}],\"edges\":[]}")));

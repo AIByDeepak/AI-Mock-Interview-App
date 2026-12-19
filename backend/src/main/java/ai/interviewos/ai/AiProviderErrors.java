@@ -32,9 +32,17 @@ final class AiProviderErrors {
         Matcher matcher = ERROR_TYPE.matcher(responseBody == null ? "" : responseBody);
         String errorType = matcher.find() ? matcher.group(1).toLowerCase(Locale.ROOT) : "unknown";
         String reason;
-        boolean billingFailure = body.contains("credit balance") || body.contains("insufficient credits") || body.contains("billing");
-        boolean fallbackAllowed = (billingFailure && upstreamStatus == 402)
-            || (!billingFailure && (upstreamStatus == 429 || upstreamStatus >= 500));
+        boolean billingFailure = errorType.equals("billing_error")
+            || body.contains("insufficient credits")
+            || body.contains("credit balance")
+            || body.contains("insufficient_quota")
+            || (body.contains("billing") && body.contains("credit"));
+        boolean modelOrAuthFailure = upstreamStatus == 401 || upstreamStatus == 403 || upstreamStatus == 404
+            || body.contains("authentication") || body.contains("unauthorized") || body.contains("api key")
+            || body.contains("model not found") || body.contains("unknown model") || body.contains("invalid model");
+        boolean fallbackAllowed = !modelOrAuthFailure
+            && ((billingFailure && (upstreamStatus == 400 || upstreamStatus == 402))
+                || (!billingFailure && (upstreamStatus == 429 || upstreamStatus >= 500)));
         if (billingFailure) {
             reason = "Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry.";
         } else if (upstreamStatus == 401) {

@@ -30,9 +30,14 @@ public class Judge0Client {
 
     public RunResult execute(String baseUrl, String apiKey, int languageId, String compilerOptions, String sourceBase64,
                              String stdinBase64, int cpuSeconds, int wallSeconds) throws Exception {
+        if (cpuSeconds < 1 || cpuSeconds > CodingExecutionService.CPU_TIME_LIMIT_SECONDS
+            || wallSeconds < cpuSeconds || wallSeconds > CodingExecutionService.WALL_TIME_LIMIT_SECONDS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Remote execution time limits are outside the allowed range");
+        }
         String url = baseUrl.replaceAll("/+$", "") + "/submissions?base64_encoded=true&wait=true";
         String body = mapper.writeValueAsString(new Submission(languageId, sourceBase64, stdinBase64,
-            cpuSeconds, wallSeconds, 128000, compilerOptions));
+            cpuSeconds, wallSeconds, CodingExecutionService.MEMORY_LIMIT_KB, CodingExecutionService.STACK_LIMIT_KB,
+            CodingExecutionService.MAX_PROCESSES, CodingExecutionService.MAX_FILE_SIZE_KB, false, compilerOptions));
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(wallSeconds + 3L))
             .header("Content-Type", "application/json")
@@ -75,7 +80,8 @@ public class Judge0Client {
     }
 
     private record Submission(int language_id, String source_code, String stdin,
-                              int cpu_time_limit, int wall_time_limit, int memory_limit,
+                              int cpu_time_limit, int wall_time_limit, int memory_limit, int stack_limit,
+                              int max_processes, int max_file_size, boolean enable_network,
                               String compiler_options) {}
 
     public record RunResult(String stdout, String stderr, String compileOutput, String status,

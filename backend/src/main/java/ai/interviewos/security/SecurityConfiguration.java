@@ -64,8 +64,8 @@ public class SecurityConfiguration {
                             @Value("${spring.profiles.active:}") String activeProfiles) {
         byte[] secret;
         if (configuredSecret == null || configuredSecret.isBlank()) {
-            if (Arrays.stream(activeProfiles.split(",")).map(String::trim).anyMatch("prod"::equals))
-                throw new IllegalStateException("JWT_SECRET_BASE64 must be configured when the prod profile is active");
+            if (isProductionProfile(activeProfiles))
+                throw new IllegalStateException("JWT_SECRET_BASE64 must be configured when a production profile is active");
             // Local development only. Set JWT_SECRET_BASE64 to a persistent random 32+ byte key in deployment.
             secret = new byte[32];
             new SecureRandom().nextBytes(secret);
@@ -99,16 +99,38 @@ public class SecurityConfiguration {
 
     @Bean
     CorsConfigurationSource corsConfigurationSource(
-        @Value("${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}") String allowedOrigins) {
+        @Value("${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}") String allowedOrigins,
+        @Value("${spring.profiles.active:}") String activeProfiles) {
+        List<String> origins = Arrays.stream(allowedOrigins.split(","))
+            .map(String::trim).filter(origin -> !origin.isEmpty()).toList();
+        if (isProductionProfile(activeProfiles) && (origins.isEmpty() || origins.stream().anyMatch(origin -> !isSecureCorsOrigin(origin)))) {
+            throw new IllegalStateException("CORS_ALLOWED_ORIGINS must contain explicit HTTPS origins when a production profile is active");
+        }
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(Arrays.stream(allowedOrigins.split(","))
-            .map(String::trim).filter(origin -> !origin.isEmpty()).toList());
+        config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setExposedHeaders(List.of("Authorization"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
         return source;
+    }
+
+    private static boolean isProductionProfile(String activeProfiles) {
+        return activeProfiles != null && Arrays.stream(activeProfiles.split(","))
+            .map(String::trim)
+            .anyMatch(profile -> profile.equalsIgnoreCase("prod") || profile.equalsIgnoreCase("production"));
+    }
+
+    private static boolean isSecureCorsOrigin(String origin) {
+        try {
+            java.net.URI uri = java.net.URI.create(origin);
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && !uri.getHost().isBlank()
+                && uri.getUserInfo() == null && (uri.getRawPath() == null || uri.getRawPath().isEmpty())
+                && uri.getQuery() == null && uri.getFragment() == null;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     @Bean
@@ -132,10 +154,13 @@ public class SecurityConfiguration {
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health", "/api/modes", "/api/skills", "/actuator/health", "/actuator/health/**").permitAll()
-                .requestMatchers("/actuator/prometheus", "/actuator/metrics", "/actuator/info").hasAuthority("ROLE_ADMIN")
+                .requestMatchers("/actuator/prometheus", "/actuator/prometheus/**", "/actuator/metrics", "/actuator/metrics/**", "/actuator/info", "/actuator/info/**")
+                    .hasAuthority("ROLE_ADMIN")
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/skills/**").permitAll()
                 .requestMatchers("/api/ai/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
+                .requestMatchers("/api/voice/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
+                .requestMatchers("/api/knowledge/documents/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/sessions", "/api/sessions/**", "/api/interview/**", "/api/resume/**", "/api/job-description/**", "/api/insights/**", "/api/skills/*/execute")
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")

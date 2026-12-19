@@ -1,13 +1,13 @@
 package ai.interviewos.ai;
 
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
+import java.net.http.HttpClient;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestClientCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 
 @Configuration
 public class AiProviderResilienceConfiguration {
@@ -23,18 +23,21 @@ public class AiProviderResilienceConfiguration {
         };
     }
 
-    static final class ProviderTimeoutRequestFactory extends SimpleClientHttpRequestFactory {
+    static final class ProviderTimeoutRequestFactory extends JdkClientHttpRequestFactory {
         private final Duration connectTimeout;
         private final Duration readTimeout;
 
         ProviderTimeoutRequestFactory(Duration connectTimeout, Duration readTimeout) {
+            super(HttpClient.newBuilder().connectTimeout(connectTimeout).build());
             this.connectTimeout = connectTimeout;
             this.readTimeout = readTimeout;
-            setConnectTimeout(Math.toIntExact(connectTimeout.toMillis()));
-            setReadTimeout(Math.toIntExact(readTimeout.toMillis()));
+            // JDK HttpClient maps this to HttpRequest.Builder.timeout, bounding the complete
+            // request/response exchange in addition to the connection establishment timeout.
+            setReadTimeout(readTimeout);
         }
 
         Duration connectTimeout() { return connectTimeout; }
         Duration readTimeout() { return readTimeout; }
+        Duration requestTimeout() { return readTimeout; }
     }
 }

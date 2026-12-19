@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
+import ai.interviewos.ai.AiProviderCircuitBreaker;
 import ai.interviewos.ai.AiRequestQuotaService;
 import ai.interviewos.ai.AiRuntimeService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,8 +25,10 @@ public class AiProviderController {
     private final AiProviderService providers;
     private final AiRequestQuotaService quota;
     private final AiRuntimeService runtime;
-    public AiProviderController(AiProviderService providers, AiRequestQuotaService quota, AiRuntimeService runtime) {
-        this.providers = providers; this.quota = quota; this.runtime = runtime;
+    private final AiProviderCircuitBreaker circuitBreaker;
+    public AiProviderController(AiProviderService providers, AiRequestQuotaService quota, AiRuntimeService runtime,
+                               AiProviderCircuitBreaker circuitBreaker) {
+        this.providers = providers; this.quota = quota; this.runtime = runtime; this.circuitBreaker = circuitBreaker;
     }
 
     public record CredentialInput(String apiKey, String model) {}
@@ -35,7 +38,14 @@ public class AiProviderController {
     public record QuotaLimitInput(int dailyLimit) {}
 
     @GetMapping("/status")
-    public Map<String,Object> status(@AuthenticationPrincipal Jwt jwt) { return providers.status(owner(jwt)); }
+    public Map<String,Object> status(@AuthenticationPrincipal Jwt jwt) {
+        UUID ownerId = owner(jwt);
+        Map<String,Object> result = new java.util.HashMap<>(providers.status(ownerId));
+        Object provider = result.get("id");
+        if (provider == null) provider = result.get("provider");
+        if (provider != null) result.put("circuitState", safeCircuitStatus(ownerId, provider.toString()));
+        return Map.copyOf(result);
+    }
 
     @GetMapping("/usage")
     public Map<String,Integer> usage(@AuthenticationPrincipal Jwt jwt) { return quota.usage(owner(jwt)); }
@@ -46,7 +56,14 @@ public class AiProviderController {
     }
 
     @GetMapping("/providers")
-    public List<Map<String,Object>> list(@AuthenticationPrincipal Jwt jwt) { return providers.list(owner(jwt)); }
+    public List<Map<String,Object>> list(@AuthenticationPrincipal Jwt jwt) {
+        UUID ownerId = owner(jwt);
+        return providers.list(ownerId).stream().map(provider -> {
+            java.util.HashMap<String,Object> status = new java.util.HashMap<>(provider);
+            status.put("circuitState", safeCircuitStatus(ownerId, String.valueOf(provider.get("id"))));
+            return Map.copyOf(status);
+        }).toList();
+    }
 
     @PostMapping("/providers/{provider}")
     public Map<String,Object> save(@PathVariable String provider, @RequestBody CredentialInput input, @AuthenticationPrincipal Jwt jwt) {
@@ -69,8 +86,26 @@ public class AiProviderController {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                 "Activate this provider before running its inference test");
         }
-        String testedProvider = runtime.testPrimaryProvider(UUID.fromString(ownerId));
-        return Map.of("inferenceSucceeded", true, "provider", testedProvider);
+        UUID owner = UUID.fromString(ownerId);
+        String testedProvider;
+        try {
+            testedProvider = runtime.testPrimaryProvider(owner);
+        } catch (AiRequestQuotaService.LimitExceededException quotaExceeded) {
+            // The quota guard runs before the provider request. Preserve any previous test result
+            // because no new inference attempt occurred.
+            throw quotaExceeded;
+        } catch (org.springframework.web.server.ResponseStatusException failure) {
+            providers.recordInferenceStatus(owner, active.provider(), active.model(), inferenceFailureState(failure));
+            throw failure;
+        }
+        var confirmedActive = providers.activeProvider(owner);
+        if (!provider.equalsIgnoreCase(testedProvider) || confirmedActive == null
+            || !confirmedActive.provider().equalsIgnoreCase(testedProvider) || !confirmedActive.model().equals(active.model())) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                "The active provider or model changed during the inference check; run the check again");
+        }
+        providers.recordInferenceStatus(owner, testedProvider, confirmedActive.model(), "verified");
+        return Map.of("inferenceSucceeded", true, "provider", testedProvider, "state", "verified");
     }
 
     @PutMapping("/providers/{provider}/model")
@@ -98,4 +133,16 @@ public class AiProviderController {
     }
 
     private static UUID owner(Jwt jwt) { return UUID.fromString(jwt.getSubject()); }
+
+    static String inferenceFailureState(org.springframework.web.server.ResponseStatusException failure) {
+        if (failure.getStatusCode().value() == 429) return "rate_limited";
+        String reason = failure.getReason() == null ? "" : failure.getReason().toLowerCase(java.util.Locale.ROOT);
+        if (reason.contains("billing is unavailable") || reason.contains("insufficient credits") || reason.contains("credit balance")) return "billing_blocked";
+        return "unavailable";
+    }
+
+    private String safeCircuitStatus(UUID ownerId, String provider) {
+        String status = circuitBreaker.status(ai.interviewos.ai.AiProviderCircuitBreaker.accountKey(ownerId, provider));
+        return status == null ? "closed" : status;
+    }
 }

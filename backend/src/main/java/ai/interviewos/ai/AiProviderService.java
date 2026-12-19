@@ -14,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -41,7 +42,7 @@ public class AiProviderService {
         new Provider("gemini", "Google Gemini", "https://generativelanguage.googleapis.com", "/v1beta/models", "https://generativelanguage.googleapis.com/v1beta/openai", "/chat/completions", "gemini-2.0-flash", "gemini"),
         new Provider("groq", "Groq", "https://api.groq.com/openai", "/v1/models", "https://api.groq.com/openai", "/v1/chat/completions", "llama-3.3-70b-versatile", "openai"),
         new Provider("openrouter", "OpenRouter", "https://openrouter.ai/api", "/v1/models", "https://openrouter.ai/api", "/v1/chat/completions", "openai/gpt-4o-mini", "openai"),
-        new Provider("anthropic", "Anthropic Claude", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-haiku-5-5", "anthropic"),
+        new Provider("anthropic", "Anthropic Claude", "https://api.anthropic.com", "/v1/models", "https://api.anthropic.com", "/v1/messages", "claude-haiku-4-5-20251001", "anthropic"),
         new Provider("deepseek", "DeepSeek", "https://api.deepseek.com", "/v1/models", "https://api.deepseek.com", "/v1/chat/completions", "deepseek-chat", "openai"),
         new Provider("mistral", "Mistral", "https://api.mistral.ai", "/v1/models", "https://api.mistral.ai", "/v1/chat/completions", "mistral-small-latest", "openai")
     );
@@ -57,12 +58,52 @@ public class AiProviderService {
                 }
                 return values;
             }, ownerId);
+        Map<String, InferenceStatus> inference = jdbc.query(
+            "SELECT p.provider,s.inference_state,s.tested_model,COALESCE(to_char(s.tested_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),'') AS tested_at "
+                + "FROM user_ai_provider p LEFT JOIN user_ai_provider_inference_status s "
+                + "ON s.owner_id=p.owner_id AND s.provider=p.provider WHERE p.owner_id=?",
+            rs -> {
+                Map<String, InferenceStatus> values = new java.util.HashMap<>();
+                while (rs.next()) values.put(rs.getString("provider"), new InferenceStatus(
+                    rs.getString("inference_state"), rs.getString("tested_model"), rs.getString("tested_at")));
+                return values;
+            }, ownerId);
         return CATALOG.stream().map(p -> {
             StoredProvider row = configured.get(p.id());
-            return Map.<String,Object>of("id", p.id(), "name", p.name(), "model", row == null ? p.defaultModel() : row.model(),
-                "configured", row != null, "active", row != null && row.active(), "family", p.family(),
-                "allowFallback", row != null && row.allowFallback());
+            InferenceStatus lastInference = inference.get(p.id());
+            String inferenceState = lastInference == null || lastInference.state() == null ? "untested" : lastInference.state();
+            String testedModel = lastInference == null || lastInference.model() == null ? "" : lastInference.model();
+            String testedAt = lastInference == null || lastInference.testedAt() == null ? "" : lastInference.testedAt();
+            String selectedModel = row == null ? p.defaultModel() : row.model();
+            return Map.<String,Object>ofEntries(
+                Map.entry("id", p.id()), Map.entry("name", p.name()), Map.entry("model", selectedModel),
+                Map.entry("configured", row != null), Map.entry("active", row != null && row.active()), Map.entry("family", p.family()),
+                Map.entry("credentialState", row == null ? "missing" : "saved"),
+                Map.entry("selectionState", row == null ? "inactive" : row.active() ? "active" : "inactive"),
+                Map.entry("inferenceState", inferenceState), Map.entry("inferenceVerified", inferenceState.equals("verified") && testedModel.equals(selectedModel)),
+                Map.entry("inferenceTestedModel", testedModel), Map.entry("inferenceTestedAt", testedAt),
+                Map.entry("allowFallback", row != null && row.allowFallback()));
         }).toList();
+    }
+
+    private record InferenceStatus(String state, String model, String testedAt) {}
+
+    public void recordInferenceStatus(UUID ownerId, String providerId, String model, String state) {
+        catalog(providerId);
+        if (!List.of("verified", "unavailable", "rate_limited", "billing_blocked").contains(state)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported inference status");
+        }
+        jdbc.update("INSERT INTO user_ai_provider_inference_status(owner_id,provider,inference_state,tested_model,tested_at) "
+                + "SELECT owner_id,provider,?,?,now() FROM user_ai_provider WHERE owner_id=? AND provider=? "
+                + "ON CONFLICT(owner_id,provider) DO UPDATE SET inference_state=EXCLUDED.inference_state,"
+                + "tested_model=EXCLUDED.tested_model,tested_at=EXCLUDED.tested_at",
+            state, model, ownerId, providerId.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    public void clearInferenceStatus(UUID ownerId, String providerId) {
+        catalog(providerId);
+        jdbc.update("DELETE FROM user_ai_provider_inference_status WHERE owner_id=? AND provider=?",
+            ownerId, providerId.toLowerCase(java.util.Locale.ROOT));
     }
 
     public void save(UUID ownerId, String providerId, String apiKey, String model) {
@@ -81,16 +122,24 @@ public class AiProviderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected model is not available for this credential; choose a model returned by discovery");
         }
         String encrypted = cipher.encrypt(ownerId, provider.id(), apiKey.trim());
+        // Invalidate earlier verification before changing the credential so a partial write cannot
+        // leave a stale "verified" badge attached to a rotated key.
+        jdbc.update("DELETE FROM user_ai_provider_inference_status WHERE owner_id=? AND provider=?", ownerId, provider.id());
         jdbc.update("INSERT INTO user_ai_provider(owner_id,provider,encrypted_api_key,model,active) VALUES (?,?,?,?,FALSE) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted_api_key=EXCLUDED.encrypted_api_key,model=EXCLUDED.model,updated_at=now()",
             ownerId, provider.id(), encrypted, selectedModel);
     }
 
+    @Transactional
     public void activate(UUID ownerId, String providerId, boolean active) {
-        catalog(providerId);
-        int found = jdbc.queryForObject("SELECT COUNT(*) FROM user_ai_provider WHERE owner_id=? AND provider=?", Integer.class, ownerId, providerId);
+        Provider provider = catalog(providerId);
+        // Serialize switches for one account before changing the active row. The partial unique
+        // index is a final invariant guard, but without this lock concurrent tabs can race the
+        // deactivate/activate statements and one request can fail with a uniqueness violation.
+        jdbc.queryForList("SELECT id FROM app_user WHERE id=? FOR UPDATE", UUID.class, ownerId);
+        int found = jdbc.queryForObject("SELECT COUNT(*) FROM user_ai_provider WHERE owner_id=? AND provider=?", Integer.class, ownerId, provider.id());
         if (found == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before activating it");
         if (active) jdbc.update("UPDATE user_ai_provider SET active=FALSE,updated_at=now() WHERE owner_id=?", ownerId);
-        jdbc.update("UPDATE user_ai_provider SET active=?,updated_at=now() WHERE owner_id=? AND provider=?", active, ownerId, providerId);
+        jdbc.update("UPDATE user_ai_provider SET active=?,updated_at=now() WHERE owner_id=? AND provider=?", active, ownerId, provider.id());
     }
 
     public void setFallbackAllowed(UUID ownerId, String providerId, boolean allowed) {
@@ -104,13 +153,13 @@ public class AiProviderService {
     }
 
     public void delete(UUID ownerId, String providerId) {
-        catalog(providerId);
-        jdbc.update("DELETE FROM user_ai_provider WHERE owner_id=? AND provider=?", ownerId, providerId);
+        Provider provider = catalog(providerId);
+        jdbc.update("DELETE FROM user_ai_provider WHERE owner_id=? AND provider=?", ownerId, provider.id());
     }
 
     public List<String> discoverModels(UUID ownerId, String providerId) {
         Provider provider = catalog(providerId);
-        String apiKey = getApiKey(ownerId, providerId);
+        String apiKey = getApiKey(ownerId, provider.id());
         if (apiKey == null || apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before testing its connection");
         return discoverModels(provider, apiKey);
     }
@@ -178,8 +227,8 @@ public class AiProviderService {
     }
 
     public Map<String, Object> status(UUID ownerId) {
-        StoredProvider provider = activeProvider(ownerId);
-        return provider == null ? Map.of("configured", false) : Map.of("configured", true, "provider", provider.provider(), "model", provider.model());
+        return list(ownerId).stream().filter(provider -> Boolean.TRUE.equals(provider.get("active"))).findFirst()
+            .orElseGet(() -> Map.of("configured", false, "credentialState", "missing", "selectionState", "inactive", "inferenceState", "untested"));
     }
 
     public void selectModel(UUID ownerId, String providerId, String model) {
@@ -187,13 +236,13 @@ public class AiProviderService {
         if (model == null || model.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a valid model");
         String selectedModel = model.trim();
         validateModel(selectedModel);
-        String apiKey = getApiKey(ownerId, providerId);
+        String apiKey = getApiKey(ownerId, provider.id());
         if (apiKey == null || apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
         List<String> availableModels = discoverModels(provider, apiKey);
         if (!availableModels.contains(selectedModel)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected model is not available for this credential; choose a model returned by discovery");
         }
-        int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", selectedModel, ownerId, providerId);
+        int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", selectedModel, ownerId, provider.id());
         if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
     }
 
@@ -219,8 +268,9 @@ public class AiProviderService {
     }
 
     private String getApiKey(UUID ownerId, String providerId) {
+        String canonicalProviderId = catalog(providerId).id();
         return jdbc.query("SELECT encrypted_api_key FROM user_ai_provider WHERE owner_id=? AND provider=?",
-            rs -> rs.next() ? cipher.decrypt(ownerId, providerId, rs.getString(1)) : null, ownerId, providerId);
+            rs -> rs.next() ? cipher.decrypt(ownerId, canonicalProviderId, rs.getString(1)) : null, ownerId, canonicalProviderId);
     }
 
     private static List<String> values(JsonNode root, String arrayName, String valueName) {

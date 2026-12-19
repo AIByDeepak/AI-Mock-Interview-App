@@ -6,7 +6,7 @@ const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 
 test("analytics derives only saved interview counts and last-seven-day activity", () => {
   const summary = summarizeSavedSessions([
-    { mode: "DSA & Coding", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z" },
+    { mode: "DSA & Coding", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", duration_seconds: 900 },
     { mode: "DSA & Coding", status: "IN_PROGRESS", created_at: "2026-12-18T09:00:00.000Z" },
     { mode: "Behavioral", status: "ABANDONED", created_at: "2026-12-01T10:00:00.000Z" },
   ], NOW);
@@ -14,6 +14,9 @@ test("analytics derives only saved interview counts and last-seven-day activity"
     total: 3,
     completed: 1,
     inProgress: 1,
+    totalPracticeSeconds: 900,
+    sessionsWithDuration: 1,
+    historyMayBeTruncated: false,
     modesPracticed: 2,
     recentSevenDays: 2,
     modeBreakdown: [{ mode: "DSA & Coding", count: 2 }, { mode: "Behavioral", count: 1 }],
@@ -25,6 +28,37 @@ test("analytics ignores malformed history and never invents scores or durations"
   assert.equal(summary.total, 0);
   assert.equal(summary.completed, 0);
   assert.equal(summary.recentSevenDays, 0);
+  assert.equal(summary.totalPracticeSeconds, 0);
+  assert.equal(summary.sessionsWithDuration, 0);
   assert.equal("score" in summary, false);
-  assert.equal("duration" in summary, false);
+  assert.equal("averageScore" in summary, false);
+});
+
+test("analytics excludes future-dated sessions from totals as well as recent activity", () => {
+  const summary = summarizeSavedSessions([
+    { mode: "DSA", status: "COMPLETED", created_at: "2026-12-18T09:00:00.000Z", duration_seconds: 60 },
+    { mode: "Future record", status: "COMPLETED", created_at: "2026-12-18T10:00:01.000Z", duration_seconds: 900 },
+  ], NOW);
+  assert.equal(summary.total, 1);
+  assert.equal(summary.completed, 1);
+  assert.equal(summary.totalPracticeSeconds, 60);
+  assert.deepEqual(summary.modeBreakdown, [{ mode: "DSA", count: 1 }]);
+});
+
+test("duration analytics includes only bounded completed sessions with server durations", () => {
+  const summary = summarizeSavedSessions([
+    { mode: "DSA", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", duration_seconds: 120 },
+    { mode: "Java", status: "IN_PROGRESS", created_at: "2026-12-17T10:00:00.000Z", duration_seconds: 300 },
+    { mode: "HLD", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", duration_seconds: 999_999 },
+  ], NOW);
+  assert.equal(summary.totalPracticeSeconds, 120);
+  assert.equal(summary.sessionsWithDuration, 1);
+});
+
+test("analytics flags totals when the API history reaches its 100-session response cap", () => {
+  const record = (index) => ({ mode: "DSA", status: "COMPLETED", created_at: new Date(NOW - index * 60_000).toISOString() });
+  assert.equal(summarizeSavedSessions(Array.from({ length: 99 }, (_, index) => record(index)), NOW).historyMayBeTruncated, false);
+  const capped = summarizeSavedSessions(Array.from({ length: 100 }, (_, index) => record(index)), NOW);
+  assert.equal(capped.total, 100);
+  assert.equal(capped.historyMayBeTruncated, true);
 });

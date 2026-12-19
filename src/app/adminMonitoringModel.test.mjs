@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatMonitoringValue, monitoringError, readAdminSummary, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { createMonitoringRequestGate, formatMonitoringValue, monitoringError, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 
 test("exposes only the small approved metric set from the actuator catalog", () => {
   assert.deepEqual(supportedMetricNames(["jvm.memory.used", "user.email", "system.cpu.usage", "custom.secret", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]), ["jvm.memory.used", "system.cpu.usage", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]);
@@ -16,8 +16,30 @@ test("renders unavailable empty measurements without inventing values", () => {
 
 test("gives clear access denied and service error states", () => {
   assert.match(monitoringError(403, "metrics"), /Administrator access is required/);
+  assert.match(monitoringError(403, "summary"), /Administrator access is required/);
+  assert.match(monitoringError(401, "summary"), /Sign in/);
   assert.equal(monitoringError(503, "health"), "Could not read platform health.");
   assert.equal(monitoringError(500, "metrics"), "Could not load platform metrics.");
+  assert.equal(monitoringError(503, "summary"), "Could not load aggregate administrator summary.");
+});
+
+test("normalizes known health states and refuses malformed endpoint values", () => {
+  assert.equal(readHealthStatus({ status: "up" }), "UP");
+  assert.equal(readHealthStatus({ status: "OUT_OF_SERVICE" }), "OUT_OF_SERVICE");
+  assert.equal(readHealthStatus({ status: { value: "UP" } }), "Unknown");
+  assert.equal(readHealthStatus({ status: "arbitrary html" }), "Unknown");
+  assert.equal(readHealthStatus(null), "Unknown");
+});
+
+test("a newer refresh or token change invalidates earlier dashboard requests", () => {
+  const gate = createMonitoringRequestGate();
+  const oldAdminRequest = gate.begin();
+  assert.equal(gate.isCurrent(oldAdminRequest), true);
+  const nextAccountRequest = gate.begin();
+  assert.equal(gate.isCurrent(oldAdminRequest), false);
+  assert.equal(gate.isCurrent(nextAccountRequest), true);
+  gate.invalidate();
+  assert.equal(gate.isCurrent(nextAccountRequest), false);
 });
 
 test("reads bounded admin counters and maximum timer measurements", () => {

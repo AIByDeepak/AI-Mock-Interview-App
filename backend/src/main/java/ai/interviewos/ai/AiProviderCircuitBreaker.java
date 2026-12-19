@@ -3,8 +3,10 @@ package ai.interviewos.ai;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class AiProviderCircuitBreaker {
     private static final String OPEN_MESSAGE = "AI provider is temporarily unavailable. Try again shortly.";
-    private final Map<String, State> states = new HashMap<>();
+    static final int MAX_TRACKED_CIRCUITS = 4096;
+    private final Map<String, State> states = new LinkedHashMap<>(16, 0.75f, true);
     private final int failureThreshold;
     private final Duration openDuration;
     private final Clock clock;
@@ -61,10 +64,32 @@ public class AiProviderCircuitBreaker {
                 current.failures++;
                 current.probeInProgress = false;
                 if (current.failures >= failureThreshold) current.openUntil = clock.instant().plus(openDuration);
+                while (states.size() > MAX_TRACKED_CIRCUITS) {
+                    String eldest = states.keySet().iterator().next();
+                    states.remove(eldest);
+                }
             }
             if (AiProviderErrors.isSanitized(failure)) throw failure;
             throw AiProviderErrors.sanitized(provider, failure);
         }
+    }
+
+    /** Read-only operational state; does not invoke a probe or provider request. */
+    public String status(String provider) {
+        synchronized (states) {
+            State state = states.get(provider);
+            if (state == null || state.openUntil == null) return "closed";
+            if (clock.instant().isBefore(state.openUntil)) return "open";
+            return "half_open";
+        }
+    }
+
+    /** Keep user-supplied provider credentials from affecting another account's circuit. */
+    public static String accountKey(UUID ownerId, String provider) {
+        if (ownerId == null || provider == null || provider.isBlank()) {
+            throw new IllegalArgumentException("Account and provider are required for an account circuit key");
+        }
+        return ownerId + ":" + provider.toLowerCase(Locale.ROOT);
     }
 
     private static final class State {

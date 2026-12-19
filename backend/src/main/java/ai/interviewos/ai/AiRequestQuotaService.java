@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
@@ -22,7 +23,9 @@ public class AiRequestQuotaService {
     }
 
     /** Atomically reserves one AI request for this account's UTC day. */
+    @Transactional
     public void reserve(UUID ownerId) {
+        lockAccountQuota(ownerId);
         var reserved = jdbc.query("""
             INSERT INTO user_ai_daily_usage(owner_id, usage_date, request_count)
             VALUES (?, (now() AT TIME ZONE 'UTC')::date, 1)
@@ -51,11 +54,13 @@ public class AiRequestQuotaService {
             "requestsRemaining", Math.max(0, effectiveLimit - used));
     }
 
+    @Transactional
     public Map<String, Integer> setDailyLimit(UUID ownerId, int requestedLimit) {
         if (requestedLimit < 1 || requestedLimit > dailyLimit) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "Daily request limit must be between 1 and the server maximum of " + dailyLimit);
         }
+        lockAccountQuota(ownerId);
         jdbc.update("""
             INSERT INTO user_ai_request_limit(owner_id, daily_limit)
             VALUES (?, ?)
@@ -63,6 +68,15 @@ public class AiRequestQuotaService {
                 SET daily_limit=EXCLUDED.daily_limit, updated_at=now()
             """, ownerId, requestedLimit);
         return usage(ownerId);
+    }
+
+    /**
+     * Serialize cap changes with request reservations for this account. The lock is held only
+     * during the short quota transaction, never during the provider network request.
+     */
+    private void lockAccountQuota(UUID ownerId) {
+        jdbc.query("SELECT id FROM app_user WHERE id=? FOR UPDATE",
+            (rs, rowNum) -> rs.getObject(1, UUID.class), ownerId);
     }
 
     public static class LimitExceededException extends ResponseStatusException {

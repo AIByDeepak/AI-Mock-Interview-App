@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,8 +23,10 @@ public class VoiceRoomController {
     }
 
     @GetMapping("/status")
-    public Map<String, Object> status() {
-        return tokens.readiness();
+    public ResponseEntity<Map<String, Object>> status(@AuthenticationPrincipal Jwt jwt) {
+        Map<String, Object> readiness = tokens.readiness();
+        HttpStatus status = Boolean.TRUE.equals(readiness.get("configured")) ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE;
+        return ResponseEntity.status(status).body(readiness);
     }
 
     @PostMapping("/{sessionId}/token")

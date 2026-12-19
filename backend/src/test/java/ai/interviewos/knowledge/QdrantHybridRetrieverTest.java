@@ -55,6 +55,42 @@ class QdrantHybridRetrieverTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void rejectsBlankOrOversizedQueryBeforeCallingEmbeddingService() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        QdrantHybridRetriever retriever = retriever(builder, "https://qdrant.example", "items", "",
+            "https://embed.example", "test-token", "test-model");
+
+        assertThatThrownBy(() -> retriever.searchIds("  ", 3)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> retriever.searchIds("q".repeat(InterviewKnowledgeService.MAX_QUERY_CHARS + 1), 3))
+            .isInstanceOf(IllegalArgumentException.class);
+        server.verify();
+    }
+
+    @Test
+    void capsAndDeduplicatesOverfullDenseResponseToRequestedTopK() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        QdrantHybridRetriever retriever = retriever(builder, "https://qdrant.example", "interviewos", "",
+            "https://embed.example/v1", "embedding-test-token", "test-embedding-model");
+        server.expect(requestTo("https://embed.example/v1/embeddings"))
+            .andRespond(withSuccess("{\"data\":[{\"embedding\":[0.1]}]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://qdrant.example/collections/interviewos/points/search"))
+            .andExpect(jsonPath("$.limit").value(2))
+            .andRespond(withSuccess("""
+                {"result":[
+                  {"payload":{"source_id":"IO-Q-001"}},
+                  {"payload":{"source_id":"IO-Q-001"}},
+                  {"payload":{"source_id":"IO-Q-019"}},
+                  {"payload":{"source_id":"IO-Q-020"}}
+                ]}
+                """, MediaType.APPLICATION_JSON));
+
+        assertThat(retriever.searchIds("idempotent retries", 2)).containsExactly("IO-Q-001", "IO-Q-019");
+        server.verify();
+    }
+
     private static QdrantHybridRetriever retriever(RestClient.Builder builder, String qdrantUrl, String collection,
         String qdrantKey, String embeddingUrl, String embeddingKey, String embeddingModel) {
         return new QdrantHybridRetriever(builder.build(), qdrantUrl, collection, qdrantKey, embeddingUrl, embeddingKey, embeddingModel);

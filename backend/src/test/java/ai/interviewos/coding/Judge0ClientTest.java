@@ -1,6 +1,7 @@
 package ai.interviewos.coding;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetSocketAddress;
@@ -11,8 +12,19 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 class Judge0ClientTest {
+    @Test
+    void rejectsRemoteExecutionTimeLimitsOutsideTheConfiguredCeilingBeforeSending() {
+        Judge0Client client = new Judge0Client(new ObjectMapper());
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> client.execute(
+            "not a valid endpoint", "", 71, "", "", "", 3, 30));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+    }
+
     @Test
     void sendsBase64SubmissionToConfiguredRemoteRunnerWithHardLimits() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -44,11 +56,66 @@ class Judge0ClientTest {
             assertEquals(source, new String(Base64.getDecoder().decode(request.path("source_code").asText()), StandardCharsets.UTF_8));
             assertEquals(2, request.path("cpu_time_limit").asInt());
             assertEquals(5, request.path("wall_time_limit").asInt());
-            assertEquals(128_000, request.path("memory_limit").asInt());
+            assertEquals(CodingExecutionService.MEMORY_LIMIT_KB, request.path("memory_limit").asInt());
+            assertEquals(CodingExecutionService.STACK_LIMIT_KB, request.path("stack_limit").asInt());
+            assertEquals(CodingExecutionService.MAX_PROCESSES, request.path("max_processes").asInt());
+            assertEquals(CodingExecutionService.MAX_FILE_SIZE_KB, request.path("max_file_size").asInt());
+            assertEquals(false, request.path("enable_network").asBoolean());
             assertEquals("", request.path("compiler_options").asText());
             assertTrue(request.path("stdin").isTextual());
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void rejectsOversizedRunnerResponsesBeforeParsingThem() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/submissions", exchange -> {
+            byte[] bytes = new byte[256 * 1024 + 1];
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> new Judge0Client(new ObjectMapper()).execute(
+                "http://127.0.0.1:" + server.getAddress().getPort(), "", 71, "", "", "", 2, 5));
+            assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void doesNotForwardSourceOrRunnerCredentialAcrossRedirects() throws Exception {
+        HttpServer redirectedTarget = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.concurrent.atomic.AtomicInteger redirectedRequests = new java.util.concurrent.atomic.AtomicInteger();
+        redirectedTarget.createContext("/submissions", exchange -> {
+            redirectedRequests.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        redirectedTarget.start();
+
+        HttpServer configuredRunner = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        configuredRunner.createContext("/submissions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + redirectedTarget.getAddress().getPort() + "/submissions");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        configuredRunner.start();
+        try {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> new Judge0Client(new ObjectMapper()).execute(
+                "http://127.0.0.1:" + configuredRunner.getAddress().getPort(), "private-runner-key", 71, "",
+                Base64.getEncoder().encodeToString("private candidate source".getBytes(StandardCharsets.UTF_8)), "", 2, 5));
+            assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+            assertEquals(0, redirectedRequests.get(), "candidate source and runner token must not follow an untrusted redirect");
+        } finally {
+            configuredRunner.stop(0);
+            redirectedTarget.stop(0);
         }
     }
 }

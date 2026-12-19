@@ -124,6 +124,18 @@ test("reports playback rejection and ignores late events after cleanup", async (
   assert.equal(messages.some((message) => message.includes("failed")), false);
 });
 
+test("a camera play rejection remains visible while the owned stream is still attached", async () => {
+  const { video, stream } = fixture();
+  video.play = () => Promise.reject(new DOMException("autoplay blocked", "NotAllowedError"));
+  const messages = [];
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message));
+  await Promise.resolve();
+  assert.equal(video.srcObject, stream);
+  assert.match(messages.at(-1), /preview could not start.*retry/i);
+  cleanup();
+  assert.equal(video.srcObject, null);
+});
+
 test("does not clear a video stream replaced by a later owner", () => {
   const { video, stream } = fixture();
   const replacement = { marker: "replacement" };

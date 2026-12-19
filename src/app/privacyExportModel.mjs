@@ -1,0 +1,55 @@
+export const MAX_PRIVACY_EXPORT_BYTES = 16 * 1024 * 1024;
+
+function exportError(status) {
+  if (status === 401) return new Error("Sign in again to download your account data.");
+  if (status === 403) return new Error("Your account is not allowed to download this export.");
+  if (status === 413) return new Error("This export is too large to download here. Contact support for assistance.");
+  return new Error("The account export is temporarily unavailable. Please try again.");
+}
+
+/** Reads only a bounded JSON attachment; never falls back to an unbounded body buffer. */
+export async function readPrivacyExport(response, maxBytes = MAX_PRIVACY_EXPORT_BYTES) {
+  if (!response?.ok) throw exportError(response?.status);
+  const contentType = response.headers?.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") throw new Error("The export endpoint returned an unexpected file type.");
+
+  const declaredLength = response.headers?.get("content-length");
+  if (declaredLength !== null && declaredLength !== undefined) {
+    const parsedLength = Number(declaredLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) throw new Error("The export response has an invalid size.");
+    if (parsedLength > maxBytes) throw exportError(413);
+  }
+
+  const reader = response.body?.getReader?.();
+  if (!reader) throw new Error("This browser cannot safely stream the account export.");
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw exportError(413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("shape");
+  } catch {
+    throw new Error("The export response is not valid JSON.");
+  }
+  return bytes;
+}

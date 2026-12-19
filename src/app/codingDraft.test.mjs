@@ -1,6 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CODING_LANGUAGES, EXECUTABLE_CODING_LANGUAGES, MAX_SOURCE_CHARS, STARTER_SOURCE, parseCodingDraft, serializeCodingDraft } from "./codingDraft.mjs";
+import { CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, serializeCodingDraft, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
+
+test("coding request lifecycle aborts superseded requests and ignores stale completion", () => {
+  const requests = createCodingRequestLifecycle();
+  const review = requests.begin();
+  assert.equal(requests.isCurrent(review.id), true);
+  const run = requests.begin();
+  assert.equal(review.signal.aborted, true);
+  assert.equal(requests.isCurrent(review.id), false);
+  assert.equal(requests.finish(review.id), false, "stale completion cannot finish the current request");
+  assert.equal(requests.isCurrent(run.id), true);
+  assert.equal(requests.finish(run.id), true);
+  assert.equal(requests.hasActive(), false);
+  assert.equal(run.signal.aborted, false);
+});
+
+test("coding request lifecycle invalidation aborts pending work for edits, reset, token change, and unmount", () => {
+  for (const reason of ["edit", "reset", "token change", "unmount"]) {
+    const requests = createCodingRequestLifecycle();
+    const request = requests.begin();
+    assert.equal(requests.invalidate(), true, reason);
+    assert.equal(request.signal.aborted, true, reason);
+    assert.equal(requests.isCurrent(request.id), false, reason);
+    assert.equal(requests.finish(request.id), false, reason);
+    assert.equal(requests.invalidate(), false, `repeated ${reason} cleanup is harmless`);
+  }
+});
 
 test("coding drafts preserve supported languages and source text", () => {
   const saved = serializeCodingDraft("python", "def solve():\n    return 42");
@@ -36,4 +62,59 @@ test("Go drafts are supported for sandbox execution while SQL remains disabled",
   assert.equal(go.source, "package main");
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("go"));
   assert.ok(!EXECUTABLE_CODING_LANGUAGES.includes("sql"));
+});
+
+test("execution preflight rejects empty or oversized content and SQL before submission", () => {
+  assert.match(validateCodingExecutionInput({ language: "python", source: " ", stdin: "" }), /Add code/);
+  assert.match(validateCodingExecutionInput({ language: "sql", source: "select 1", stdin: "" }), /separately isolated database/);
+  assert.match(validateCodingExecutionInput({ language: "python", source: "x".repeat(MAX_SOURCE_CHARS + 1), stdin: "" }), /20,000 character limit/);
+  assert.match(validateCodingExecutionInput({ language: "python", source: "print(1)", stdin: "x".repeat(MAX_STDIN_CHARS + 1) }), /4,000 character limit/);
+});
+
+test("preflight blocks clipped pastes until the user edits them back within limits", () => {
+  assert.match(validateCodingReviewSource("x".repeat(MAX_SOURCE_CHARS), true), /20,000 character limit/);
+  assert.match(validateCodingExecutionInput({ language: "cpp20", source: "int main(){}", stdin: "", sourceExceededLimit: true }), /20,000 character limit/);
+  assert.match(validateCodingExecutionInput({ language: "cpp20", source: "int main(){}", stdin: "", stdinExceededLimit: true }), /4,000 character limit/);
+  assert.equal(validateCodingExecutionInput({ language: "cpp20", source: "int main(){}", stdin: "" }), "");
+});
+
+test("valid source and standard input at their exact limits remain submittable", () => {
+  assert.equal(validateCodingExecutionInput({
+    language: "python", source: "x".repeat(MAX_SOURCE_CHARS), stdin: "i".repeat(MAX_STDIN_CHARS),
+  }), "");
+});
+
+test("runner response normalization bounds output and never trusts inconsistent success flags", () => {
+  const oversized = "x".repeat(MAX_CODING_OUTPUT_CHARS + 100);
+  const result = normalizeCodingExecutionResult({
+    status: "Accepted\u0000\n",
+    stdout: oversized,
+    stderr: "error",
+    compileOutput: 17,
+    exitCode: 0,
+    completed: false,
+    successful: false,
+    executedRemotely: true,
+  });
+  assert.equal(result.status, "Accepted");
+  assert.equal(result.stdout.length, MAX_CODING_OUTPUT_CHARS + "\n[output truncated]".length);
+  assert.equal(result.stderr, "error");
+  assert.equal(result.compileOutput, "");
+  assert.equal(result.completed, true);
+  assert.equal(result.successful, true);
+  assert.equal(result.executedRemotely, true);
+
+  const fakeSuccess = normalizeCodingExecutionResult({
+    status: "Accepted", exitCode: 0, completed: true, successful: true, executedRemotely: false,
+  });
+  assert.equal(fakeSuccess.successful, false);
+  assert.equal(normalizeCodingExecutionResult({ status: "Accepted", exitCode: 1, executedRemotely: true }).successful, false);
+});
+
+test("runner response normalization rejects invalid payloads and caps status text", () => {
+  assert.throws(() => normalizeCodingExecutionResult(null), /invalid result/);
+  const result = normalizeCodingExecutionResult({ status: "s".repeat(1000), exitCode: null, executedRemotely: true });
+  assert.equal(result.status.length, 80);
+  assert.equal(result.completed, false);
+  assert.equal(result.successful, false);
 });

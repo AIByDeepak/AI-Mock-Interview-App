@@ -2,6 +2,8 @@ package ai.interviewos.api;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -14,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
+import ai.interviewos.ai.AiProviderCircuitBreaker;
 import ai.interviewos.ai.AiRequestQuotaService;
 import ai.interviewos.ai.AiRuntimeService;
 import ai.interviewos.security.ApiSecurityErrors;
@@ -25,6 +28,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -36,22 +41,56 @@ class AiProviderAuthorizationTest {
     @MockBean AiProviderService providers;
     @MockBean AiRequestQuotaService quota;
     @MockBean AiRuntimeService runtime;
+    @MockBean AiProviderCircuitBreaker circuitBreaker;
 
     @Test
     void newlyRegisteredUserCanReadAiProviderStatusAndList() throws Exception {
         UUID newUser = UUID.randomUUID();
         when(providers.status(newUser)).thenReturn(Map.of("configured", false));
         when(providers.list(newUser)).thenReturn(List.of(Map.of("id", "groq")));
+        when(circuitBreaker.status(AiProviderCircuitBreaker.accountKey(newUser, "groq"))).thenReturn("closed");
 
         mvc.perform(get("/api/ai/status").with(jwt().jwt(token -> token.subject(newUser.toString()))
                 .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
             .andExpect(status().isOk());
         mvc.perform(get("/api/ai/providers").with(jwt().jwt(token -> token.subject(newUser.toString()))
                 .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
-            .andExpect(status().isOk());
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].circuitState").value("closed"));
 
         verify(providers).status(newUser);
         verify(providers).list(newUser);
+    }
+
+    @Test
+    void providerListPreservesAccountInferenceStatesAndAddsCircuitHealth() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(providers.list(owner)).thenReturn(List.of(Map.of(
+            "id", "anthropic", "configured", true, "active", true,
+            "credentialState", "saved", "selectionState", "active",
+            "inferenceState", "billing_blocked", "inferenceVerified", false,
+            "inferenceTestedAt", "2026-12-19T00:00:00Z")));
+        when(circuitBreaker.status(AiProviderCircuitBreaker.accountKey(owner, "anthropic"))).thenReturn("open");
+
+        mvc.perform(get("/api/ai/providers").with(jwt().jwt(token -> token.subject(owner.toString()))
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].credentialState").value("saved"))
+            .andExpect(jsonPath("$[0].selectionState").value("active"))
+            .andExpect(jsonPath("$[0].inferenceState").value("billing_blocked"))
+            .andExpect(jsonPath("$[0].circuitState").value("open"));
+    }
+
+    @Test
+    void activeProviderStatusIncludesOnlyItsAccountScopedCircuitState() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(providers.status(owner)).thenReturn(Map.of("id", "anthropic", "active", true));
+        when(circuitBreaker.status(AiProviderCircuitBreaker.accountKey(owner, "anthropic"))).thenReturn("half_open");
+
+        mvc.perform(get("/api/ai/status").with(jwt().jwt(token -> token.subject(owner.toString()))
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.circuitState").value("half_open"));
     }
 
     @Test
@@ -146,7 +185,61 @@ class AiProviderAuthorizationTest {
             .andExpect(jsonPath("$.provider").value("groq"))
             .andExpect(jsonPath("$.output").doesNotExist());
 
-        verify(providers).activeProvider(owner);
+        verify(providers, times(2)).activeProvider(owner);
+        verify(providers, never()).clearInferenceStatus(owner, "groq");
         verify(runtime).testPrimaryProvider(owner);
+        verify(providers).recordInferenceStatus(owner, "groq", "model-id", "verified");
+    }
+
+    @Test
+    void inferenceFailuresAreRecordedAsSanitizedProviderStates() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(providers.activeProvider(owner)).thenReturn(new AiProviderService.StoredProvider(
+            "anthropic", "claude-test", true, "encrypted-key"));
+        when(runtime.testPrimaryProvider(owner)).thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+            "Anthropic API billing is unavailable or has insufficient credits."));
+
+        mvc.perform(post("/api/ai/providers/anthropic/inference-test")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isBadGateway());
+
+        verify(providers).recordInferenceStatus(owner, "anthropic", "claude-test", "billing_blocked");
+        verify(providers, never()).clearInferenceStatus(owner, "anthropic");
+    }
+
+    @Test
+    void providerRateLimitIsRecordedAsRateLimitedWithoutChangingCredentialState() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(providers.activeProvider(owner)).thenReturn(new AiProviderService.StoredProvider(
+            "groq", "llama-test", true, "encrypted-key"));
+        when(runtime.testPrimaryProvider(owner)).thenThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+            "AI provider rate limit reached. Try again shortly."));
+
+        mvc.perform(post("/api/ai/providers/groq/inference-test")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isTooManyRequests());
+
+        verify(providers).recordInferenceStatus(owner, "groq", "llama-test", "rate_limited");
+        verify(providers, never()).clearInferenceStatus(owner, "groq");
+    }
+
+    @Test
+    void quotaBlockedInferenceTestPreservesPreviousProviderStatus() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(providers.activeProvider(owner)).thenReturn(new AiProviderService.StoredProvider(
+            "groq", "llama-test", true, "encrypted-key"));
+        when(runtime.testPrimaryProvider(owner)).thenThrow(new AiRequestQuotaService.LimitExceededException());
+
+        mvc.perform(post("/api/ai/providers/groq/inference-test")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isTooManyRequests());
+
+        verify(runtime).testPrimaryProvider(owner);
+        verify(providers, never()).clearInferenceStatus(owner, "groq");
+        verify(providers, never()).recordInferenceStatus(owner, "groq", "llama-test", "verified");
+        verify(providers, never()).recordInferenceStatus(owner, "groq", "llama-test", "rate_limited");
     }
 }

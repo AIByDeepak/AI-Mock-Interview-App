@@ -109,8 +109,15 @@ public class AiRuntimeService {
                 || candidate.provider().equalsIgnoreCase("openrouter")));
         candidates.sort(Comparator.comparingInt(candidate -> fallbackRank(candidate.provider())));
         for (AiProviderService.StoredProvider candidate : candidates) {
+            // Consent and credentials may have changed while the primary provider was in flight.
+            // Re-read this account's row before using a fallback so revocation, deletion, or key
+            // rotation takes effect before the next provider request begins.
+            AiProviderService.StoredProvider current = providers.configuredProviders(ownerId).stream()
+                .filter(configured -> configured.provider().equalsIgnoreCase(candidate.provider()))
+                .findFirst().orElse(null);
+            if (current == null || !current.allowFallback()) continue;
             if (candidate.provider().equalsIgnoreCase("openrouter")
-                && !providers.isVerifiedZeroPriceOpenRouterModel(candidate.model())) {
+                && !providers.isVerifiedZeroPriceOpenRouterModel(current.model())) {
                 continue;
             }
             AiProviderService.Provider provider;
@@ -120,7 +127,7 @@ public class AiRuntimeService {
                 continue;
             }
             try {
-                return invokeConfigured(ownerId, candidate, provider, system, prompt, quotaReserved);
+                return invokeConfigured(ownerId, current, provider, system, prompt, quotaReserved);
             } catch (AiRequestQuotaService.LimitExceededException exception) {
                 throw exception;
             } catch (ResponseStatusException exception) {
@@ -134,7 +141,7 @@ public class AiRuntimeService {
     private String invokeConfigured(UUID ownerId, AiProviderService.StoredProvider stored,
                                     AiProviderService.Provider provider, String system, String prompt,
                                     boolean[] quotaReserved) {
-        return circuitBreaker.execute(provider.id(), () -> {
+        return circuitBreaker.execute(AiProviderCircuitBreaker.accountKey(ownerId, provider.id()), () -> {
             if (!quotaReserved[0]) {
                 quota.reserve(ownerId);
                 quotaReserved[0] = true;

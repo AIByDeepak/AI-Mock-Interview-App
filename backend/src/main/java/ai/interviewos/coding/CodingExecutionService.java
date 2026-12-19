@@ -19,6 +19,10 @@ public class CodingExecutionService {
     public static final int MAX_OUTPUT_CHARS = 16_000;
     public static final int CPU_TIME_LIMIT_SECONDS = 2;
     public static final int WALL_TIME_LIMIT_SECONDS = 5;
+    public static final int MEMORY_LIMIT_KB = 128_000;
+    public static final int STACK_LIMIT_KB = 64_000;
+    public static final int MAX_PROCESSES = 16;
+    public static final int MAX_FILE_SIZE_KB = 1_024;
     public static final int MAX_CONCURRENT_RUNS = 2;
 
     private static final Map<String, Language> LANGUAGES = Map.of(
@@ -47,16 +51,21 @@ public class CodingExecutionService {
     }
 
     public Map<String, Object> status() {
-        return Map.of(
-            "available", isConfigured(),
-            "provider", "Judge0",
-            "languages", LANGUAGES.keySet(),
-            "maxSourceChars", MAX_SOURCE_CHARS,
-            "maxStdinChars", MAX_STDIN_CHARS,
-            "cpuTimeLimitSeconds", CPU_TIME_LIMIT_SECONDS,
-            "wallTimeLimitSeconds", WALL_TIME_LIMIT_SECONDS,
-            "maxConcurrentRuns", MAX_CONCURRENT_RUNS,
-            "message", isConfigured() ? "Sandboxed remote execution is available." : "Execution is not configured. The editor and local drafts remain available."
+        return Map.ofEntries(
+            Map.entry("available", isConfigured()),
+            Map.entry("provider", "Judge0"),
+            Map.entry("languages", LANGUAGES.keySet()),
+            Map.entry("maxSourceChars", MAX_SOURCE_CHARS),
+            Map.entry("maxStdinChars", MAX_STDIN_CHARS),
+            Map.entry("cpuTimeLimitSeconds", CPU_TIME_LIMIT_SECONDS),
+            Map.entry("wallTimeLimitSeconds", WALL_TIME_LIMIT_SECONDS),
+            Map.entry("memoryLimitKb", MEMORY_LIMIT_KB),
+            Map.entry("stackLimitKb", STACK_LIMIT_KB),
+            Map.entry("maxProcesses", MAX_PROCESSES),
+            Map.entry("maxFileSizeKb", MAX_FILE_SIZE_KB),
+            Map.entry("networkAccessEnabled", false),
+            Map.entry("maxConcurrentRuns", MAX_CONCURRENT_RUNS),
+            Map.entry("message", isConfigured() ? "Sandboxed remote execution is available." : "Execution is not configured. The editor and local drafts remain available.")
         );
     }
 

@@ -2,6 +2,22 @@ export function isTerminalSpeechError(error) {
   return error === "not-allowed" || error === "service-not-allowed" || error === "audio-capture";
 }
 
+export function hasBrowserSpeechRecognition(browser) {
+  return typeof browser?.SpeechRecognition === "function" || typeof browser?.webkitSpeechRecognition === "function";
+}
+
+export function recognitionUnavailableAction(handsFreeEnabled) {
+  return handsFreeEnabled ? "stop-hands-free" : "keep-manual-fallback";
+}
+
+/** Only a current recognizer's actual start event means the UI may report listening. */
+export function recognitionActivityState(event, isCurrent) {
+  if (!isCurrent) return null;
+  if (event === "start") return "listening";
+  if (event === "end" || event === "error") return "idle";
+  return null;
+}
+
 /** `no-speech` is a normal hands-free pause; keep capture alive for the next answer. */
 export function shouldRestartAfterSpeechError(error, handsFreeEnabled) {
   return handsFreeEnabled && error === "no-speech";
@@ -13,13 +29,20 @@ export function cancelSpeechOutput(speechSynthesis) {
   return true;
 }
 
+export function speechReplyToggleAction(enabled) {
+  return { enabled: !enabled, cancelCurrentSpeech: Boolean(enabled) };
+}
+
 /** Serializes browser TTS, settles every interrupted promise, and ignores stale utterance events. */
 export function createSpeechOutputController({ speechSynthesis, createUtterance }) {
   let generation = 0;
   let resolveCurrent = null;
+  let currentPromise = Promise.resolve({ status: "idle" });
+  let speaking = false;
   const settle = (result) => {
     const resolve = resolveCurrent;
     resolveCurrent = null;
+    speaking = false;
     resolve?.(result);
   };
   const cancel = () => {
@@ -34,7 +57,7 @@ export function createSpeechOutputController({ speechSynthesis, createUtterance 
       }
       cancel();
       const currentGeneration = generation;
-      return new Promise((resolve) => {
+      currentPromise = new Promise((resolve) => {
         resolveCurrent = resolve;
         const isCurrent = () => currentGeneration === generation;
         const finish = (status) => {
@@ -44,7 +67,7 @@ export function createSpeechOutputController({ speechSynthesis, createUtterance 
         try {
           const utterance = createUtterance(text);
           if (lang) utterance.lang = lang;
-          utterance.onstart = (event) => { if (isCurrent()) onStart?.(event); };
+          utterance.onstart = (event) => { if (isCurrent()) { speaking = true; onStart?.(event); } };
           utterance.onend = (event) => {
             if (!isCurrent()) return;
             onEnd?.(event);
@@ -63,8 +86,35 @@ export function createSpeechOutputController({ speechSynthesis, createUtterance 
           }
         }
       });
+      return currentPromise;
     },
     cancel,
+    isSpeaking: () => speaking,
+    hasPending: () => resolveCurrent !== null,
+    waitForCurrent: () => currentPromise,
+  };
+}
+
+/** Keeps hands-free capture closed until a pending opening question is available. */
+export function createHandsFreeOpeningGate() {
+  let active = false;
+  let waitingForOpening = false;
+  return {
+    start({ canSpeak, reply }) {
+      active = true;
+      waitingForOpening = Boolean(canSpeak && !String(reply ?? "").trim());
+      return waitingForOpening ? "waiting-opening" : "ready";
+    },
+    openingAvailable(reply) {
+      if (!active || !waitingForOpening || !String(reply ?? "").trim()) return false;
+      waitingForOpening = false;
+      return true;
+    },
+    stop() {
+      active = false;
+      waitingForOpening = false;
+    },
+    isWaiting: () => active && waitingForOpening,
   };
 }
 
@@ -101,6 +151,50 @@ export function createRecognitionRestartController(setTimer = setTimeout, clearT
   };
 }
 
+/** Track simultaneous pointer/keyboard holds and emit one start/stop per listening interval. */
+export function createPushToTalkController() {
+  const heldSources = new Set();
+  return {
+    press(source) {
+      if (!source || heldSources.has(source)) return "unchanged";
+      const wasActive = heldSources.size > 0;
+      heldSources.add(source);
+      return wasActive ? "held" : "start";
+    },
+    release(source) {
+      if (!heldSources.delete(source)) return "unchanged";
+      return heldSources.size === 0 ? "stop" : "held";
+    },
+    cancel() {
+      if (heldSources.size === 0) return "unchanged";
+      heldSources.clear();
+      return "stop";
+    },
+    isActive: () => heldSources.size > 0,
+  };
+}
+
+/** Makes late getUserMedia results harmless after cancel, replacement, or unmount. */
+export function createVoiceMediaRequestController() {
+  let generation = 0;
+  return {
+    begin() { return ++generation; },
+    invalidate() { generation += 1; },
+    isCurrent(requestId) { return requestId === generation; },
+  };
+}
+
+/** Accept only a current capture result; stop every track on a late result. */
+export function keepCurrentVoiceStreamOrStop(stream, isCurrent) {
+  if (isCurrent()) return true;
+  stream?.getTracks?.().forEach((track) => track.stop());
+  return false;
+}
+
+export function shouldAutoSubmitRecognizedTranscript(handsFreeEnabled, pushToTalkActive) {
+  return Boolean(handsFreeEnabled && !pushToTalkActive);
+}
+
 export function isExpectedSpeechCancellation(error) {
   return error === "canceled" || error === "interrupted";
 }
@@ -108,9 +202,27 @@ export function isExpectedSpeechCancellation(error) {
 export function releaseSpeechRecognition(recognition, action = "stop") {
   if (!recognition) return false;
   recognition.onresult = null;
+  recognition.onstart = null;
   recognition.onerror = null;
   recognition.onend = null;
   if (action === "abort") recognition.abort();
   else recognition.stop();
+  return true;
+}
+
+/** Stop manual capture while retaining onresult until the browser flushes its final result. */
+export function stopSpeechRecognitionAndCollectFinalResult(recognition) {
+  if (!recognition) return false;
+  const onend = recognition.onend;
+  const cleanup = () => {
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+  };
+  recognition.onerror = null;
+  recognition.onend = (event) => {
+    try { onend?.call(recognition, event); } finally { cleanup(); }
+  };
+  try { recognition.stop(); } catch { cleanup(); }
   return true;
 }

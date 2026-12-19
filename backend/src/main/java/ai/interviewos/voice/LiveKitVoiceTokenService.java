@@ -3,6 +3,8 @@ package ai.interviewos.voice;
 import java.time.Duration;
 import java.net.URI;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import io.livekit.server.AccessToken;
@@ -44,8 +46,24 @@ public class LiveKitVoiceTokenService {
     }
 
     public Map<String, Object> readiness() {
-        boolean configured = validConfiguration();
-        return Map.of("configured", configured, "status", configured ? "ready" : "not_configured");
+        List<String> missing = new ArrayList<>();
+        List<String> invalid = new ArrayList<>();
+        inspectSetting("LIVEKIT_URL", serverUrl, 2048, missing, invalid);
+        inspectSetting("LIVEKIT_API_KEY", apiKey, 256, missing, invalid);
+        inspectSetting("LIVEKIT_API_SECRET", apiSecret, 1024, missing, invalid);
+        if (!serverUrl.isBlank() && !validServerUrl(serverUrl, activeProfiles)) {
+            missing.remove("LIVEKIT_URL");
+            if (!invalid.contains("LIVEKIT_URL")) invalid.add("LIVEKIT_URL");
+        }
+        boolean configured = missing.isEmpty() && invalid.isEmpty();
+        if (configured) return Map.of("configured", true, "status", "ready");
+        return Map.of(
+            "configured", false,
+            "status", "not_configured",
+            "missingConfiguration", List.copyOf(missing),
+            "invalidConfiguration", List.copyOf(invalid),
+            "message", "Configure the listed LiveKit settings in the backend environment, then restart or redeploy the backend."
+        );
     }
 
     public Map<String, Object> issueJoinToken(UUID ownerId, UUID sessionId) {
@@ -59,7 +77,8 @@ public class LiveKitVoiceTokenService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Interview session not found");
         }
         if (!validConfiguration()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LiveKit voice rooms are not configured");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "LiveKit voice rooms are unavailable. Configure LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET in the backend environment, then redeploy.");
         }
 
         // Derive room identity solely from the owned session. Neither a client room name
@@ -82,6 +101,11 @@ public class LiveKitVoiceTokenService {
         return validCredential(apiKey, 256) && validCredential(apiSecret, 1024) && validServerUrl(serverUrl, activeProfiles);
     }
 
+    private static void inspectSetting(String name, String value, int maxLength, List<String> missing, List<String> invalid) {
+        if (value == null || value.isBlank()) missing.add(name);
+        else if (value.length() > maxLength || value.chars().anyMatch(Character::isISOControl)) invalid.add(name);
+    }
+
     private static boolean validCredential(String value, int maxLength) {
         return value != null && !value.isBlank() && value.length() <= maxLength
             && value.chars().noneMatch(Character::isISOControl);
@@ -98,7 +122,9 @@ public class LiveKitVoiceTokenService {
             if (!"ws".equalsIgnoreCase(scheme)) return false;
             String normalizedHost = host.replace("[", "").replace("]", "").toLowerCase(java.util.Locale.ROOT);
             boolean loopback = normalizedHost.equals("localhost") || normalizedHost.equals("127.0.0.1") || normalizedHost.equals("::1");
-            boolean production = java.util.Arrays.stream(profiles.split(",")).map(String::trim).anyMatch("prod"::equalsIgnoreCase);
+            boolean production = java.util.Arrays.stream(profiles.split(","))
+                .map(String::trim)
+                .anyMatch(profile -> profile.equalsIgnoreCase("prod") || profile.equalsIgnoreCase("production"));
             return loopback && !production;
         } catch (IllegalArgumentException invalid) {
             return false;

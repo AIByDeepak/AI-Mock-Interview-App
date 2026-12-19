@@ -4,6 +4,11 @@
 .eyebrow{font-size:9px;font-weight:800;letter-spacing:1px;color:#877ab7}
 .description,.hint,.status,.error{font-size:11px;line-height:1.5;color:#75738b}
 .description{margin:10px 0 12px}
+.readiness{display:grid;gap:5px;margin:10px 0 12px;padding:10px 12px;border:1px solid #e5e1ef;border-radius:9px;background:#f8f7fc;color:#5f5c72;font-size:11px;line-height:1.5}
+.readiness strong{color:#35324b;font-size:11px}
+.readiness p{margin:0;overflow-wrap:anywhere}
+.statusRetry{justify-self:start;padding:4px 8px;border:1px solid #ded9ea;border-radius:7px;background:#fff;color:#5c5681;font:600 10px 'DM Sans',sans-serif;cursor:pointer}
+.statusRetry:disabled{opacity:.55;cursor:not-allowed}
 .connected,.disconnected{padding:5px 9px;border-radius:999px;font-size:9px;font-weight:700;white-space:nowrap}
 .connected{background:#e8f7ef;color:#27784b}.disconnected{background:#f0eef6;color:#777389}
 .controls{display:flex;flex-wrap:wrap;gap:8px}

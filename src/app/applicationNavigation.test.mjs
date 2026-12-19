@@ -38,7 +38,7 @@ function navigationTargets() {
     && node.expression.getText(source) === "setPage"
     && node.arguments[0]
     && ts.isStringLiteral(node.arguments[0])).map((node) => node.arguments[0].text));
-  // The six primary navigation buttons are created from a typed label array.
+  // Primary navigation buttons are created from a typed label array.
   for (const node of nodesMatching((candidate) => ts.isPropertyAssignment(candidate)
     && candidate.name.getText(source) === "label"
     && ts.isStringLiteral(candidate.initializer))) {
@@ -63,6 +63,13 @@ test("navigation handlers close the mobile menu and leave the interview room", (
   assert.match(source, /setPage\(label\);setStarted\(false\);setNavOpen\(false\)/);
   for (const target of ["AIProviders&APIKeys", "PlatformMonitoring", "AISkills", "CodingStudio", "DesignWorkshop"]) {
     assert.ok(source.includes(`setPage("${target}");setStarted(false);setNavOpen(false)`), `${target} navigation must reset room and menu state`);
+  }
+});
+
+test("large interview and workspace modules are split behind dynamic imports", () => {
+  const compact = sourceText.replaceAll(/\s+/g, "");
+  for (const moduleName of ["InterviewDeviceSetup", "InterviewVoiceControls", "LiveKitVoiceSession", "ResumeStudio", "AnalyticsStudio", "LearningPathStudio", "CodingStudio", "DesignWorkshop", "PrivacyStudio"]) {
+    assert.ok(compact.includes(`dynamic(()=>import("./${moduleName}")`), `${moduleName} should load on demand`);
   }
 });
 
@@ -93,7 +100,12 @@ test("provider credential and model access are not described as successful AI in
   assert.doesNotMatch(sourceText, /AI coach connected|Backend and AI connected|Provider connected/);
   assert.match(sourceText, /provider active · inference unverified/i);
   assert.match(providerSettingsText, /Credential saved/);
-  assert.match(providerSettingsText, /Active · not tested/);
-  assert.match(providerSettingsText, /Last inference test passed/);
+  assert.match(providerSettingsText, /Active · inference untested/);
+  assert.match(providerSettingsText, /Inference verified/);
   assert.match(providerSettingsText, /Credential storage, model discovery, and inference are separate checks/);
+  assert.match(providerSettingsText, /Billing blocked/);
+  assert.match(providerSettingsText, /Rate limited/);
+  assert.match(providerSettingsText, /Temporarily unavailable/);
+  assert.match(providerSettingsText, /saved model is not in the provider.s current discovered catalog/i);
+  assert.match(providerSettingsText, /Select a currently returned model/);
 });
