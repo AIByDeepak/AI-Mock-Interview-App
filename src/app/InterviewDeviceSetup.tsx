@@ -20,6 +20,7 @@ function deviceError(error: unknown, label: string) {
 
 export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: { videoRef: RefObject<HTMLVideoElement | null>; onCameraStateChange: (active: boolean) => void }) {
   const [cameraOn, setCameraOn] = useState(false);
+  const [cameraPreviewReady, setCameraPreviewReady] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraStreamVersion, setCameraStreamVersion] = useState(0);
@@ -77,6 +78,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
     cameraStream.current = null;
     releaseMediaResources({ stream, audioContext: null, animationFrame: null });
     setCameraOn(false);
+    setCameraPreviewReady(false);
   }
 
   function stopMic(invalidateRequest = true) {
@@ -98,6 +100,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
   async function startCamera(deviceId = cameraId) {
     if (!navigator.mediaDevices?.getUserMedia) { setDeviceNotice("Camera access requires a secure HTTPS page and a supported browser."); return; }
     const generation = ++cameraGeneration.current;
+    setCameraPreviewReady(false);
     cameraIdRef.current = deviceId;
     cameraRequest.current = true;
     setCameraBusy(true);
@@ -237,7 +240,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
     // Device references are owned by this component; cleanup must run only when the room leaves.
   }, []);
 
-  useEffect(() => { onCameraStateChange(cameraOn); }, [cameraOn, onCameraStateChange]);
+  useEffect(() => { onCameraStateChange(cameraOn && cameraPreviewReady); }, [cameraOn, cameraPreviewReady, onCameraStateChange]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -245,13 +248,13 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
     if (!video || !cameraOn || !stream) return;
     return attachCameraPreview(video, stream, (message: string) => {
       if (mounted.current) setDeviceNotice(message);
-    });
+    }, { onReady: (ready: boolean) => { if (mounted.current) setCameraPreviewReady(ready); } });
   }, [cameraOn, cameraStreamVersion, videoRef]);
 
   return <section className="device-setup" aria-label="Camera and microphone setup">
     <div className="device-setup-head"><div><strong>Device check</strong><small>Camera preview stays on this device. Microphone audio only drives the live input meter.</small></div></div>
     <div className="device-controls">
-      <button className={`device-toggle ${cameraOn ? "device-active" : ""}`} type="button" onClick={() => void toggleCamera()} aria-pressed={cameraOn} aria-busy={cameraBusy} disabled={cameraBusy}><span>{cameraOn ? <Camera size={15}/> : <CameraOff size={15}/>}</span>{cameraBusy ? "Waiting for camera permission…" : cameraOn ? "Camera on" : "Turn camera on"}</button>
+      <button className={`device-toggle ${cameraOn && cameraPreviewReady ? "device-active" : ""}`} type="button" onClick={() => void toggleCamera()} aria-pressed={cameraOn && cameraPreviewReady} aria-busy={cameraBusy || (cameraOn && !cameraPreviewReady)} disabled={cameraBusy}><span>{cameraOn ? <Camera size={15}/> : <CameraOff size={15}/>}</span>{cameraBusy ? "Waiting for camera permission…" : cameraOn ? cameraPreviewReady ? "Camera on" : "Waiting for camera preview…" : "Turn camera on"}</button>
       <button className={`device-toggle ${micOn ? "device-active" : ""}`} type="button" onClick={() => void toggleMic()} aria-pressed={micOn} aria-busy={micBusy} disabled={micBusy}><span>{micOn ? <Mic size={15}/> : <MicOff size={15}/>}</span>{micBusy ? "Waiting for microphone permission…" : micOn ? "Microphone on" : "Test microphone"}</button>
       {cameraDevices.length > 1 && <label className="device-select">Camera<select value={cameraId} disabled={cameraBusy} onChange={(event) => void changeCamera(event.target.value)}>{cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
       {micDevices.length > 1 && <label className="device-select">Microphone<select value={micId} disabled={micBusy} onChange={(event) => void changeMic(event.target.value)}>{micDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}

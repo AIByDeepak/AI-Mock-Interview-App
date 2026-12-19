@@ -2,7 +2,7 @@ const DEFAULT_FRAME_TIMEOUT_MS = 1800;
 
 /** Attach a local camera stream and report preview states without requesting permissions. */
 export function attachCameraPreview(video, stream, report, options = {}) {
-  const { setTimer = setTimeout, clearTimer = clearTimeout, frameTimeoutMs = DEFAULT_FRAME_TIMEOUT_MS } = options;
+  const { setTimer = setTimeout, clearTimer = clearTimeout, frameTimeoutMs = DEFAULT_FRAME_TIMEOUT_MS, onReady = () => {} } = options;
   let disposed = false;
   let watchdog = null;
   let frameCallback = null;
@@ -12,7 +12,7 @@ export function attachCameraPreview(video, stream, report, options = {}) {
     target?.addEventListener?.(name, fn);
     cleanupFns.push(() => target?.removeEventListener?.(name, fn));
   };
-  const notify = (message) => { if (!disposed) report(message); };
+  const notify = (message) => { if (!disposed) { report(message); onReady(message === ""); } };
   const cancelWatchdog = () => { if (watchdog !== null) clearTimer(watchdog); watchdog = null; };
   const stopFrameLoop = () => {
     if (frameCallback !== null && typeof video.cancelVideoFrameCallback === "function") video.cancelVideoFrameCallback(frameCallback);
@@ -60,7 +60,7 @@ export function attachCameraPreview(video, stream, report, options = {}) {
     if (typeof video.requestVideoFrameCallback === "function") frameCallback = video.requestVideoFrameCallback(onFrame);
   };
   const onMuted = () => notify("Camera is temporarily muted. Check the camera or select another device.");
-  const onUnmuted = () => { notify(""); inspect(); };
+  const onUnmuted = () => inspect();
   const onEnded = () => notify("Camera stopped. Restart the camera to continue.");
   const onWaiting = () => scheduleWatchdog();
   const onError = () => notify("Camera preview failed. Restart the camera or choose another device.");

@@ -110,6 +110,19 @@ test("waits for an actual video frame when frame callbacks are available", () =>
   cleanup();
 });
 
+test("reports preview ready only after a real frame and clears readiness when muted", () => {
+  const { video, stream, track } = fixture({ frameApi: true, readyState: 2 });
+  const readiness = [];
+  const cleanup = attachCameraPreview(video, stream, () => {}, { onReady: (ready) => readiness.push(ready) });
+  assert.deepEqual(readiness, []);
+  video.produceFrame();
+  assert.deepEqual(readiness, [true]);
+  track.muted = true;
+  track.emit("mute");
+  assert.deepEqual(readiness, [true, false]);
+  cleanup();
+});
+
 test("reports playback rejection and ignores late events after cleanup", async () => {
   const { video, stream } = fixture();
   let rejectPlayback;
