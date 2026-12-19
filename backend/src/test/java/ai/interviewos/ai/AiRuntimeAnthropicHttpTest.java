@@ -3,6 +3,7 @@ package ai.interviewos.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -125,7 +126,8 @@ class AiRuntimeAnthropicHttpTest {
             () -> service(providers, builder, clients, quota).generate(owner, "system", "prompt"));
 
         server.verify();
-        assertEquals("Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry.", error.getReason());
+        assertTrue(error.getReason().startsWith("Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry."));
+        assertTrue(error.getReason().contains("No eligible consented fallback is available."));
         assertFalse(error.getReason().contains(FAKE_KEY));
         assertFalse(error.getReason().contains("private details"));
     }

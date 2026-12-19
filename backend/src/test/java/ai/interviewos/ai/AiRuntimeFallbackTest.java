@@ -3,6 +3,7 @@ package ai.interviewos.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -127,11 +128,43 @@ class AiRuntimeFallbackTest {
             () -> service.generate(owner, "system", "prompt"));
 
         assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertTrue(error.getReason().contains("AI Providers & API Keys"));
+        assertTrue(error.getReason().contains("explicitly enable fallback"));
+        assertFalse(error.getReason().contains("test-key-active"));
         assertEquals(List.of("anthropic"), attempted);
         verify(quota).reserve(owner);
         verify(providers).configuredProviders(owner);
         verify(providers, never()).decrypt(org.mockito.ArgumentMatchers.argThat(candidate -> candidate.provider().equals("groq")), org.mockito.ArgumentMatchers.eq(owner));
         verify(providers, never()).decrypt(org.mockito.ArgumentMatchers.argThat(candidate -> candidate.provider().equals("gemini")), org.mockito.ArgumentMatchers.eq(owner));
+    }
+
+    @Test
+    void billingBlockedPrimaryExplainsHowToEnableFallbackWithoutCallingAnUnconsentedProvider() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "active-ciphertext", true);
+        AiProviderService.StoredProvider groq = stored("groq", "groq-ciphertext", false);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, groq));
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.decrypt(active, owner)).thenReturn("private-anthropic-key");
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            throw AiProviderErrors.anthropic(402, "credit balance too low");
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertTrue(error.getReason().contains("confirm its billing and free-tier limits"));
+        assertTrue(error.getReason().contains("explicitly enable fallback"));
+        assertFalse(error.getReason().contains("private-anthropic-key"));
+        assertEquals(List.of("anthropic"), attempted);
+        verify(providers, never()).decrypt(groq, owner);
+        verify(quota).reserve(owner);
     }
 
     @Test

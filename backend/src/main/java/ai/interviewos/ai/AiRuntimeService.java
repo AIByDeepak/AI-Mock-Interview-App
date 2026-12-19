@@ -108,6 +108,7 @@ public class AiRuntimeService {
             || !(candidate.provider().equalsIgnoreCase("groq") || candidate.provider().equalsIgnoreCase("gemini")
                 || candidate.provider().equalsIgnoreCase("openrouter")));
         candidates.sort(Comparator.comparingInt(candidate -> fallbackRank(candidate.provider())));
+        boolean fallbackAttempted = false;
         for (AiProviderService.StoredProvider candidate : candidates) {
             // Consent and credentials may have changed while the primary provider was in flight.
             // Re-read this account's row before using a fallback so revocation, deletion, or key
@@ -127,6 +128,7 @@ public class AiRuntimeService {
                 continue;
             }
             try {
+                fallbackAttempted = true;
                 return invokeConfigured(ownerId, current, provider, system, prompt, quotaReserved);
             } catch (AiRequestQuotaService.LimitExceededException exception) {
                 throw exception;
@@ -134,6 +136,15 @@ public class AiRuntimeService {
                 if (!AiProviderErrors.allowsFallback(exception)) throw exception;
                 primaryFailure = exception;
             }
+        }
+        if (!fallbackAttempted) {
+            String primaryReason = primaryFailure.getReason();
+            String guidance = "No eligible consented fallback is available. Open AI Providers & API Keys to configure another provider, "
+                + "confirm its billing and free-tier limits, and explicitly enable fallback.";
+            throw new ResponseStatusException(primaryFailure.getStatusCode(),
+                (primaryReason == null || primaryReason.isBlank() ? "The active AI provider could not complete this request." : primaryReason)
+                    + " " + guidance,
+                primaryFailure);
         }
         throw primaryFailure;
     }

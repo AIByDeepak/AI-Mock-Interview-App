@@ -2,15 +2,15 @@
 
 Updated: 2026-12-19 (Asia/Kolkata)
 
-## Authoritative current status (reconciled 2026-12-19; Render production 8807a60, local language candidate pending)
+## Authoritative current status (reconciled 2026-12-19; source acdf9a7 live; fallback-guidance candidate tested)
 
 - Requirement ledger `MASTER_TASK_CHECKLIST.md`: **226 total; 3 verified; 61 not started; 32 in progress; 130 partial; 0 tracker-blocked; 0 skipped.** Full acceptance is **1.33% (3/226)**; **223** remain not fully verified.
-- Evidence gaps: **0** rows carry explicit `IMPLEMENTED` status; **110** rows have no automated-test evidence, **112** lack successful requirement-specific browser verification (111 blank cells plus RQ-017 explicitly unverified), and **64** lack requirement-specific proof of current live deployment (63 blank cells plus RQ-017 explicitly marked not deployed). These are documentation-field counts, not test failure counts.
-- External blocker diagnostic: **1** overlapping requirement, RQ-196, after Anthropic returned a billing/credits error. No paid retry was made; a no-charge Groq/Gemini fallback could not be tested without credentials.
-- Render deployment `dep-dcj66ljbc2fs73flu62g` is reported Live for commit `8807a60e8d23560f85f913609335675627245c03`. Public `/api/health` returned UP, database UP, 30 modes, `aiProvider=none`, and `aiConfigured=false`. The public Netlify sign-in page loads, but this reconciliation did not establish the currently published Netlify deployment ID/source SHA. The language candidate is local and undeployed.
-- Candidate checks: focused Java `InterviewStartAuthorizationTest` **29/29**; frontend Node tests **146/146**; lint, TypeScript, Next production build, and diff check pass. The final candidate passed the complete Java 21 Docker/Maven suite **236/236** after the final test-only assertion edit. The deployed health-report fix passed Java 21 Docker/Maven **232/232**.
+- Evidence gaps: **0** rows carry explicit `IMPLEMENTED` status; **110** rows have no automated-test evidence, **112** lack successful requirement-specific browser verification (111 blank cells plus RQ-017 explicitly unverified), and **63** lack recorded current-deployment evidence (63 blank cells). These are documentation-field counts, not test failure counts.
+- External blocker diagnostic: **1** overlapping requirement, RQ-196, after Anthropic previously returned a billing/credits error. No paid retry or cloud inference request was made; real fallback inference remains unverified.
+- Netlify deployment `6b269b28ca77f376673ad713` is Published for `main` at `acdf9a763a421a9b0224134f8442df477474b577`. Render deployment `dep-dcj9ma3bc2fs73fpqlg0` is Live for the same commit. Public `/api/health` returned UP, database UP, 30 modes, `aiProvider=none`, and `aiConfigured=false`. The public Netlify sign-in page loads; signed-in user workflows were not exercised in this check. A local fallback-guidance candidate is tested but not yet pushed/deployed.
+- Candidate checks: deployed source Java 21 Docker/Maven suite **236/236**; local fallback-guidance candidate full Java 21 Docker/Maven suite **237/237**. Focused Java `InterviewStartAuthorizationTest` **29/29**; frontend Node tests **146/146**; lint, TypeScript, Next production build, and diff check pass for the deployed frontend.
 - Provider and integration limits: no cloud inference was made in this verification; Anthropic remains billing-blocked, and there was no Groq/Gemini key available. LiveKit credentials and `JUDGE0_BASE_URL` are absent; Qdrant/embedding production integration is not configured. Physical camera/microphone and authorized-admin browser acceptance were not performed. These do not prevent unrelated local development.
-- Ledger deployment field: 64 rows lack requirement-specific proof of current live deployment (63 blank cells plus RQ-017 explicitly marked not deployed); 162 contain historical or current deployment notes, many associated with earlier releases. This is not proof that 162 features are deployed or accepted.
+- Ledger deployment field: 63 rows lack recorded current-deployment evidence; 163 have a deployment note, some referring to earlier releases. This is not proof that 163 features are deployed or accepted.
 
 ## Historical production deployment and interview authorization snapshot (`e8523a3`, 2026-12-18)
 
