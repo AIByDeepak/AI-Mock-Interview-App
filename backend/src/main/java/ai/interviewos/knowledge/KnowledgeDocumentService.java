@@ -7,9 +7,11 @@ import java.time.Instant;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -50,6 +52,10 @@ public class KnowledgeDocumentService {
         List<UUID> accounts = jdbc.query("SELECT id FROM app_user WHERE id=? FOR UPDATE",
             (rs, row) -> rs.getObject("id", UUID.class), ownerId);
         if (accounts.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found");
+        List<Metadata> duplicate = jdbc.query("SELECT id,filename,character_count,created_at FROM user_knowledge_document "
+                + "WHERE owner_id=? AND content=? ORDER BY created_at,id LIMIT 1",
+            (rs, row) -> metadata(rs), ownerId, content);
+        if (!duplicate.isEmpty()) return duplicate.getFirst();
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM user_knowledge_document WHERE owner_id=?", Integer.class, ownerId);
         if (count != null && count >= MAX_DOCUMENTS_PER_OWNER) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "You have reached the 50-document account limit");
@@ -86,28 +92,72 @@ public class KnowledgeDocumentService {
                 + "WHERE owner_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
             (rs, row) -> new StoredContent(rs.getObject("id", UUID.class), rs.getString("filename"), rs.getString("content")),
             ownerId, MAX_DOCUMENTS_PER_OWNER);
-        List<ScoredDocument> matches = new ArrayList<>();
+        List<ChunkCandidate> candidates = new ArrayList<>();
         for (StoredContent document : documents) {
-            String bestChunk = null;
-            int bestScore = 0;
             for (String chunk : chunks(document.content())) {
-                Set<String> chunkTerms = new LinkedHashSet<>(tokens(chunk));
-                int overlap = (int) queryTerms.stream().filter(chunkTerms::contains).count();
-                int score = queryTerms.isEmpty() ? 0 : (int) Math.round(100d * overlap / queryTerms.size());
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestChunk = chunk;
-                }
+                List<String> chunkTokens = tokens(chunk);
+                if (!chunkTokens.isEmpty()) candidates.add(new ChunkCandidate(document, chunk, chunkTokens));
             }
-            if (bestChunk != null) matches.add(new ScoredDocument(document, bestScore, bestChunk));
         }
-        return matches.stream().sorted(Comparator.comparingInt(ScoredDocument::score).reversed()
+
+        if (candidates.isEmpty()) return List.of();
+        Map<ChunkCandidate, Map<String, Integer>> frequencies = new HashMap<>();
+        Map<ChunkCandidate, Integer> lengths = new HashMap<>();
+        Map<String, Integer> documentFrequency = new HashMap<>();
+        int totalLength = 0;
+        for (ChunkCandidate candidate : candidates) {
+            Map<String, Integer> termFrequency = new HashMap<>();
+            for (String token : candidate.tokens()) termFrequency.merge(token, 1, Integer::sum);
+            frequencies.put(candidate, termFrequency);
+            lengths.put(candidate, candidate.tokens().size());
+            totalLength += candidate.tokens().size();
+            for (String queryTerm : queryTerms) {
+                if (termFrequency.containsKey(queryTerm)) documentFrequency.merge(queryTerm, 1, Integer::sum);
+            }
+        }
+        double averageLength = Math.max(1d, (double) totalLength / candidates.size());
+        Map<UUID, ScoredDocument> bestByDocument = new HashMap<>();
+        for (ChunkCandidate candidate : candidates) {
+            Map<String, Integer> termFrequency = frequencies.get(candidate);
+            int overlap = (int) queryTerms.stream().filter(termFrequency::containsKey).count();
+            if (overlap == 0) continue;
+            int coverage = (int) Math.round(100d * overlap / queryTerms.size());
+            double rankScore = bm25(candidate, queryTerms, frequencies, lengths, documentFrequency,
+                averageLength, candidates.size());
+            ScoredDocument scored = new ScoredDocument(candidate.document(), coverage, rankScore, candidate.text());
+            ScoredDocument previous = bestByDocument.get(candidate.document().id());
+            if (previous == null || scored.rankScore() > previous.rankScore()
+                || (scored.rankScore() == previous.rankScore() && scored.score() > previous.score())) {
+                bestByDocument.put(candidate.document().id(), scored);
+            }
+        }
+        return bestByDocument.values().stream().sorted(Comparator.comparingDouble(ScoredDocument::rankScore).reversed()
+                .thenComparing(Comparator.comparingInt(ScoredDocument::score).reversed())
                 .thenComparing(scored -> scored.document().id()))
             .limit(Math.min(limit, MAX_PERSONAL_MATCHES))
             .map(scored -> new InterviewKnowledgeService.Match("USER-DOC-" + scored.document().id(),
                 scored.document().filename(), scored.excerpt(), "User-provided private document", "User-owned content",
                 scored.score()))
             .toList();
+    }
+
+    private static double bm25(ChunkCandidate candidate, Set<String> queryTerms,
+        Map<ChunkCandidate, Map<String, Integer>> frequencies, Map<ChunkCandidate, Integer> lengths,
+        Map<String, Integer> documentFrequency, double averageLength, int chunkCount) {
+        Map<String, Integer> termFrequency = frequencies.getOrDefault(candidate, Map.of());
+        int chunkLength = lengths.getOrDefault(candidate, 0);
+        double score = 0d;
+        final double k1 = 1.2d;
+        final double b = 0.75d;
+        for (String term : queryTerms) {
+            int tf = termFrequency.getOrDefault(term, 0);
+            if (tf == 0) continue;
+            int df = documentFrequency.getOrDefault(term, 0);
+            double idf = Math.log(1d + (chunkCount - df + 0.5d) / (df + 0.5d));
+            double normalization = tf + k1 * (1d - b + b * chunkLength / averageLength);
+            score += idf * (tf * (k1 + 1d)) / normalization;
+        }
+        return score;
     }
 
     @Transactional
@@ -208,5 +258,6 @@ public class KnowledgeDocumentService {
     }
 
     private record StoredContent(UUID id, String filename, String content) {}
-    private record ScoredDocument(StoredContent document, int score, String excerpt) {}
+    private record ChunkCandidate(StoredContent document, String text, List<String> tokens) {}
+    private record ScoredDocument(StoredContent document, int score, double rankScore, String excerpt) {}
 }
