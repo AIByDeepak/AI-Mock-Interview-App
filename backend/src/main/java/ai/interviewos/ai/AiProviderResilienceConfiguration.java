@@ -12,7 +12,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 @Configuration
 public class AiProviderResilienceConfiguration {
     @Bean
-    RestClientCustomizer aiProviderTimeouts(
+    RestClientCustomizer aiProviderTimeouts(AiProviderResponseBodyLimitInterceptor responseBodyLimit,
         @Value("${ai.provider.connect-timeout:3s}") Duration connectTimeout,
         @Value("${ai.provider.read-timeout:60s}") Duration readTimeout) {
         if (connectTimeout.isNegative() || connectTimeout.isZero() || readTimeout.isNegative() || readTimeout.isZero()) {
@@ -20,6 +20,7 @@ public class AiProviderResilienceConfiguration {
         }
         return builder -> {
             builder.requestFactory(new ProviderTimeoutRequestFactory(connectTimeout, readTimeout));
+            builder.requestInterceptor(responseBodyLimit);
         };
     }
 

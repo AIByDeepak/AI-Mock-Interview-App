@@ -1,5 +1,7 @@
 export const MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024;
 const RESUME_EXTENSIONS = new Set(["pdf", "docx", "txt"]);
+export const MAX_JOB_DESCRIPTION_CHARS = 20_000;
+const JOB_DESCRIPTION_EXTENSIONS = new Set(["pdf", "docx", "txt"]);
 
 export function validateResumeUpload(file) {
   if (!file || typeof file.name !== "string") return "Choose a PDF, DOCX, or TXT resume.";
@@ -9,6 +11,33 @@ export function validateResumeUpload(file) {
   if (!Number.isFinite(file.size) || file.size <= 0) return "Choose a non-empty resume file.";
   if (file.size > MAX_RESUME_UPLOAD_BYTES) return "Resume files must be 5 MB or smaller.";
   return "";
+}
+
+export function readDroppedResumeFile(files) {
+  const selectedFiles = Array.from(files ?? []);
+  if (selectedFiles.length === 0) return { file: null, error: "Drop one PDF, DOCX, or TXT resume here." };
+  if (selectedFiles.length > 1) return { file: null, error: "Drop one resume at a time." };
+  const file = selectedFiles[0];
+  const error = validateResumeUpload(file);
+  return error ? { file: null, error } : { file, error: "" };
+}
+
+export function validateJobDescriptionUpload(file) {
+  if (!file || typeof file.name !== "string") return "Choose a PDF, DOCX, or TXT job description.";
+  if (!file.name.trim()) return "The selected file needs a filename ending in .pdf, .docx, or .txt.";
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  if (!extension || !JOB_DESCRIPTION_EXTENSIONS.has(extension)) return "Unsupported file. Choose a PDF, DOCX, or TXT job description.";
+  if (!Number.isFinite(file.size) || file.size <= 0) return "Choose a non-empty job description file.";
+  if (file.size > MAX_RESUME_UPLOAD_BYTES) return "Job description files must be 5 MB or smaller.";
+  return "";
+}
+
+export function readParsedJobDescription(payload, fallbackFilename = "job-description") {
+  if (!payload || typeof payload !== "object") throw new Error("The job description parser returned an invalid response.");
+  if (typeof payload.text !== "string" || !payload.text.trim()) throw new Error("The parser returned no job description text. Try a text-based PDF, DOCX, or TXT file.");
+  if (payload.text.length > MAX_JOB_DESCRIPTION_CHARS) throw new Error("The extracted job description exceeded the 20,000 character limit.");
+  const filename = typeof payload.filename === "string" && payload.filename.trim() ? payload.filename.trim().slice(0, 180) : fallbackFilename;
+  return { filename, text: payload.text };
 }
 
 export function canShareCareerContext({ token, consent, consentReady, consentBusy }) {

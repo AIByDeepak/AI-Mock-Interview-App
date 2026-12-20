@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelSpeechOutput, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 test("permission and missing-device failures end a voice capture attempt", () => {
   for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) assert.equal(isTerminalSpeechError(error), true);
@@ -124,6 +124,21 @@ test("push-to-talk recognized speech stays in the editable answer and never auto
   assert.equal(shouldAutoSubmitRecognizedTranscript(false, false), false);
   assert.equal(shouldAutoSubmitRecognizedTranscript(true, true), false);
   assert.equal(shouldAutoSubmitRecognizedTranscript(true, false), true);
+});
+
+test("replayed final recognition snapshots do not duplicate transcript segments or VAD submissions", () => {
+  const seen = new Set();
+  const firstSnapshot = [
+    { isFinal: true, 0: { transcript: "yes" } },
+    { isFinal: true, 0: { transcript: "yes" } },
+  ];
+  const replayedSnapshot = [
+    ...firstSnapshot,
+    { isFinal: true, 0: { transcript: "and then I fixed it" } },
+  ];
+  assert.deepEqual(collectNewFinalSpeechSegments(firstSnapshot, seen), ["yes", "yes"]);
+  assert.deepEqual(collectNewFinalSpeechSegments(replayedSnapshot, seen), ["and then I fixed it"]);
+  assert.deepEqual(collectNewFinalSpeechSegments(replayedSnapshot, seen), []);
 });
 
 test("late microphone permission results are stale after cancel or unmount", () => {

@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Target } from "lucide-react";
 import styles from "./LearningPathStudio.module.css";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_WEEKLY_TARGET, MAX_DAILY_TARGET, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeTargetRole, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
 
 type SavedSession = { mode: string; created_at: string };
 
@@ -16,7 +16,7 @@ function subscribeLearningGoal(callback: () => void) {
   };
 }
 
-const DEFAULT_PLAN_SNAPSHOT = JSON.stringify({ version: 2, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [] });
+const DEFAULT_PLAN_SNAPSHOT = JSON.stringify({ version: 3, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [], practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "" });
 
 function readPlanSnapshot(accountId: string) {
   try { return readLearningPlanSnapshot(window.localStorage, accountId); }
@@ -37,13 +37,19 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   );
   const plan = useMemo(() => {
     try { return JSON.parse(planSnapshot) as ReturnType<typeof readLearningPlan>; }
-    catch { return { version: 2, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [] }; }
+    catch { return { version: 3, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [], practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "" }; }
   }, [planSnapshot]);
   const [storageError, setStorageError] = useState("");
+  const [clockNow, setClockNow] = useState(() => Date.now());
 
-  const progress = useMemo(() => weeklySessionProgress(sessions, plan.weeklyTarget), [sessions, plan.weeklyTarget]);
-  const dailyProgress = useMemo(() => dailySessionProgress(sessions, plan.dailyTarget), [sessions, plan.dailyTarget]);
-  const recommendations = useMemo(() => recommendPracticeModes(sessions, modes), [sessions, modes]);
+  useEffect(() => {
+    const interval = window.setInterval(() => setClockNow(Date.now()), 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const progress = useMemo(() => weeklySessionProgress(sessions, plan.weeklyTarget, clockNow), [sessions, plan.weeklyTarget, clockNow]);
+  const dailyProgress = useMemo(() => dailySessionProgress(sessions, plan.dailyTarget, clockNow), [sessions, plan.dailyTarget, clockNow]);
+  const recommendations = useMemo(() => recommendPracticeModes(sessions, modes, 4, clockNow, plan), [sessions, modes, plan, clockNow]);
 
   function updatePlan(updates: Partial<ReturnType<typeof readLearningPlan>>) {
     let saved = false;
@@ -64,6 +70,21 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   return <section className={styles.root} aria-label="Personal learning path">
     <div className={styles.goalCard}>
       <div className={styles.goalTop}><span className={styles.icon}><Target size={18}/></span><div><span className={styles.eyebrow}>DAILY AND WEEKLY PRACTICE GOALS</span><h2>Build a steady practice habit</h2></div></div>
+      <div className={styles.preferences}>
+        <label className={styles.preferenceField}>What do you want to focus on?
+          <select aria-label="Learning focus goal" value={plan.practiceGoal} onChange={(event) => updatePlan({ practiceGoal: event.target.value })}>
+            <option value="balanced">Balanced preparation</option>
+            <option value="coding">Coding and problem solving</option>
+            <option value="system-design">System design</option>
+            <option value="communication">Communication and behavioral</option>
+            <option value="technical-depth">Technical depth</option>
+          </select>
+        </label>
+        <label className={styles.preferenceField}>Target role
+          <input aria-label="Target role" type="text" value={plan.targetRole} maxLength={MAX_TARGET_ROLE_CHARS} placeholder="e.g. Backend Engineer" onChange={(event) => updatePlan({ targetRole: normalizeTargetRole(event.target.value) })}/>
+          <small>{plan.targetRole.length}/{MAX_TARGET_ROLE_CHARS} · saved for this account in this browser</small>
+        </label>
+      </div>
       <div className={styles.targetRow}><label className={styles.targetPicker}>Daily target <select aria-label="Daily practice target" value={plan.dailyTarget} onChange={(event) => updatePlan({ dailyTarget: Number(event.target.value) })}>
           {Array.from({ length: MAX_DAILY_TARGET - MIN_DAILY_TARGET + 1 }, (_, index) => index + MIN_DAILY_TARGET).map((target) => <option key={target} value={target}>{target} {target === 1 ? "session" : "sessions"}</option>)}
         </select></label>
@@ -85,9 +106,9 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
       <small className={styles.topicCount}>{plan.completedTopics.length} topics marked complete</small>
     </div>
     <div className={styles.recommendations}>
-      <div><span className={styles.eyebrow}>PRACTICE COVERAGE FALLBACK</span><h2>Choose a less-practiced mode</h2><p>No structured evaluation scores are available yet, so recommendations compare saved session counts. Topic checklist choices are manual and separate from session history.</p></div>
+      <div><span className={styles.eyebrow}>PRACTICE COVERAGE FALLBACK</span><h2>Choose a focused practice mode</h2><p>There are no structured evaluation scores yet. Your selected goal and target role guide the ranking; saved session counts favor less-practiced modes within those matches. These preferences stay in this account’s browser plan and are not sent to AI.</p></div>
       {recommendations.length ? <div className={styles.cards}>{recommendations.map(({ mode, count }, index) => <article className={styles.card} key={mode}>
-        <span className={styles.rank}>FOCUS {index + 1}</span><strong>{mode}</strong><span className={styles.count}>{count} saved {count === 1 ? "session" : "sessions"}</span>
+        <span className={styles.rank}>{practiceModePreferenceMatch(mode, plan).goalMatch ? "GOAL MATCH" : practiceModePreferenceMatch(mode, plan).roleMatch ? "ROLE MATCH" : `COVERAGE ${index + 1}`}</span><strong>{mode}</strong><span className={styles.count}>{count} saved {count === 1 ? "session" : "sessions"}</span>
         <button type="button" onClick={() => onStartPractice(mode)}>Practice this mode <ArrowRight size={14}/></button>
       </article>)}</div> : <p className={styles.empty}>No interview modes are available from the API yet.</p>}
     </div>

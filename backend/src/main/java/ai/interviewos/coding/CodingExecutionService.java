@@ -31,6 +31,7 @@ public class CodingExecutionService {
         "java", new Language(62, ""),       // Java
         "python", new Language(71, ""),     // Python 3
         "go", new Language(60, ""),         // Go
+        "sql", new Language(43, ""),        // SQL (SQLite 3) in the standard Judge0 CE catalog
         "cpp17", new Language(54, "-std=c++17"),
         "cpp20", new Language(105, "-std=c++20")
     );

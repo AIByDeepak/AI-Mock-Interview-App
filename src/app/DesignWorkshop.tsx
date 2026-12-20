@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, MoveDown, MoveLeft, MoveRight, MoveUp, Plus, Redo2, RotateCcw, Server, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, layoutSequenceDiagram, moveDiagramNode, panDiagramTransform, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
 import { loadDesignBoard, saveDesignBoard, saveLocalDesignBoard } from "./designBoardPersistence.mjs";
+import { rasterizeDesignDiagramSvg, renderDesignDiagramSvg } from "./designDiagramExport.mjs";
 
 type DiagramMode = "HLD" | "LLD";
 type NodeKind = "client" | "service" | "database" | "queue" | "class" | "load-balancer" | "api-gateway" | "cache" | "cdn" | "object-storage" | "kubernetes" | "interface" | "participant";
@@ -44,6 +45,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
   const nodeDrag = useRef<NodeDrag | null>(null);
   const history = useRef({ HLD: createDiagramHistory(freshDiagram()), LLD: createDiagramHistory(freshDiagram()) });
   const [mode, setMode] = useState<DiagramMode>("HLD");
+  const [lldView, setLldView] = useState<"graph" | "sequence">("graph");
   const [diagram, setDiagram] = useState<SavedDiagram>(freshDiagram);
   const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 570 });
   const [transform, setTransform] = useState({ scale: 1, x: 0, y: 0 });
@@ -281,6 +283,27 @@ export default function DesignWorkshop({ token }: { token: string }) {
     setNotice("Diagram exported as JSON.");
   }
 
+  async function exportDiagramImage(format: "svg" | "png") {
+    if (!ready) return;
+    let url = "";
+    try {
+      const svg = renderDesignDiagramSvg(diagram, mode);
+      const blob = format === "svg"
+        ? new Blob([svg], { type: "image/svg+xml;charset=utf-8" })
+        : await rasterizeDesignDiagramSvg(svg);
+      url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `interviewos-${mode.toLowerCase()}-diagram.${format}`;
+      anchor.click();
+      setNotice(`Diagram exported as ${format.toUpperCase()}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : `Could not export diagram as ${format.toUpperCase()}.`);
+    } finally {
+      if (url) window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+  }
+
   async function importDiagram(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
@@ -306,17 +329,32 @@ export default function DesignWorkshop({ token }: { token: string }) {
   }
 
   const positions = new Map(diagram.nodes.map((node) => [node.id, node]));
+  const sequenceLayout = layoutSequenceDiagram(diagram) as {
+    participants: { id: string; title: string; detail: string; x: number; centerX: number; index: number }[];
+    messages: { id: string; from: string; to: string; label: string; order: number; y: number }[];
+    participantWidth: number; width: number; height: number; lifelineTop: number; lifelineBottom: number;
+    hasParticipants: boolean; hasMessages: boolean;
+  };
+  const sequenceView = mode === "LLD" && lldView === "sequence";
+  const stageWidth = sequenceView ? sequenceLayout.width : canvasSize.width;
+  const stageHeight = sequenceView ? sequenceLayout.height : canvasSize.height;
   return <div className={styles.page}>
     <header className={styles.heading}><div><div className={styles.eyebrow}><Layers3 size={13}/> SYSTEM DESIGN PRACTICE</div><h1>Design workshop</h1><p>Sketch service boundaries or class relationships. HLD and LLD boards sync to your account and remain available in this browser.</p><small className={styles.syncStatus} role="status">{!ready ? "Loading your board…" : savedToAccount ? "Saved to your account" : "Saving a local draft"}</small></div><div className={styles.modeSwitch} role="group" aria-label="Diagram detail level"><button className={mode === "HLD" ? styles.modeActive : ""} onClick={() => changeMode("HLD")}>High-level design</button><button className={mode === "LLD" ? styles.modeActive : ""} onClick={() => changeMode("LLD")}>Low-level design</button></div></header>
     <div className={styles.toolbar}>
       <div className={styles.palette} aria-label="Add design component">
         {(mode === "HLD" ? ["client","load-balancer","api-gateway","service","cache","database","queue","cdn","object-storage","kubernetes"] as NodeKind[] : ["class","interface","participant","service","database","queue"] as NodeKind[]).map((kind) => { const Icon = icons[kind]; return <button key={kind} className={styles.tool} onClick={() => addNode(kind)}><Icon size={15}/><span>{templates[kind].title}</span><Plus size={12}/></button>; })}
       </div>
+      {mode === "LLD" && <div className={styles.viewToggle} role="group" aria-label="LLD diagram view">
+        <button type="button" className={lldView === "graph" ? styles.modeActive : ""} aria-pressed={lldView === "graph"} onClick={() => setLldView("graph")}>Graph</button>
+        <button type="button" className={lldView === "sequence" ? styles.modeActive : ""} aria-pressed={lldView === "sequence"} onClick={() => setLldView("sequence")}>Sequence</button>
+      </div>}
       <div className={styles.actions} role="group" aria-label="Diagram editing actions">
         <button onClick={() => restoreHistory("undo")} className={styles.action} disabled={!ready || !historyState.canUndo} aria-label="Undo diagram change" title="Undo (Ctrl/Command+Z)"><Undo2 size={14}/> Undo</button>
         <button onClick={() => restoreHistory("redo")} className={styles.action} disabled={!ready || !historyState.canRedo} aria-label="Redo diagram change" title="Redo (Ctrl/Command+Shift+Z)"><Redo2 size={14}/> Redo</button>
         <button onClick={autoLayout} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Automatically arrange components" title="Arrange components in a non-overlapping grid"><Layers3 size={14}/> Auto layout</button>
         <button onClick={exportDiagram} className={styles.action} disabled={!ready} aria-label="Export diagram as JSON"><ArrowDownToLine size={14}/> Export</button>
+        <button onClick={() => void exportDiagramImage("svg")} className={styles.action} disabled={!ready} aria-label="Download diagram as SVG">SVG</button>
+        <button onClick={() => void exportDiagramImage("png")} className={styles.action} disabled={!ready} aria-label="Download diagram as PNG">PNG</button>
         <label className={styles.action} aria-label={`Import ${mode} diagram JSON`}>Import<input className={styles.fileInput} type="file" accept="application/json,.json" disabled={!ready} onChange={importDiagram}/></label>
         <button onClick={resetDiagram} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Clear diagram board"><RotateCcw size={14}/> Clear board</button>
       </div>
@@ -333,8 +371,35 @@ export default function DesignWorkshop({ token }: { token: string }) {
       </div>
     </div>
     <section className={styles.layout}>
-      <div ref={boardRef} className={styles.board} aria-label={`${mode} diagram canvas`} aria-busy={!ready} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={handleBoardPointerUp} onPointerCancel={handleBoardPointerUp} onWheel={handleBoardWheel}>
-        <div className={styles.stage} style={{ width: canvasSize.width, height: canvasSize.height, transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}>
+      <div ref={boardRef} className={styles.board} aria-label={sequenceView ? "LLD sequence diagram canvas" : `${mode} diagram canvas`} aria-busy={!ready} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={handleBoardPointerUp} onPointerCancel={handleBoardPointerUp} onWheel={handleBoardWheel}>
+        <div className={styles.stage} style={{ width: stageWidth, height: stageHeight, transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}>
+        {sequenceView ? <>
+          <svg className={styles.sequenceSvg} width={sequenceLayout.width} height={sequenceLayout.height} viewBox={`0 0 ${sequenceLayout.width} ${sequenceLayout.height}`} role="img" aria-label={`Sequence diagram with ${sequenceLayout.participants.length} participants and ${sequenceLayout.messages.length} messages`}>
+            <defs><marker id="sequence-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z"/></marker></defs>
+            {sequenceLayout.participants.map((participant) => <g key={participant.id}>
+              <rect className={styles.sequenceActor} x={participant.x} y={24} width={sequenceLayout.participantWidth} height={44} rx={9}/>
+              <text className={styles.sequenceActorTitle} x={participant.centerX} y={43}>{participant.title.slice(0, 24)}</text>
+              <text className={styles.sequenceActorDetail} x={participant.centerX} y={57}>{participant.detail.slice(0, 28)}</text>
+              <line className={styles.sequenceLifeline} x1={participant.centerX} y1={sequenceLayout.lifelineTop} x2={participant.centerX} y2={sequenceLayout.lifelineBottom}/>
+            </g>)}
+            {sequenceLayout.messages.map((message) => {
+              const from = sequenceLayout.participants.find((participant) => participant.id === message.from);
+              const to = sequenceLayout.participants.find((participant) => participant.id === message.to);
+              if (!from || !to) return null;
+              const direction = from.centerX < to.centerX ? 1 : -1;
+              const startX = from.centerX + direction * 8;
+              const endX = to.centerX - direction * 8;
+              const label = message.label.slice(0, 48);
+              return <g key={message.id}>
+                <text className={styles.sequenceNumber} x={12} y={message.y + 4}>{message.order}</text>
+                <line className={styles.sequenceMessage} x1={startX} y1={message.y} x2={endX} y2={message.y} markerEnd="url(#sequence-arrow)"/>
+                <text className={styles.sequenceMessageLabel} x={(from.centerX + to.centerX) / 2} y={message.y - 8}>{label}</text>
+              </g>;
+            })}
+          </svg>
+          {!sequenceLayout.hasParticipants && <div className={styles.sequenceEmpty} role="status"><b>No sequence participants yet</b><small>Add participants to represent actors or services. Then connect them in Graph view to create ordered messages.</small><button type="button" className={styles.action} disabled={!ready} onClick={() => { setLldView("graph"); addNode("participant"); }}>Add first participant</button></div>}
+          {sequenceLayout.hasParticipants && !sequenceLayout.hasMessages && <div className={styles.sequenceEmpty} role="status"><b>Participants are ready; no messages yet</b><small>Add another participant, then create a connection in Graph view. Connections become sequence messages in their saved order.</small><div className={styles.sequenceEmptyActions}><button type="button" className={styles.action} disabled={!ready} onClick={() => { setLldView("graph"); addNode("participant"); }}>Add participant</button><button type="button" className={styles.action} disabled={!ready} onClick={() => setLldView("graph")}>Open graph view</button></div></div>}
+        </> : <>
         <svg className={styles.edges} width={canvasSize.width} height={canvasSize.height} viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`} aria-hidden="true">
           {diagram.edges.map((edge) => { const from = positions.get(edge.from), to = positions.get(edge.to); if (!from || !to) return null; const x1=from.x+NODE_WIDTH/2,y1=from.y+NODE_HEIGHT/2,x2=to.x+NODE_WIDTH/2,y2=to.y+NODE_HEIGHT/2; return <g key={edge.id}><line x1={x1} y1={y1} x2={x2} y2={y2}/><text x={(x1+x2)/2} y={(y1+y2)/2-7}>{edge.label}</text></g>; })}
         </svg>
@@ -342,6 +407,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
         {diagram.nodes.map((node) => { const Icon = icons[node.kind]; return <article key={node.id} data-diagram-node="true" className={`${styles.node} ${selectedId === node.id ? styles.nodeSelected : ""}`} style={{ left: node.x, top: node.y, touchAction: "none" }} onPointerDown={(event) => startNodeDrag(event, node)} onPointerMove={dragNode} onPointerUp={finishNodeDrag} onPointerCancel={finishNodeDrag} onLostPointerCapture={finishNodeDrag} onKeyDown={(event) => { const d=event.shiftKey?20:8; const step={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]} as const; const delta=step[event.key as keyof typeof step]; if(delta && ready){event.preventDefault();updateDiagram((current)=>({...current,nodes:moveDiagramNode(current.nodes,node.id,node.x+delta[0],node.y+delta[1],canvasSize.width,canvasSize.height)}));} }} tabIndex={0} aria-label={`${node.title}, draggable component. Use arrow keys to move.`}>
             <div className={styles.nodeIcon}><Icon size={16}/></div><div className={styles.nodeCopy}><b>{node.title || "Untitled"}</b><small>{node.detail || "Add a responsibility"}</small></div>
           </article>; })}
+        </>}
         </div>
       </div>
       <aside className={styles.inspector} aria-label="Component inspector">

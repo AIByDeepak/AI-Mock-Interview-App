@@ -116,6 +116,33 @@ export function autoLayoutDiagram(nodes, options = {}) {
   };
 }
 
+/** Lay out an LLD sequence view from participant nodes and edge insertion order. */
+export function layoutSequenceDiagram(diagram, options = {}) {
+  const participantWidth = Math.max(100, Number.isFinite(options.participantWidth) ? options.participantWidth : 150);
+  const participantGap = Math.max(participantWidth + 24, Number.isFinite(options.participantGap) ? options.participantGap : 220);
+  const top = Math.max(12, Number.isFinite(options.top) ? options.top : 24);
+  const participants = (Array.isArray(diagram?.nodes) ? diagram.nodes : [])
+    .filter((node) => node?.kind === "participant")
+    .map((node, index) => ({ id: node.id, title: node.title || "Untitled participant", detail: node.detail || "", x: 32 + index * participantGap, index }));
+  const participantIds = new Set(participants.map(({ id }) => id));
+  const messages = (Array.isArray(diagram?.edges) ? diagram.edges : [])
+    .filter((edge) => participantIds.has(edge?.from) && participantIds.has(edge?.to))
+    .map((edge, index) => ({ id: edge.id, from: edge.from, to: edge.to, label: edge.label || "Message", order: index + 1, y: top + 82 + index * 64 }));
+  const width = Math.max(420, 64 + participantWidth + Math.max(0, participants.length - 1) * participantGap);
+  const height = Math.max(220, top + 112 + messages.length * 64);
+  return {
+    participants: participants.map((participant) => ({ ...participant, centerX: participant.x + participantWidth / 2 })),
+    messages,
+    participantWidth,
+    width,
+    height,
+    lifelineTop: top + 58,
+    lifelineBottom: height - 24,
+    hasParticipants: participants.length > 0,
+    hasMessages: messages.length > 0,
+  };
+}
+
 function copyDiagram(diagram) {
   if (!diagram || !Array.isArray(diagram.nodes) || !Array.isArray(diagram.edges)) {
     throw new TypeError("A diagram history snapshot needs nodes and edges arrays.");

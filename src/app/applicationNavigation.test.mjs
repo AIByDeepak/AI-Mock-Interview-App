@@ -5,6 +5,7 @@ import ts from "typescript";
 
 const sourceText = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 const providerSettingsText = readFileSync(new URL("./AiProviderSettings.tsx", import.meta.url), "utf8");
+const providerStatusModelText = readFileSync(new URL("./providerStatusModel.mjs", import.meta.url), "utf8");
 const source = ts.createSourceFile("page.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 function nodesMatching(predicate) {
@@ -90,22 +91,25 @@ test("failed AI opening questions can be retried on the saved session", () => {
 test("AI Insights checks a selected transcript before analyzing it", () => {
   const compact = sourceText.replaceAll(/\s+/g, "");
   assert.ok(compact.includes('aria-label="Interviewtoanalyze"'), "users should be able to choose a saved interview");
-  assert.match(compact, /api\/sessions\/\$\{selectedInsightSessionId\}\/turns/);
+  assert.ok(compact.includes("insightEligibility.eligibleIds.includes(session.id)"), "the menu should contain only transcript-verified completed sessions");
   assert.ok(compact.includes('!insightHasTranscript'), "analysis should stay disabled until transcript turns exist");
-  assert.ok(compact.includes('Thissessionhasnotranscriptturnsyet.'), "empty transcripts should offer a clear next step");
+  assert.ok(compact.includes("Nocompletedinterviewhasasavedtranscriptyet."), "empty eligibility should offer a clear next step");
+  assert.ok(compact.includes("Rechecktranscripts"), "failed checks should have an actionable retry");
   assert.ok(compact.includes('sessionId:selectedInsightSessionId'), "analysis should use the selected session");
 });
 
 test("provider credential and model access are not described as successful AI inference", () => {
   assert.doesNotMatch(sourceText, /AI coach connected|Backend and AI connected|Provider connected/);
   assert.match(sourceText, /provider active · inference unverified/i);
-  assert.match(providerSettingsText, /Credential saved/);
-  assert.match(providerSettingsText, /Active · inference untested/);
-  assert.match(providerSettingsText, /Inference verified/);
+  assert.match(providerSettingsText, /Credential · \{providerCredentialLabel\(current\)\}/);
+  assert.match(providerSettingsText, /Inference · \{providerInferenceLabel\(current\)\}/);
+  assert.match(providerStatusModelText, /"Connected"/);
+  assert.match(providerStatusModelText, /"Untested"/);
+  assert.match(providerStatusModelText, /"Verified for selected model"/);
   assert.match(providerSettingsText, /Credential storage, model discovery, and inference are separate checks/);
-  assert.match(providerSettingsText, /Billing blocked/);
-  assert.match(providerSettingsText, /Rate limited/);
-  assert.match(providerSettingsText, /Temporarily unavailable/);
+  assert.match(providerStatusModelText, /"Billing blocked"/);
+  assert.match(providerStatusModelText, /"Rate limited"/);
+  assert.match(providerStatusModelText, /"Unavailable"/);
   assert.match(providerSettingsText, /saved model is not in the provider.s current discovered catalog/i);
   assert.match(providerSettingsText, /Select a currently returned model/);
 });

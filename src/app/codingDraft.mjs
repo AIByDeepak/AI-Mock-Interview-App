@@ -1,5 +1,5 @@
 export const CODING_LANGUAGES = Object.freeze(["javascript", "typescript", "java", "python", "go", "sql", "cpp17", "cpp20"]);
-export const EXECUTABLE_CODING_LANGUAGES = Object.freeze(["javascript", "typescript", "java", "python", "go", "cpp17", "cpp20"]);
+export const EXECUTABLE_CODING_LANGUAGES = Object.freeze(["javascript", "typescript", "java", "python", "go", "sql", "cpp17", "cpp20"]);
 export const MAX_SOURCE_CHARS = 20_000;
 export const MAX_STDIN_CHARS = 4_000;
 export const MAX_CODING_OUTPUT_CHARS = 16_000;
@@ -45,7 +45,7 @@ export function validateCodingReviewSource(source, exceededLimit = false) {
 
 /** @param {{language?: string, source?: string, stdin?: string, sourceExceededLimit?: boolean, stdinExceededLimit?: boolean}} [input] */
 export function validateCodingExecutionInput({ language, source, stdin, sourceExceededLimit = false, stdinExceededLimit = false } = {}) {
-  if (!EXECUTABLE_CODING_LANGUAGES.includes(language)) return "SQL stays editable here. SQL execution requires a separately isolated database sandbox.";
+  if (!EXECUTABLE_CODING_LANGUAGES.includes(language)) return "Choose a supported programming language for sandbox execution.";
   const sourceError = validateCodingReviewSource(source, sourceExceededLimit);
   if (sourceError) return sourceError;
   if (stdinExceededLimit || typeof stdin !== "string" || stdin.length > MAX_STDIN_CHARS) {

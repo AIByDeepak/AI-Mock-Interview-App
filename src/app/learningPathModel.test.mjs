@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_WEEKLY_TARGET, learningPlanStorageKey, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeWeeklyTarget, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, learningPlanStorageKey, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 
@@ -70,6 +70,23 @@ test("recommendations favor least-practiced modes without fabricating history", 
   assert.deepEqual(recommendPracticeModes([], ["A", "B"], 5, NOW), [{ mode: "A", count: 0 }, { mode: "B", count: 0 }]);
 });
 
+test("candidate goal and target role preferences rank relevant modes before coverage counts", () => {
+  const history = [
+    { mode: "DSA & Coding", created_at: "2026-12-17T10:00:00.000Z" },
+    { mode: "DSA & Coding", created_at: "2026-12-17T11:00:00.000Z" },
+    { mode: "Backend Engineering", created_at: "2026-12-17T12:00:00.000Z" },
+  ];
+  const modes = ["Behavioral Interview", "DSA & Coding", "Backend Engineering", "System Design"];
+  assert.deepEqual(recommendPracticeModes(history, modes, 4, NOW, { practiceGoal: "coding", targetRole: "Backend Engineer" }), [
+    { mode: "DSA & Coding", count: 2 },
+    { mode: "Backend Engineering", count: 1 },
+    { mode: "Behavioral Interview", count: 0 },
+    { mode: "System Design", count: 0 },
+  ]);
+  assert.deepEqual(practiceModePreferenceMatch("Backend Engineering", { targetRole: "Backend Engineer" }), { goalMatch: false, roleMatch: true });
+  assert.deepEqual(practiceModePreferenceMatch("System Design", { practiceGoal: "system-design" }), { goalMatch: true, roleMatch: false });
+});
+
 test("learning recommendations ignore malformed and future-dated session records", () => {
   assert.deepEqual(recommendPracticeModes([
     { mode: "DSA", created_at: "2026-12-17T10:00:00.000Z" },
@@ -87,16 +104,20 @@ test("learning plan persists bounded daily, weekly, and explicit topic choices p
   const accountA = "account-a";
   const accountB = "account-b";
   assert.deepEqual(readLearningPlan(storage, accountA), {
-    version: 2, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [],
+    version: 3, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [],
+    practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "",
   });
   assert.equal(writeLearningPlan(storage, accountA, {
     weeklyTarget: 6, dailyTarget: 3, completedTopics: [" DSA ", "System Design", "dsa", "x".repeat(MAX_TOPIC_NAME_CHARS + 10)],
+    practiceGoal: "coding", targetRole: "  Backend\nEngineer  ",
   }), true);
   assert.deepEqual(readLearningPlan(storage, accountA), {
-    version: 2, weeklyTarget: 6, dailyTarget: 3,
+    version: 3, weeklyTarget: 6, dailyTarget: 3,
     completedTopics: ["DSA", "System Design", "x".repeat(MAX_TOPIC_NAME_CHARS)],
+    practiceGoal: "coding", targetRole: "Backend Engineer",
   });
   assert.equal(readLearningPlan(storage, accountB).dailyTarget, DEFAULT_DAILY_TARGET);
+  assert.equal(readLearningPlan(storage, accountB).practiceGoal, DEFAULT_PRACTICE_GOAL);
   assert.equal(readWeeklyTarget(storage, accountA), 6);
   assert.equal(writeWeeklyTarget(storage, accountA, 4), true);
   assert.deepEqual(readLearningPlan(storage, accountA).completedTopics, ["DSA", "System Design", "x".repeat(MAX_TOPIC_NAME_CHARS)]);
@@ -105,13 +126,24 @@ test("learning plan persists bounded daily, weekly, and explicit topic choices p
   assert.equal(writeLearningPlan(storage, accountB, { completedTopics: oversizedTopics }), true);
   assert.equal(readLearningPlan(storage, accountB).completedTopics.length, MAX_COMPLETED_TOPICS);
   assert.equal(normalizeCompletedTopics(oversizedTopics).length, MAX_COMPLETED_TOPICS);
+  assert.equal(normalizeTargetRole(` ${"x".repeat(MAX_TARGET_ROLE_CHARS + 20)} `).length, MAX_TARGET_ROLE_CHARS);
+  assert.equal(normalizeTargetRole("Developer\u0000\nRole"), "Developer Role");
+  assert.equal(normalizePracticeGoal("send-everything-to-ai"), DEFAULT_PRACTICE_GOAL);
+  assert.equal(writeLearningPlan(storage, accountA, { targetRole: "private-role", practiceGoal: "not-a-goal" }), true);
+  assert.equal(readLearningPlan(storage, accountA).practiceGoal, DEFAULT_PRACTICE_GOAL);
 });
 
 test("learning plan migrates version-one weekly targets and safely rejects unavailable storage", () => {
   const storage = memoryStorage();
   storage.setItem(learningPlanStorageKey("legacy"), JSON.stringify({ version: 1, weeklyTarget: 7 }));
   assert.deepEqual(readLearningPlan(storage, "legacy"), {
-    version: 2, weeklyTarget: 7, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [],
+    version: 3, weeklyTarget: 7, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [],
+    practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "",
+  });
+  storage.setItem(learningPlanStorageKey("legacy-v2"), JSON.stringify({ version: 2, weeklyTarget: 5, dailyTarget: 2, completedTopics: ["DSA"] }));
+  assert.deepEqual(readLearningPlan(storage, "legacy-v2"), {
+    version: 3, weeklyTarget: 5, dailyTarget: 2, completedTopics: ["DSA"],
+    practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "",
   });
   assert.equal(writeLearningPlan({ getItem: () => null, setItem: () => { throw new Error("quota"); } }, "legacy", { dailyTarget: 2 }), false);
   assert.equal(learningPlanStorageKey("x".repeat(129)), null);

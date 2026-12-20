@@ -139,6 +139,31 @@ class AiRuntimeFallbackTest {
     }
 
     @Test
+    void explicitConsentCannotEnablePaidOrNonAllowlistedProviderFallback() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "active-ciphertext", true);
+        AiProviderService.StoredProvider paidOpenAi = stored("openai", "openai-ciphertext", false, true);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, paidOpenAi));
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.decrypt(active, owner)).thenReturn("test-anthropic-key");
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            throw AiProviderErrors.sanitized(provider.id(), 503);
+        });
+
+        assertThrows(ResponseStatusException.class, () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(List.of("anthropic"), attempted);
+        verify(providers).configuredProviders(owner);
+        verify(providers, never()).decrypt(paidOpenAi, owner);
+        verify(providers, never()).catalog("openai");
+    }
+
+    @Test
     void billingBlockedPrimaryExplainsHowToEnableFallbackWithoutCallingAnUnconsentedProvider() {
         UUID owner = UUID.randomUUID();
         AiProviderService providers = mock(AiProviderService.class);
@@ -279,6 +304,38 @@ class AiRuntimeFallbackTest {
         assertEquals(List.of("anthropic", "groq"), attempted);
         verify(quota).reserve(owner);
         verify(providers).decrypt(groq, owner);
+    }
+
+    @Test
+    void billingBlockedFallbackStopsTheChainWithoutRetryingOrCallingAnotherProvider() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "anthropic-ciphertext", true);
+        AiProviderService.StoredProvider groq = stored("groq", "groq-ciphertext", false, true);
+        AiProviderService.StoredProvider gemini = stored("gemini", "gemini-ciphertext", false, true);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, groq, gemini));
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.catalog("groq")).thenReturn(provider("groq"));
+        when(providers.catalog("gemini")).thenReturn(provider("gemini"));
+        when(providers.decrypt(active, owner)).thenReturn("test-anthropic-key");
+        when(providers.decrypt(groq, owner)).thenReturn("test-groq-key");
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            if (provider.id().equals("anthropic")) throw AiProviderErrors.sanitized("anthropic", 503);
+            throw AiProviderErrors.sanitized("groq", 402);
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertEquals(List.of("anthropic", "groq"), attempted);
+        verify(providers).decrypt(groq, owner);
+        verify(providers, never()).decrypt(gemini, owner);
+        verify(quota).reserve(owner);
     }
 
     @Test

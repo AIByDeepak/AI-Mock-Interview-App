@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import ai.interviewos.security.ApiSecurityErrors;
@@ -30,6 +31,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @WebMvcTest(AdminController.class)
 @AutoConfigureMockMvc
@@ -37,6 +41,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class AdminControllerAuthorizationTest {
     @Autowired MockMvc mvc;
     @Autowired MeterRegistry metrics;
+    @Autowired ObjectMapper objectMapper;
     @MockBean JdbcTemplate jdbc;
 
     @BeforeEach
@@ -67,12 +72,17 @@ class AdminControllerAuthorizationTest {
         when(jdbc.queryForList("SELECT role,COUNT(*) AS count FROM app_user GROUP BY role ORDER BY role"))
             .thenReturn(List.of(Map.of("role", "ADMIN", "count", 1L), Map.of("role", "USER", "count", 6L)));
 
-        mvc.perform(get("/api/admin/summary").with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()))
+        MvcResult response = mvc.perform(get("/api/admin/summary").with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.users").value(7))
             .andExpect(jsonPath("$.sessions").value(12))
-            .andExpect(jsonPath("$.roles[0].role").value("ADMIN"));
+            .andExpect(jsonPath("$.roles[0].role").value("ADMIN"))
+            .andReturn();
+
+        Map<String, Object> summary = objectMapper.readValue(response.getResponse().getContentAsByteArray(), new TypeReference<>() {});
+        assertEquals(Set.of("users", "sessions", "roles"), summary.keySet(),
+            "admin summary must remain aggregate-only; never add identities, prompts, transcripts or credentials");
 
         verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM app_user"), eq(Long.class));
         verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM interview_session"), eq(Long.class));

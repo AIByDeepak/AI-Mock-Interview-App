@@ -67,7 +67,9 @@ public class AiProviderController {
 
     @PostMapping("/providers/{provider}")
     public Map<String,Object> save(@PathVariable String provider, @RequestBody CredentialInput input, @AuthenticationPrincipal Jwt jwt) {
-        providers.save(owner(jwt), provider, input.apiKey(), input.model());
+        UUID ownerId = owner(jwt);
+        providers.save(ownerId, provider, input.apiKey(), input.model());
+        circuitBreaker.resetAccountProvider(ownerId, provider);
         return Map.of("saved", true, "provider", provider.toLowerCase());
     }
 
@@ -95,22 +97,29 @@ public class AiProviderController {
             // because no new inference attempt occurred.
             throw quotaExceeded;
         } catch (org.springframework.web.server.ResponseStatusException failure) {
-            providers.recordInferenceStatus(owner, active.provider(), active.model(), inferenceFailureState(failure));
+            var confirmedActive = providers.activeProvider(owner);
+            if (!sameCredentialSelection(active, confirmedActive)) throw selectionChanged();
+            if (!providers.recordInferenceStatus(owner, active.provider(), active.model(), active.encryptedApiKey(), inferenceFailureState(failure))) {
+                throw selectionChanged();
+            }
             throw failure;
         }
         var confirmedActive = providers.activeProvider(owner);
         if (!provider.equalsIgnoreCase(testedProvider) || confirmedActive == null
-            || !confirmedActive.provider().equalsIgnoreCase(testedProvider) || !confirmedActive.model().equals(active.model())) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
-                "The active provider or model changed during the inference check; run the check again");
+            || !confirmedActive.provider().equalsIgnoreCase(testedProvider) || !sameCredentialSelection(active, confirmedActive)) {
+            throw selectionChanged();
         }
-        providers.recordInferenceStatus(owner, testedProvider, confirmedActive.model(), "verified");
+        if (!providers.recordInferenceStatus(owner, testedProvider, confirmedActive.model(), confirmedActive.encryptedApiKey(), "verified")) {
+            throw selectionChanged();
+        }
         return Map.of("inferenceSucceeded", true, "provider", testedProvider, "state", "verified");
     }
 
     @PutMapping("/providers/{provider}/model")
     public Map<String,Object> model(@PathVariable String provider, @RequestBody ModelInput input, @AuthenticationPrincipal Jwt jwt) {
-        providers.selectModel(owner(jwt), provider, input.model());
+        UUID ownerId = owner(jwt);
+        providers.selectModel(ownerId, provider, input.model());
+        circuitBreaker.resetAccountProvider(ownerId, provider);
         return Map.of("saved", true);
     }
 
@@ -128,11 +137,25 @@ public class AiProviderController {
 
     @DeleteMapping("/providers/{provider}")
     public Map<String,Object> delete(@PathVariable String provider, @AuthenticationPrincipal Jwt jwt) {
-        providers.delete(owner(jwt), provider);
+        UUID ownerId = owner(jwt);
+        providers.delete(ownerId, provider);
+        circuitBreaker.resetAccountProvider(ownerId, provider);
         return Map.of("deleted", true);
     }
 
     private static UUID owner(Jwt jwt) { return UUID.fromString(jwt.getSubject()); }
+
+    private static boolean sameCredentialSelection(AiProviderService.StoredProvider expected,
+                                                   AiProviderService.StoredProvider actual) {
+        return actual != null && actual.provider().equalsIgnoreCase(expected.provider())
+            && actual.model().equals(expected.model())
+            && java.util.Objects.equals(actual.encryptedApiKey(), expected.encryptedApiKey());
+    }
+
+    private static org.springframework.web.server.ResponseStatusException selectionChanged() {
+        return new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+            "The active provider, credential, or model changed during the inference check; run the check again");
+    }
 
     static String inferenceFailureState(org.springframework.web.server.ResponseStatusException failure) {
         if (failure.getStatusCode().value() == 429) return "rate_limited";

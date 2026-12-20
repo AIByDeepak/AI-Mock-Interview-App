@@ -4,6 +4,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -136,6 +137,26 @@ class AiProviderAuthorizationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.apiKey").doesNotExist());
         verify(providers).save(owner, "groq", "test-key-not-real", "llama-test");
+        verify(circuitBreaker).resetAccountProvider(owner, "groq");
+    }
+
+    @Test
+    void changingOrDeletingProviderConfigurationResetsOnlyTheAuthenticatedOwnersCircuit() throws Exception {
+        UUID owner = UUID.randomUUID();
+        mvc.perform(put("/api/ai/providers/groq/model")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"model\":\"llama-test\"}"))
+            .andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/ai/providers/groq")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isOk());
+
+        verify(providers).selectModel(owner, "groq", "llama-test");
+        verify(providers).delete(owner, "groq");
+        verify(circuitBreaker, times(2)).resetAccountProvider(owner, "groq");
     }
 
     @Test
@@ -173,9 +194,11 @@ class AiProviderAuthorizationTest {
     @Test
     void inferenceTestUsesOnlyTheAuthenticatedOwnersActiveProviderAndReturnsNoModelOutput() throws Exception {
         UUID owner = UUID.randomUUID();
-        when(providers.activeProvider(owner)).thenReturn(new AiProviderService.StoredProvider(
-            "groq", "model-id", true, "encrypted-key"));
+        var active = new AiProviderService.StoredProvider("groq", "model-id", true, "encrypted-key");
+        when(providers.activeProvider(owner)).thenReturn(active);
         when(runtime.testPrimaryProvider(owner)).thenReturn("groq");
+        when(providers.recordInferenceStatus(eq(owner), eq("groq"), eq("model-id"), eq("encrypted-key"), eq("verified")))
+            .thenReturn(true);
 
         mvc.perform(post("/api/ai/providers/groq/inference-test")
                 .with(jwt().jwt(token -> token.subject(owner.toString()))
@@ -188,7 +211,7 @@ class AiProviderAuthorizationTest {
         verify(providers, times(2)).activeProvider(owner);
         verify(providers, never()).clearInferenceStatus(owner, "groq");
         verify(runtime).testPrimaryProvider(owner);
-        verify(providers).recordInferenceStatus(owner, "groq", "model-id", "verified");
+        verify(providers).recordInferenceStatus(owner, "groq", "model-id", "encrypted-key", "verified");
     }
 
     @Test
@@ -198,13 +221,15 @@ class AiProviderAuthorizationTest {
             "anthropic", "claude-test", true, "encrypted-key"));
         when(runtime.testPrimaryProvider(owner)).thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY,
             "Anthropic API billing is unavailable or has insufficient credits."));
+        when(providers.recordInferenceStatus(eq(owner), eq("anthropic"), eq("claude-test"), eq("encrypted-key"), eq("billing_blocked")))
+            .thenReturn(true);
 
         mvc.perform(post("/api/ai/providers/anthropic/inference-test")
                 .with(jwt().jwt(token -> token.subject(owner.toString()))
                     .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
             .andExpect(status().isBadGateway());
 
-        verify(providers).recordInferenceStatus(owner, "anthropic", "claude-test", "billing_blocked");
+        verify(providers).recordInferenceStatus(owner, "anthropic", "claude-test", "encrypted-key", "billing_blocked");
         verify(providers, never()).clearInferenceStatus(owner, "anthropic");
     }
 
@@ -215,13 +240,15 @@ class AiProviderAuthorizationTest {
             "groq", "llama-test", true, "encrypted-key"));
         when(runtime.testPrimaryProvider(owner)).thenThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
             "AI provider rate limit reached. Try again shortly."));
+        when(providers.recordInferenceStatus(eq(owner), eq("groq"), eq("llama-test"), eq("encrypted-key"), eq("rate_limited")))
+            .thenReturn(true);
 
         mvc.perform(post("/api/ai/providers/groq/inference-test")
                 .with(jwt().jwt(token -> token.subject(owner.toString()))
                     .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
             .andExpect(status().isTooManyRequests());
 
-        verify(providers).recordInferenceStatus(owner, "groq", "llama-test", "rate_limited");
+        verify(providers).recordInferenceStatus(owner, "groq", "llama-test", "encrypted-key", "rate_limited");
         verify(providers, never()).clearInferenceStatus(owner, "groq");
     }
 
@@ -239,7 +266,23 @@ class AiProviderAuthorizationTest {
 
         verify(runtime).testPrimaryProvider(owner);
         verify(providers, never()).clearInferenceStatus(owner, "groq");
-        verify(providers, never()).recordInferenceStatus(owner, "groq", "llama-test", "verified");
-        verify(providers, never()).recordInferenceStatus(owner, "groq", "llama-test", "rate_limited");
+        verify(providers, never()).recordInferenceStatus(owner, "groq", "llama-test", "encrypted-key", "verified");
+        verify(providers, never()).recordInferenceStatus(owner, "groq", "llama-test", "encrypted-key", "rate_limited");
+    }
+
+    @Test
+    void credentialRotationDuringInferencePreventsStaleResultFromBeingReportedOrStored() throws Exception {
+        UUID owner = UUID.randomUUID();
+        var original = new AiProviderService.StoredProvider("groq", "model-id", true, "old-ciphertext");
+        var rotated = new AiProviderService.StoredProvider("groq", "model-id", true, "new-ciphertext");
+        when(providers.activeProvider(owner)).thenReturn(original, rotated);
+        when(runtime.testPrimaryProvider(owner)).thenReturn("groq");
+
+        mvc.perform(post("/api/ai/providers/groq/inference-test")
+                .with(jwt().jwt(token -> token.subject(owner.toString()))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isConflict());
+
+        verify(providers, never()).recordInferenceStatus(owner, "groq", "model-id", "old-ciphertext", "verified");
     }
 }

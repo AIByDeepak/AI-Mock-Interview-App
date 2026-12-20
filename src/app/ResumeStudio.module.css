@@ -35,6 +35,27 @@
   min-height: 290px;
 }
 
+.uploadZone {
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+
+.dropActive {
+  border-color: #7967ec !important;
+  background: #f5f3ff !important;
+  box-shadow: 0 0 0 3px #7967ec18;
+}
+
+.jdUpload {
+  border: 1px solid #e8e7f0;
+  border-radius: 10px;
+  padding: 12px;
+  background: #fbfbfe;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uploadZone { transition: none; }
+}
+
 @media (max-width: 700px) {
   .comparison {
     grid-template-columns: minmax(0, 1fr);

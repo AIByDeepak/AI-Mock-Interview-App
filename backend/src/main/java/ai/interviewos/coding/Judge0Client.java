@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Base64;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -57,7 +58,15 @@ public class Judge0Client {
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner rejected the execution request");
             }
-            JsonNode payload = mapper.readTree(bytes);
+            JsonNode payload;
+            try {
+                payload = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(bytes);
+            } catch (Exception ignored) {
+                throw invalidResponse();
+            }
+            if (payload == null || !payload.isObject() || !payload.path("status").isObject()) {
+                throw invalidResponse();
+            }
             JsonNode status = payload.path("status");
             return new RunResult(
                 decode(payload.path("stdout").asText(null)),
@@ -68,6 +77,10 @@ public class Judge0Client {
                 payload.path("exit_code").isInt() ? payload.path("exit_code").intValue() : null
             );
         }
+    }
+
+    private static ResponseStatusException invalidResponse() {
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner returned an invalid response");
     }
 
     private static String decode(String value) {

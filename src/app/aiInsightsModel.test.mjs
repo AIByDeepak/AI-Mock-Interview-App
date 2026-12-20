@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, isCompletedInsightSession } from "./aiInsightsModel.mjs";
+
+test("only completed sessions qualify as analysis candidates", () => {
+  assert.equal(isCompletedInsightSession({ id: "done", status: "COMPLETED" }), true);
+  assert.equal(isCompletedInsightSession({ id: "done", status: " completed " }), true);
+  assert.equal(isCompletedInsightSession({ id: "live", status: "IN_PROGRESS" }), false);
+  assert.equal(isCompletedInsightSession({ id: "abandoned", status: "ABANDONED" }), false);
+  assert.equal(isCompletedInsightSession({ status: "COMPLETED" }), false);
+});
+
+test("empty and whitespace-only turns do not make an interview eligible", () => {
+  assert.equal(hasNonEmptyTranscript([]), false);
+  assert.equal(hasNonEmptyTranscript([{ content: "  " }, { content: null }]), false);
+  assert.equal(hasNonEmptyTranscript([{ content: " actual answer " }]), true);
+});
+
+test("eligibility request keys change with account, session list, or retry", () => {
+  const sessions = [{ id: "s1", status: "COMPLETED" }];
+  const first = createInsightEligibilityKey("token-a", sessions);
+  assert.notEqual(first, createInsightEligibilityKey("token-b", sessions));
+  assert.notEqual(first, createInsightEligibilityKey("token-a", [{ id: "s2", status: "COMPLETED" }]));
+  assert.notEqual(first, createInsightEligibilityKey("token-a", sessions, 1));
+  assert.doesNotMatch(first, /token-a|token-b/);
+});
+
+test("checks only completed sessions and uses authenticated transcript requests", async () => {
+  const requests = [];
+  const result = await findEligibleInsightSessions({
+    sessions: [
+      { id: "one", status: "COMPLETED" },
+      { id: "two", status: "IN_PROGRESS" },
+      { id: "three", status: "COMPLETED" },
+    ],
+    apiBase: "https://api.example.test",
+    token: "owner-jwt",
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return Response.json(url.endsWith("/one/turns") ? [{ content: "answer" }] : [{ content: " " }]);
+    },
+  });
+
+  assert.deepEqual(result, { eligibleIds: ["one"], completedCount: 2, failedCount: 0 });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(({ options }) => options.headers.Authorization === "Bearer owner-jwt"));
+  assert.ok(requests.every(({ url }) => !url.includes("two")));
+});
+
+test("eligibility ordering follows the saved-session order despite parallel response timing", async () => {
+  const result = await findEligibleInsightSessions({
+    sessions: [{ id: "first", status: "COMPLETED" }, { id: "second", status: "COMPLETED" }],
+    apiBase: "", token: "jwt",
+    fetchImpl: async (url) => {
+      if (url.includes("first")) await new Promise((resolve) => setTimeout(resolve, 5));
+      return Response.json([{ content: "answer" }]);
+    },
+  });
+  assert.deepEqual(result.eligibleIds, ["first", "second"]);
+});
+
+test("limits parallel transcript checks and reports checks that could not be verified", async () => {
+  let active = 0;
+  let maximumActive = 0;
+  const result = await findEligibleInsightSessions({
+    sessions: Array.from({ length: 9 }, (_, index) => ({ id: `s${index}`, status: "COMPLETED" })),
+    apiBase: "https://api.example.test",
+    token: "jwt",
+    concurrency: 3,
+    fetchImpl: async () => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active -= 1;
+      return Response.json([]);
+    },
+  });
+  assert.equal(maximumActive, 3);
+  assert.deepEqual(result, { eligibleIds: [], completedCount: 9, failedCount: 0 });
+
+  const unavailable = await findEligibleInsightSessions({
+    sessions: [{ id: "s1", status: "COMPLETED" }], apiBase: "", token: "jwt",
+    fetchImpl: async () => new Response(null, { status: 503 }),
+  });
+  assert.deepEqual(unavailable, { eligibleIds: [], completedCount: 1, failedCount: 1 });
+});

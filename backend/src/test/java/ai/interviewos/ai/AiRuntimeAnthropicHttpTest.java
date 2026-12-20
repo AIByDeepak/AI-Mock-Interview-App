@@ -132,6 +132,64 @@ class AiRuntimeAnthropicHttpTest {
         assertFalse(error.getReason().contains("private details"));
     }
 
+    @Test
+    void oversizedAnthropicResponseBecomesSanitizedGatewayError() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiProviderService.StoredProvider stored = new AiProviderService.StoredProvider("anthropic", MODEL, true, "encrypted-test-value");
+        when(providers.activeProvider(owner)).thenReturn(stored);
+        when(providers.catalog("anthropic")).thenReturn(anthropic());
+        when(providers.decrypt(stored, owner)).thenReturn(FAKE_KEY);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ChatClient.Builder> clients = mock(ObjectProvider.class);
+
+        RestClient.Builder builder = RestClient.builder().requestInterceptor(new AiProviderResponseBodyLimitInterceptor());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        String privateMarker = "private-provider-response-marker";
+        String oversized = "{\"content\":[{\"type\":\"text\",\"text\":\"" + privateMarker
+            + "x".repeat(AiProviderResponseBodyLimitInterceptor.MAX_RESPONSE_BYTES) + "\"}]}";
+        server.expect(requestTo("https://api.anthropic.com/v1/messages"))
+            .andRespond(withSuccess(oversized, MediaType.APPLICATION_JSON));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service(providers, builder, clients, quota).generate(owner, "private-system-prompt", "private-user-prompt"));
+
+        server.verify();
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertFalse(error.getReason().contains(FAKE_KEY));
+        assertFalse(error.getReason().contains(privateMarker));
+        assertFalse(error.getReason().contains("private-user-prompt"));
+        verify(quota).reserve(owner);
+    }
+
+    @Test
+    void malformedAnthropicJsonBecomesSanitizedGatewayError() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiProviderService.StoredProvider stored = new AiProviderService.StoredProvider("anthropic", MODEL, true, "encrypted-test-value");
+        when(providers.activeProvider(owner)).thenReturn(stored);
+        when(providers.catalog("anthropic")).thenReturn(anthropic());
+        when(providers.decrypt(stored, owner)).thenReturn(FAKE_KEY);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ChatClient.Builder> clients = mock(ObjectProvider.class);
+
+        RestClient.Builder builder = RestClient.builder().requestInterceptor(new AiProviderResponseBodyLimitInterceptor());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.anthropic.com/v1/messages"))
+            .andRespond(withSuccess("{ malformed private-provider-response-marker", MediaType.APPLICATION_JSON));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service(providers, builder, clients, quota).generate(owner, "private-system-prompt", "private-user-prompt"));
+
+        server.verify();
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertFalse(error.getReason().contains(FAKE_KEY));
+        assertFalse(error.getReason().contains("private-provider-response-marker"));
+        assertFalse(error.getReason().contains("private-user-prompt"));
+    }
+
     private AiRuntimeService service(AiProviderService providers, RestClient.Builder builder,
                                      ObjectProvider<ChatClient.Builder> clients, AiRequestQuotaService quota) {
         return new AiRuntimeService(providers, builder, clients, "", quota,

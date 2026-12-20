@@ -88,16 +88,18 @@ public class AiProviderService {
 
     private record InferenceStatus(String state, String model, String testedAt) {}
 
-    public void recordInferenceStatus(UUID ownerId, String providerId, String model, String state) {
+    public boolean recordInferenceStatus(UUID ownerId, String providerId, String model, String encryptedApiKey, String state) {
         catalog(providerId);
         if (!List.of("verified", "unavailable", "rate_limited", "billing_blocked").contains(state)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported inference status");
         }
-        jdbc.update("INSERT INTO user_ai_provider_inference_status(owner_id,provider,inference_state,tested_model,tested_at) "
+        int changed = jdbc.update("INSERT INTO user_ai_provider_inference_status(owner_id,provider,inference_state,tested_model,tested_at) "
                 + "SELECT owner_id,provider,?,?,now() FROM user_ai_provider WHERE owner_id=? AND provider=? "
+                + "AND encrypted_api_key=? "
                 + "ON CONFLICT(owner_id,provider) DO UPDATE SET inference_state=EXCLUDED.inference_state,"
                 + "tested_model=EXCLUDED.tested_model,tested_at=EXCLUDED.tested_at",
-            state, model, ownerId, providerId.toLowerCase(java.util.Locale.ROOT));
+            state, model, ownerId, providerId.toLowerCase(java.util.Locale.ROOT), encryptedApiKey);
+        return changed > 0;
     }
 
     public void clearInferenceStatus(UUID ownerId, String providerId) {
@@ -244,6 +246,9 @@ public class AiProviderService {
         }
         int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", selectedModel, ownerId, provider.id());
         if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
+        // A prior inference result describes its tested model only. Clear it on selection so
+        // status cannot imply the newly selected model was tested or failed the same way.
+        jdbc.update("DELETE FROM user_ai_provider_inference_status WHERE owner_id=? AND provider=?", ownerId, provider.id());
     }
 
     public StoredProvider activeProvider(UUID ownerId) {

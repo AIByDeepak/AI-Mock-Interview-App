@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 import { interviewLanguageForLocale, localeForInterviewLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -231,16 +231,12 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     }
     try {
       const instance = new Recognition();
+      const seenFinalIndexes = new Set<number>();
       instance.lang = voiceLocale;
       instance.continuous = true;
       instance.interimResults = false;
       instance.onresult = (event) => {
-        const transcript = Array.from(event.results)
-          .slice(event.resultIndex)
-          .filter((result) => result.isFinal)
-          .map((result) => result[0]?.transcript.trim() ?? "")
-          .filter(Boolean)
-          .join(" ");
+        const transcript = collectNewFinalSpeechSegments(event.results, seenFinalIndexes).join(" ");
         if (transcript) onTranscriptRef.current(transcript);
         if (transcript && shouldAutoSubmitRecognizedTranscript(autoConversationRef.current, pushToTalkRef.current.isActive())) {
           silenceSubmitter.current?.add(transcript);

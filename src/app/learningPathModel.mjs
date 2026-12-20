@@ -6,7 +6,10 @@ export const MIN_DAILY_TARGET = 1;
 export const MAX_DAILY_TARGET = 5;
 export const MAX_COMPLETED_TOPICS = 100;
 export const MAX_TOPIC_NAME_CHARS = 80;
+export const MAX_TARGET_ROLE_CHARS = 100;
 export const MAX_ACCOUNT_ID_CHARS = 128;
+export const DEFAULT_PRACTICE_GOAL = "balanced";
+export const PRACTICE_GOALS = Object.freeze(["balanced", "coding", "system-design", "communication", "technical-depth"]);
 const STORAGE_PREFIX = "interviewos-learning-plan-v1";
 
 export function accountScopeFromJwt(token) {
@@ -42,6 +45,15 @@ export function normalizeDailyTarget(value) {
     ? target : DEFAULT_DAILY_TARGET;
 }
 
+export function normalizePracticeGoal(value) {
+  return PRACTICE_GOALS.includes(value) ? value : DEFAULT_PRACTICE_GOAL;
+}
+
+export function normalizeTargetRole(value) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_TARGET_ROLE_CHARS);
+}
+
 export function normalizeCompletedTopics(value) {
   if (!Array.isArray(value)) return [];
   const names = [];
@@ -59,7 +71,8 @@ export function normalizeCompletedTopics(value) {
 }
 
 function defaultPlan() {
-  return { version: 2, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET, completedTopics: [] };
+  return { version: 3, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET,
+    completedTopics: [], practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "" };
 }
 
 export function readLearningPlan(storage, accountId) {
@@ -68,12 +81,18 @@ export function readLearningPlan(storage, accountId) {
   try {
     const saved = JSON.parse(storage.getItem(key) ?? "null");
     if (saved?.version === 1) return { ...defaultPlan(), weeklyTarget: normalizeWeeklyTarget(saved.weeklyTarget) };
-    if (saved?.version !== 2) return defaultPlan();
+    if (saved?.version === 2) return {
+      ...defaultPlan(), weeklyTarget: normalizeWeeklyTarget(saved.weeklyTarget),
+      dailyTarget: normalizeDailyTarget(saved.dailyTarget), completedTopics: normalizeCompletedTopics(saved.completedTopics),
+    };
+    if (saved?.version !== 3) return defaultPlan();
     return {
-      version: 2,
+      version: 3,
       weeklyTarget: normalizeWeeklyTarget(saved.weeklyTarget),
       dailyTarget: normalizeDailyTarget(saved.dailyTarget),
       completedTopics: normalizeCompletedTopics(saved.completedTopics),
+      practiceGoal: normalizePracticeGoal(saved.practiceGoal),
+      targetRole: normalizeTargetRole(saved.targetRole),
     };
   } catch {
     return defaultPlan();
@@ -89,10 +108,12 @@ export function writeLearningPlan(storage, accountId, updates) {
   if (!key || !storage) return false;
   const current = readLearningPlan(storage, accountId);
   const plan = {
-    version: 2,
+    version: 3,
     weeklyTarget: normalizeWeeklyTarget(updates?.weeklyTarget ?? current.weeklyTarget),
     dailyTarget: normalizeDailyTarget(updates?.dailyTarget ?? current.dailyTarget),
     completedTopics: normalizeCompletedTopics(updates?.completedTopics ?? current.completedTopics),
+    practiceGoal: normalizePracticeGoal(updates?.practiceGoal ?? current.practiceGoal),
+    targetRole: normalizeTargetRole(updates?.targetRole ?? current.targetRole),
   };
   try {
     storage.setItem(key, JSON.stringify(plan));
@@ -110,7 +131,24 @@ export function writeWeeklyTarget(storage, accountId, value) {
   return writeLearningPlan(storage, accountId, { weeklyTarget: value });
 }
 
-export function recommendPracticeModes(sessions, modes, limit = 4, now = Date.now()) {
+const GOAL_MODE_KEYWORDS = Object.freeze({
+  coding: ["coding", "code", "dsa", "algorithm", "debug", "sql"],
+  "system-design": ["design", "architecture", "hld", "lld", "distributed", "microservices"],
+  communication: ["behavioral", "hiring", "hr", "communication", "leadership", "aptitude"],
+  "technical-depth": ["technical", "engineering", "java", "spring", "backend", "frontend", "cloud", "devops", "kubernetes", "database", "machine learning", "generative ai"],
+});
+const ROLE_STOP_WORDS = new Set(["engineer", "engineering", "developer", "development", "senior", "junior", "staff", "lead", "principal", "manager", "role", "the", "and", "for"]);
+
+export function practiceModePreferenceMatch(mode, preferences = {}) {
+  const normalizedMode = String(mode ?? "").toLowerCase();
+  const goal = normalizePracticeGoal(preferences.practiceGoal);
+  const goalMatch = (GOAL_MODE_KEYWORDS[goal] ?? []).some((keyword) => normalizedMode.includes(keyword));
+  const roleTokens = normalizeTargetRole(preferences.targetRole).toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const roleMatch = roleTokens.some((token) => !ROLE_STOP_WORDS.has(token) && normalizedMode.match(/[a-z0-9]+/g)?.includes(token));
+  return { goalMatch, roleMatch };
+}
+
+export function recommendPracticeModes(sessions, modes, limit = 4, now = Date.now(), preferences = {}) {
   const names = Array.isArray(modes) ? [...new Set(modes.filter((mode) => typeof mode === "string" && mode.trim()).map((mode) => mode.trim()))] : [];
   const practiced = new Map();
   if (Array.isArray(sessions)) {
@@ -122,8 +160,11 @@ export function recommendPracticeModes(sessions, modes, limit = 4, now = Date.no
       practiced.set(mode, (practiced.get(mode) ?? 0) + 1);
     }
   }
-  return names.map((mode, index) => ({ mode, count: practiced.get(mode) ?? 0, order: index }))
-    .sort((left, right) => left.count - right.count || left.order - right.order)
+  return names.map((mode, index) => ({ mode, count: practiced.get(mode) ?? 0, order: index,
+    match: practiceModePreferenceMatch(mode, preferences) }))
+    .sort((left, right) => Number(right.match.goalMatch) - Number(left.match.goalMatch)
+      || Number(right.match.roleMatch) - Number(left.match.roleMatch)
+      || left.count - right.count || left.order - right.order)
     .slice(0, Math.max(0, Math.min(names.length, Math.floor(limit))))
     .map(({ mode, count }) => ({ mode, count }));
 }

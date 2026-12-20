@@ -200,6 +200,18 @@ export function shouldAutoSubmitRecognizedTranscript(handsFreeEnabled, pushToTal
   return Boolean(handsFreeEnabled && !pushToTalkActive);
 }
 
+/** Return each final result index once per recognizer, even if a browser replays a result snapshot. */
+export function collectNewFinalSpeechSegments(results, seenFinalIndexes = new Set()) {
+  const segments = [];
+  Array.from(results ?? []).forEach((result, index) => {
+    if (!result?.isFinal || seenFinalIndexes.has(index)) return;
+    seenFinalIndexes.add(index);
+    const transcript = String(result[0]?.transcript ?? "").trim();
+    if (transcript) segments.push(transcript);
+  });
+  return segments;
+}
+
 export function isExpectedSpeechCancellation(error) {
   return error === "canceled" || error === "interrupted";
 }

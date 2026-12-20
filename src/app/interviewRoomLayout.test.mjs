@@ -25,6 +25,17 @@ test("meeting layout has shrink-safe desktop columns and a single-column mobile 
   assert.match(rule(".page-content .interview-grid>.answer-card textarea"), /min-width:0/);
 });
 
+test("candidate camera tile keeps a responsive 16:9 frame with a clear camera-off state", () => {
+  const tile = rule(".candidate-video-tile");
+  assert.match(tile, /height:auto/);
+  assert.match(tile, /aspect-ratio:16\/9/);
+  assert.match(rule(".candidate-video-tile video"), /object-fit:cover/);
+  assert.match(rule(".candidate-video-tile video"), /object-position:center 42%/);
+  const offState = rule(".candidate-video-tile.camera-idle::after");
+  assert.match(offState, /content:"Camera preview is off"/);
+  assert.match(offState, /place-items:center/);
+});
+
 test("voice and device controls retain visible keyboard focus indicators", () => {
   const focusRule = rule(".device-toggle:focus-visible,.device-select select:focus-visible,.voice-language select:focus-visible,.device-retry:focus-visible");
   assert.match(focusRule, /outline:3px solid/);

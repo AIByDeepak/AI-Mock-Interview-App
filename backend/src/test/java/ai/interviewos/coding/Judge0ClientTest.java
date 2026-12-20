@@ -89,6 +89,35 @@ class Judge0ClientTest {
     }
 
     @Test
+    void rejectsMalformedTrailingAndNonObjectResponsesWithSanitizedErrors() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> responseBody = new AtomicReference<>();
+        server.createContext("/submissions", exchange -> {
+            byte[] bytes = responseBody.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            Judge0Client client = new Judge0Client(new ObjectMapper());
+            for (String invalid : java.util.List.of(
+                "{\"status\":{\"description\":\"Accepted\"}} private runner payload marker",
+                "[1,2,3]")) {
+                responseBody.set(invalid);
+                ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> client.execute(
+                    "http://127.0.0.1:" + server.getAddress().getPort(), "", 71, "", "", "", 2, 5));
+                assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+                assertEquals("Remote code runner returned an invalid response", error.getReason());
+                assertTrue(!error.getReason().contains("private runner payload marker"));
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void doesNotForwardSourceOrRunnerCredentialAcrossRedirects() throws Exception {
         HttpServer redirectedTarget = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         java.util.concurrent.atomic.AtomicInteger redirectedRequests = new java.util.concurrent.atomic.AtomicInteger();

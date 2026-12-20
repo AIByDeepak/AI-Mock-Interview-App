@@ -8,6 +8,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 
 import java.util.Map;
 import java.util.UUID;
@@ -22,6 +25,8 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 @WebMvcTest(CodingExecutionController.class)
 @AutoConfigureMockMvc
@@ -65,5 +70,21 @@ class CodingExecutionControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.available").value(false));
         verify(execution).status();
+    }
+
+    @Test
+    void runnerResponseLimitFailureDoesNotExposeUntrustedRunnerPayload() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(execution.execute(eq(owner), eq(new CodingExecutionService.ExecutionRequest("python", "print(1)", ""))))
+            .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                "Remote code runner returned an invalid response"));
+
+        mvc.perform(post("/api/coding/execution")
+                .with(jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                .contentType("application/json")
+                .content("{\"language\":\"python\",\"source\":\"print(1)\",\"stdin\":\"\"}"))
+            .andExpect(status().isBadGateway())
+            .andExpect(content().string(not(containsString("private runner payload marker"))));
     }
 }

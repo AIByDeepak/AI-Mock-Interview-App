@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { createLatestRequestGate } from "./latestRequestGate.mjs";
-import { canShareCareerContext, careerContextBlockReason, readResumeAnalysis, validateResumeUpload } from "./resumeStudioModel.mjs";
+import { canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
 import styles from "./ResumeStudio.module.css";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
@@ -44,10 +44,15 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   const [resumeAnalysis, setResumeAnalysis] = useState("");
   const [jdLoading, setJdLoading] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<"pdf" | "docx" | "">("");
+  const [resumeDropActive, setResumeDropActive] = useState(false);
+  const [jobDescriptionFilename, setJobDescriptionFilename] = useState("");
+  const [jobDescriptionParsing, setJobDescriptionParsing] = useState(false);
   const resumeImportGate = useRef(createLatestRequestGate());
+  const jobDescriptionImportGate = useRef(createLatestRequestGate());
   const resumeAnalysisGate = useRef(createLatestRequestGate());
   const jdAnalysisGate = useRef(createLatestRequestGate());
   const resumeImportAbort = useRef<AbortController | null>(null);
+  const jobDescriptionImportAbort = useRef<AbortController | null>(null);
   const resumeAnalysisAbort = useRef<AbortController | null>(null);
   const jdAnalysisAbort = useRef<AbortController | null>(null);
   const currentToken = useRef(token);
@@ -58,29 +63,32 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   useEffect(() => {
     currentToken.current = token;
     const importGate = resumeImportGate.current;
+    const jobDescriptionImportRequestGate = jobDescriptionImportGate.current;
     const analysisGate = resumeAnalysisGate.current;
     const jobDescriptionGate = jdAnalysisGate.current;
     const importAbort = resumeImportAbort;
+    const jobDescriptionImportController = jobDescriptionImportAbort;
     const analysisAbort = resumeAnalysisAbort;
     const jobDescriptionAbort = jdAnalysisAbort;
     mounted.current = true;
     return () => {
       mounted.current = false;
       importGate.invalidate();
+      jobDescriptionImportRequestGate.invalidate();
       analysisGate.invalidate();
       jobDescriptionGate.invalidate();
       importAbort.current?.abort();
+      jobDescriptionImportController.current?.abort();
       analysisAbort.current?.abort();
       jobDescriptionAbort.current?.abort();
       importAbort.current = null;
+      jobDescriptionImportController.current = null;
       analysisAbort.current = null;
       jobDescriptionAbort.current = null;
     };
   }, [token]);
 
-  async function importResume(event: React.ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
+  async function importResumeFile(file: File, input?: HTMLInputElement) {
     if (!file) return;
     resumeImportAbort.current?.abort();
     const controller = new AbortController();
@@ -92,7 +100,7 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     if (validationError) {
       setResumeParsing(false);
       setNotice(validationError);
-      input.value = "";
+      if (input) input.value = "";
       return;
     }
     setNotice("");
@@ -116,8 +124,26 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     } finally {
       if (mounted.current && (resumeImportGate.current.isCurrent(request) || currentToken.current !== token)) setResumeParsing(false);
       if (resumeImportAbort.current === controller) resumeImportAbort.current = null;
-      input.value = "";
+      if (input) input.value = "";
     }
+  }
+
+  function importResume(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (file) void importResumeFile(file, input);
+  }
+
+  function dropResume(event: React.DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setResumeDropActive(false);
+    if (!token || resumeParsing) return;
+    const selection = readDroppedResumeFile(event.dataTransfer.files);
+    if (selection.error) {
+      setNotice(selection.error);
+      return;
+    }
+    if (selection.file) void importResumeFile(selection.file);
   }
 
   function updateResumeText(value: string) {
@@ -137,18 +163,72 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   }
 
   function updateJobDescription(value: string) {
+    jobDescriptionImportGate.current.invalidate();
     jdAnalysisGate.current.invalidate();
     resumeAnalysisGate.current.invalidate();
+    jobDescriptionImportAbort.current?.abort();
     jdAnalysisAbort.current?.abort();
     resumeAnalysisAbort.current?.abort();
+    jobDescriptionImportAbort.current = null;
     jdAnalysisAbort.current = null;
     resumeAnalysisAbort.current = null;
+    setJobDescriptionParsing(false);
     setJdLoading(false);
     setResumeLoading(false);
     onJobDescriptionChange(value);
+    setJobDescriptionFilename("");
     setJdAnalysis("");
     setResumeAnalysis("");
     setNotice("");
+  }
+
+  async function importJobDescriptionFile(file: File, input?: HTMLInputElement) {
+    if (!file) return;
+    jobDescriptionImportAbort.current?.abort();
+    const controller = new AbortController();
+    jobDescriptionImportAbort.current = controller;
+    const request = jobDescriptionImportGate.current.begin();
+    const validationError = validateJobDescriptionUpload(file);
+    if (validationError) {
+      setJobDescriptionParsing(false);
+      setNotice(validationError);
+      if (input) input.value = "";
+      return;
+    }
+    setNotice("");
+    setJobDescriptionParsing(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(`${API_BASE}/api/job-description/parse`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: controller.signal });
+      const payload = await readApiJson<{ filename: string; text: string }>(response, "Could not parse this job description");
+      if (!jobDescriptionImportGate.current.isCurrent(request)) return;
+      const parsed = readParsedJobDescription(payload, file.name);
+      // Parsing is a transient import only. AI analysis is still a separate, consent-gated action.
+      onJobDescriptionChange(parsed.text);
+      setJobDescriptionFilename(parsed.filename);
+      jdAnalysisGate.current.invalidate();
+      resumeAnalysisGate.current.invalidate();
+      jdAnalysisAbort.current?.abort();
+      resumeAnalysisAbort.current?.abort();
+      setJdLoading(false);
+      setResumeLoading(false);
+      setJdAnalysis("");
+      setResumeAnalysis("");
+      setNotice(`Imported ${parsed.filename}. Review or edit the extracted text. It is not sent to AI until you consent and request analysis.`);
+    } catch (error) {
+      if (jobDescriptionImportGate.current.isCurrent(request)) setNotice(error instanceof Error ? error.message : "Could not parse this job description");
+    } finally {
+      if (mounted.current && (jobDescriptionImportGate.current.isCurrent(request) || currentToken.current !== token)) setJobDescriptionParsing(false);
+      if (jobDescriptionImportAbort.current === controller) jobDescriptionImportAbort.current = null;
+      if (input) input.value = "";
+    }
+  }
+
+  function importJobDescription(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (file) void importJobDescriptionFile(file, input);
   }
 
   async function analyzeJobDescription() {
@@ -225,11 +305,19 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   return <div className="resume-studio">
     <div className="page-title"><div className="eyebrow">CAREER WORKSPACE</div><h1>Make your experience relevant.</h1><p>Compare your resume with a target role. Suggestions must stay grounded in what you actually did.</p></div>
     <div className="resume-form">
-      <label className="resume-upload">Import a resume (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importResume} disabled={resumeParsing || !token}/><small>{resumeParsing ? "Extracting text…" : !token ? "Sign in to parse a resume" : resumeFilename ? `Loaded ${resumeFilename}` : "Files up to 5 MB; text-based PDFs only"}</small></label>
+      <label className={`resume-upload ${styles.uploadZone} ${resumeDropActive ? styles.dropActive : ""}`}
+        onDragEnter={event => { event.preventDefault(); if (token && !resumeParsing) setResumeDropActive(true); }}
+        onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }}
+        onDragLeave={event => { event.preventDefault(); setResumeDropActive(false); }}
+        onDrop={dropResume}>
+        Import a resume (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importResume} disabled={resumeParsing || !token}/>
+        <small aria-live="polite">{resumeParsing ? "Extracting text… your current resume stays available until parsing succeeds." : !token ? "Sign in to parse a resume" : resumeDropActive ? "Drop one supported resume file to import it" : resumeFilename ? `Loaded ${resumeFilename} · Choose another file or drop one here` : "Choose a file or drop one here · Up to 5 MB · Text-based PDFs only"}</small>
+      </label>
       <label>Resume source<textarea className="resume-input" value={resumeText} onChange={event => updateResumeText(event.target.value)} placeholder="Paste your resume text..." maxLength={30_000}/><small>{resumeText.length}/30000 characters. The original is used for grounded AI analysis.</small></label>
-      <label>Target job description<textarea className="resume-input" value={jobDescription} onChange={event => updateJobDescription(event.target.value)} placeholder="Paste the job description..." maxLength={20_000}/><small>{jobDescription.length}/20000 characters</small></label>
+      <label className={styles.jdUpload}>Import a job description (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importJobDescription} disabled={jobDescriptionParsing || !token}/><small aria-live="polite">{jobDescriptionParsing ? "Extracting text… the current job description stays available until parsing succeeds." : !token ? "Sign in to parse a job description" : jobDescriptionFilename ? `Loaded ${jobDescriptionFilename} · Choose another file to replace it` : "Up to 5 MB · Text-based PDFs only · Import does not save or send text to AI"}</small></label>
+      <label>Target job description<textarea className="resume-input" value={jobDescription} onChange={event => updateJobDescription(event.target.value)} placeholder="Paste or import the job description..." maxLength={20_000}/><small>{jobDescription.length}/20000 characters · Editable before analysis</small></label>
       <label className="resume-context-toggle"><input type="checkbox" checked={includeCareerContext} disabled={!token || !contextConsentReady || contextConsentBusy} onChange={event => void onConsentChange(event.target.checked)}/> I consent to sending my resume and job description to my active AI provider for analysis and interview personalization. Consent is versioned and can be revoked here. {contextConsentBusy && "Saving choice…"}</label>
-      <div className="resume-actions"><button className="button-secondary" onClick={analyzeJobDescription} disabled={jdLoading || !canAnalyzeWithContext || !jobDescription.trim()}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-primary" onClick={optimizeResume} disabled={resumeLoading || !canAnalyzeWithContext || !resumeText.trim() || !jobDescription.trim()}>{resumeLoading ? "Analyzing evidence…" : "Optimize resume for role"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
+      <div className="resume-actions"><button className="button-secondary" onClick={analyzeJobDescription} disabled={jobDescriptionParsing || jdLoading || !canAnalyzeWithContext || !jobDescription.trim()}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-primary" onClick={optimizeResume} disabled={jobDescriptionParsing || resumeLoading || !canAnalyzeWithContext || !resumeText.trim() || !jobDescription.trim()}>{resumeLoading ? "Analyzing evidence…" : "Optimize resume for role"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
       {notice && <p className="inline-notice" role="status">{notice}</p>}
     </div>
     {jdAnalysis && <section className="resume-result"><span className="eyebrow">JOB DESCRIPTION ANALYSIS</span><pre>{jdAnalysis}</pre></section>}

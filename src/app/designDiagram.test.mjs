@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, moveDiagramNode, panDiagramTransform, parseDiagram, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt, NODE_KINDS } from "./designDiagram.mjs";
+import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, layoutSequenceDiagram, moveDiagramNode, panDiagramTransform, parseDiagram, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt, NODE_KINDS } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
@@ -123,6 +123,41 @@ test("automatic layout grows the reported canvas for narrow and tall boards", ()
   assert.deepEqual(empty.nodes, []);
   assert.equal(empty.rows, 0);
   assert.equal(empty.columns, 0);
+});
+
+test("LLD sequence layout separates participants and keeps participant messages in edge order", () => {
+  const diagram = {
+    nodes: [
+      { ...nodes[0], id: "alice", kind: "participant", title: "Alice" },
+      { ...nodes[1], id: "api", kind: "service", title: "API" },
+      { ...nodes[1], id: "server", kind: "participant", title: "Server" },
+      { ...nodes[0], id: "db", kind: "participant", title: "Database" },
+    ],
+    edges: [
+      { id: "noise", from: "alice", to: "api", label: "non-sequence graph edge" },
+      { id: "m1", from: "alice", to: "server", label: "request" },
+      { id: "m2", from: "server", to: "db", label: "query" },
+      { id: "m3", from: "db", to: "server", label: "result" },
+    ],
+  };
+  const layout = layoutSequenceDiagram(diagram);
+  assert.deepEqual(layout.participants.map(({ id }) => id), ["alice", "server", "db"]);
+  assert.deepEqual(layout.messages.map(({ id, order, y }) => [id, order, y]), [["m1", 1, 106], ["m2", 2, 170], ["m3", 3, 234]]);
+  assert.ok(layout.participants[1].centerX > layout.participants[0].centerX);
+  assert.ok(layout.width >= layout.participants.at(-1).x + layout.participantWidth);
+  assert.ok(layout.height > layout.messages.at(-1).y);
+  assert.equal(layout.hasParticipants, true);
+  assert.equal(layout.hasMessages, true);
+});
+
+test("LLD sequence layout reports useful empty states with zero or one participant", () => {
+  const empty = layoutSequenceDiagram({ nodes: [], edges: [] });
+  assert.equal(empty.hasParticipants, false);
+  assert.equal(empty.hasMessages, false);
+  const lone = layoutSequenceDiagram({ nodes: [{ ...nodes[0], id: "one", kind: "participant" }], edges: [] });
+  assert.equal(lone.hasParticipants, true);
+  assert.equal(lone.hasMessages, false);
+  assert.equal(lone.messages.length, 0);
 });
 
 test("diagram history snapshots support undo, redo, branch reset, and bounded entries", () => {

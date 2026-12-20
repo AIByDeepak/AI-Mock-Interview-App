@@ -1,8 +1,14 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Activity, CheckCircle2, Clock3, Layers3, Video } from "lucide-react";
 import styles from "./AnalyticsStudio.module.css";
 import { summarizeSavedSessions } from "./analyticsModel.mjs";
+
+const AnalyticsScene = dynamic(() => import("./AnalyticsScene"), {
+  ssr: false,
+  loading: () => <div className={styles.sceneLoading} role="status">Loading the visual summary…</div>,
+});
 
 function formatDuration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
@@ -25,11 +31,14 @@ export default function AnalyticsStudio({ sessions }: { sessions: SavedSession[]
       <article className={styles.metric}><span><Activity size={16}/></span><strong>{summary.recentSevenDays}</strong><small>Sessions in the last 7 days</small></article>
       <article className={styles.metric}><span><Layers3 size={16}/></span><strong>{summary.modesPracticed}</strong><small>Modes practiced</small></article>
     </div>
-    {summary.total === 0 ? <p className={styles.empty} role="status">Saved interview history will appear here after you begin a practice session.</p> : <div className={styles.breakdown}>
+    {summary.total === 0 ? <p className={styles.empty} role="status">Saved interview history will appear here after you begin a practice session.</p> : <>
+      <AnalyticsScene modeBreakdown={summary.modeBreakdown}/>
+      <div className={styles.breakdown}>
       <div className={styles.heading}><div><h3>Practice by mode</h3><p>Counts come from your saved interview history.</p></div><span><Clock3 size={14}/> {summary.inProgress} in progress</span></div>
       <ul>{summary.modeBreakdown.map(({ mode, count }) => <li key={mode}><span>{mode}</span><strong>{count} {count === 1 ? "session" : "sessions"}</strong></li>)}</ul>
       {summary.historyMayBeTruncated && <p className={styles.note} role="note">The API returns up to 100 recent sessions. Older sessions are not included in these totals.</p>}
       <p className={styles.note}>Time is summed from server-recorded completed sessions. Scores are omitted until transcript evaluation is saved as structured data.</p>
-    </div>}
+      </div>
+    </>}
   </section>;
 }

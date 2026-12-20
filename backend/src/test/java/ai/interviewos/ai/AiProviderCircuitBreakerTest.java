@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -78,6 +79,22 @@ class AiProviderCircuitBreakerTest {
         }));
 
         assertEquals("provider available", breaker.execute("openai", () -> "provider available"));
+    }
+
+    @Test
+    void credentialOrModelChangeCanResetOnlyThatAccountsProviderCircuit() {
+        UUID owner = UUID.randomUUID();
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), Clock.systemUTC());
+        String key = AiProviderCircuitBreaker.accountKey(owner, "groq");
+        assertThrows(ResponseStatusException.class, () -> breaker.execute(key,
+            () -> { throw new ResourceAccessException("temporary provider failure"); }));
+        assertEquals("open", breaker.status(key));
+
+        breaker.resetAccountProvider(owner, "GROQ");
+
+        assertEquals("closed", breaker.status(key));
+        assertEquals("recovered", breaker.execute(key, () -> "recovered"));
+        assertEquals("closed", breaker.status(key));
     }
 
     @Test

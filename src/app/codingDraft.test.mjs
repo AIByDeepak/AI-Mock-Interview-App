@@ -44,10 +44,11 @@ test("draft source is bounded on save and oversized stored source is rejected", 
   assert.deepEqual(parseCodingDraft(JSON.stringify({ language: "java", source: tooLong })), { language: "java", source: STARTER_SOURCE });
 });
 
-test("SQL stays editable without being enabled for remote code execution", () => {
+test("SQL uses the isolated remote sandbox and remains a supported draft language", () => {
   assert.ok(CODING_LANGUAGES.includes("sql"));
-  assert.ok(!EXECUTABLE_CODING_LANGUAGES.includes("sql"));
+  assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("sql"));
   assert.deepEqual(parseCodingDraft(serializeCodingDraft("sql", "select 1;")), { language: "sql", source: "select 1;" });
+  assert.equal(validateCodingExecutionInput({ language: "sql", source: "select 1;", stdin: "" }), "");
 });
 
 test("legacy generic C++ drafts restore as explicit C++17 and both standards are selectable", () => {
@@ -56,17 +57,17 @@ test("legacy generic C++ drafts restore as explicit C++17 and both standards are
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("cpp20"));
 });
 
-test("Go drafts are supported for sandbox execution while SQL remains disabled", () => {
+test("Go and SQL drafts are supported for sandbox execution", () => {
   const go = parseCodingDraft(serializeCodingDraft("go", "package main"));
   assert.equal(go.language, "go");
   assert.equal(go.source, "package main");
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("go"));
-  assert.ok(!EXECUTABLE_CODING_LANGUAGES.includes("sql"));
+  assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("sql"));
 });
 
-test("execution preflight rejects empty or oversized content and SQL before submission", () => {
+test("execution preflight rejects unsupported, empty, or oversized content", () => {
   assert.match(validateCodingExecutionInput({ language: "python", source: " ", stdin: "" }), /Add code/);
-  assert.match(validateCodingExecutionInput({ language: "sql", source: "select 1", stdin: "" }), /separately isolated database/);
+  assert.match(validateCodingExecutionInput({ language: "rust", source: "fn main() {}", stdin: "" }), /supported programming language/);
   assert.match(validateCodingExecutionInput({ language: "python", source: "x".repeat(MAX_SOURCE_CHARS + 1), stdin: "" }), /20,000 character limit/);
   assert.match(validateCodingExecutionInput({ language: "python", source: "print(1)", stdin: "x".repeat(MAX_STDIN_CHARS + 1) }), /4,000 character limit/);
 });

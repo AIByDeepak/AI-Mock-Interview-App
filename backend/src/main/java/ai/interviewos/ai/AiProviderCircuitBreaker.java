@@ -84,6 +84,12 @@ public class AiProviderCircuitBreaker {
         }
     }
 
+    /** Clear only the selected account/provider circuit after its credential or model is changed. */
+    public void resetAccountProvider(UUID ownerId, String provider) {
+        String key = accountKey(ownerId, provider);
+        synchronized (states) { states.remove(key); }
+    }
+
     /** Keep user-supplied provider credentials from affecting another account's circuit. */
     public static String accountKey(UUID ownerId, String provider) {
         if (ownerId == null || provider == null || provider.isBlank()) {

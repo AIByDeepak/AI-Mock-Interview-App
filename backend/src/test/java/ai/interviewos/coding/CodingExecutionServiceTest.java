@@ -34,7 +34,7 @@ class CodingExecutionServiceTest {
         assertEquals(false, status.get("available"));
         assertTrue(status.get("message").toString().contains("editor and local drafts remain available"));
         assertTrue(((java.util.Set<?>) status.get("languages")).containsAll(java.util.Set.of("cpp17", "cpp20", "go")));
-        assertFalse(((java.util.Set<?>) status.get("languages")).contains("sql"));
+        assertTrue(((java.util.Set<?>) status.get("languages")).contains("sql"));
         assertEquals(CodingExecutionService.MEMORY_LIMIT_KB, status.get("memoryLimitKb"));
         assertEquals(CodingExecutionService.STACK_LIMIT_KB, status.get("stackLimitKb"));
         assertEquals(CodingExecutionService.MAX_PROCESSES, status.get("maxProcesses"));
@@ -67,12 +67,29 @@ class CodingExecutionServiceTest {
     void rejectsUnsupportedLanguagesAndOversizedCodeOrInputBeforeNetwork() {
         CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "");
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
-            () -> service.execute(UUID.randomUUID(), request("sql", "select 1", ""))).getStatusCode());
+            () -> service.execute(UUID.randomUUID(), request("rust", "fn main() {}", ""))).getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
             () -> service.execute(UUID.randomUUID(), request("java", "x".repeat(CodingExecutionService.MAX_SOURCE_CHARS + 1), ""))).getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
             () -> service.execute(UUID.randomUUID(), request("python", "print(1)", "x".repeat(CodingExecutionService.MAX_STDIN_CHARS + 1)))).getStatusCode());
         org.mockito.Mockito.verifyNoInteractions(client);
+    }
+
+    @Test
+    void executesSqlOnlyThroughTheConfiguredJudge0Sandbox() throws Exception {
+        CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "runner-key");
+        String source = "SELECT 'InterviewOS' AS message;";
+        String stdin = "";
+        when(client.execute(eq("https://judge.example.test"), eq("runner-key"), eq(43), eq(""), anyString(), anyString(), eq(2), eq(5)))
+            .thenReturn(new Judge0Client.RunResult("InterviewOS\n", "", "", "Accepted", "", 0));
+
+        Map<String, Object> result = service.execute(UUID.randomUUID(), request("sql", source, stdin));
+
+        assertEquals("InterviewOS\n", result.get("stdout"));
+        assertEquals(true, result.get("executedRemotely"));
+        verify(client).execute(eq("https://judge.example.test"), eq("runner-key"), eq(43), eq(""),
+            eq(Base64.getEncoder().encodeToString(source.getBytes(StandardCharsets.UTF_8))),
+            eq(Base64.getEncoder().encodeToString(stdin.getBytes(StandardCharsets.UTF_8))), eq(2), eq(5));
     }
 
     @Test

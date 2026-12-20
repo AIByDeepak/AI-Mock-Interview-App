@@ -1,0 +1,49 @@
+export function isCompletedInsightSession(session) {
+  return typeof session?.id === "string" && session.id.length > 0
+    && String(session.status ?? "").trim().toUpperCase() === "COMPLETED";
+}
+
+export function hasNonEmptyTranscript(turns) {
+  return Array.isArray(turns) && turns.some((turn) => typeof turn?.content === "string" && turn.content.trim().length > 0);
+}
+
+/** Opaque, non-cryptographic UI request key; never used for authorization or persisted. */
+export function createInsightEligibilityKey(token, sessions, retry = 0) {
+  const sessionIds = (Array.isArray(sessions) ? sessions : []).map((session) => `${session?.id ?? ""}:${session?.status ?? ""}`).join("|");
+  const input = `${token ?? ""}\u0000${retry}\u0000${sessionIds}`;
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) hash = Math.imul(hash ^ input.charCodeAt(index), 16777619);
+  return (hash >>> 0).toString(36);
+}
+
+/** Checks only completed sessions, with a small request cap and the caller's account token. */
+export async function findEligibleInsightSessions({ sessions, apiBase, token, fetchImpl = fetch, signal, concurrency = 3 }) {
+  const completed = (Array.isArray(sessions) ? sessions : []).filter(isCompletedInsightSession);
+  const workers = Math.min(completed.length, Math.max(1, Math.min(6, Math.floor(concurrency) || 1)));
+  const eligibleIds = new Set();
+  let failedCount = 0;
+  let cursor = 0;
+
+  async function checkNext() {
+    while (!signal?.aborted) {
+      const index = cursor++;
+      if (index >= completed.length) return;
+      const session = completed[index];
+      try {
+        const response = await fetchImpl(`${apiBase}/api/sessions/${encodeURIComponent(session.id)}/turns`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        });
+        if (!response.ok) { failedCount += 1; continue; }
+        const turns = await response.json();
+        if (hasNonEmptyTranscript(turns)) eligibleIds.add(session.id);
+      } catch {
+        if (signal?.aborted) return;
+        failedCount += 1;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workers }, () => checkNext()));
+  return { eligibleIds: completed.map((session) => session.id).filter((id) => eligibleIds.has(id)), completedCount: completed.length, failedCount };
+}

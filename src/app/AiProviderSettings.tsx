@@ -2,33 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Activity, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Wifi } from "lucide-react";
+import { providerCredentialLabel, providerInferenceClass, providerInferenceLabel } from "./providerStatusModel.mjs";
+import { readAuthenticatedJson } from "./authSession.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type Provider = { id: string; name: string; model: string; configured: boolean; active: boolean; family: string; allowFallback: boolean; credentialState: "missing" | "saved"; selectionState: "inactive" | "active"; inferenceState: "untested" | "verified" | "unavailable" | "rate_limited" | "billing_blocked"; inferenceVerified: boolean; inferenceTestedModel: string; inferenceTestedAt: string; circuitState: "closed" | "open" | "half_open" };
 type Usage = { dailyLimit: number; serverMax: number; requestsUsed: number; requestsRemaining: number };
 
-function providerStatusText(provider: Provider): string {
-  if (!provider.configured) return "Not connected";
-  if (provider.inferenceState === "billing_blocked") return "Billing blocked";
-  if (provider.inferenceState === "rate_limited") return "Rate limited";
-  if (provider.inferenceState === "unavailable") return "Unavailable";
-  if (provider.circuitState === "open") return "Temporarily unavailable";
-  if (provider.circuitState === "half_open") return "Availability probe ready";
-  if (provider.inferenceVerified) return "Inference verified";
-  return provider.active ? "Active · inference untested" : "Credential saved";
-}
-
-function providerStatusClass(provider: Provider): string {
-  if (!provider.configured) return "";
-  if (provider.inferenceState === "billing_blocked") return "billing-blocked";
-  if (provider.inferenceState === "rate_limited") return "rate-limited";
-  if (provider.inferenceState === "unavailable" || provider.circuitState === "open") return "unavailable";
-  if (provider.inferenceVerified) return "verified";
-  if (provider.active) return "active";
-  return "saved";
-}
-
-export default function AiProviderSettings({ token, onConfigured }: { token: string; onConfigured: (configured: boolean) => void }) {
+export default function AiProviderSettings({ token, onConfigured, onSessionRejected }: { token: string; onConfigured: (configured: boolean) => void; onSessionRejected: (message: string) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [dailyLimitInput, setDailyLimitInput] = useState("");
@@ -46,10 +27,9 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
     headers.set("Authorization", `Bearer ${token}`);
     if (init.body) headers.set("Content-Type", "application/json");
     const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.detail || payload.message || `Request failed (${response.status})`);
+    const payload = await readAuthenticatedJson(response, onSessionRejected);
     return payload;
-  }, [token]);
+  }, [onSessionRejected, token]);
 
   const load = useCallback(async () => {
     const [items, currentUsage] = await Promise.all([
@@ -165,9 +145,9 @@ export default function AiProviderSettings({ token, onConfigured }: { token: str
     <div className="provider-security-note"><ShieldCheck size={19}/><span><b>Encrypted per account</b><small>Your credential is encrypted at rest, scoped to your user account, and only shown once when you enter it. Provider traffic is sent from the InterviewOS backend.</small></span></div>
     <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p>{usage ? `${usage.requestsUsed} requests used · ${usage.requestsRemaining} remaining today (UTC)` : "Loading today's request usage…"}</p></div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={usage?.serverMax ?? 100} step={1} value={dailyLimitInput} onChange={(event) => setDailyLimitInput(event.target.value)} disabled={busy || !usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || !usage}>Save cap</button></form><small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
     <div className="provider-layout">
-      <div className="provider-list">{providers.map((provider) => <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.model}</small></span><span className={`provider-state-chip ${providerStatusClass(provider)}`}>{providerStatusText(provider)}</span></button>)}</div>
+      <div className="provider-list">{providers.map((provider) => <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.model}</small></span><span className="provider-state-stack"><span className={`provider-state-chip ${provider.configured ? "connected" : "missing"}`}>{providerCredentialLabel(provider)}</span><span className={`provider-state-chip ${providerInferenceClass(provider)}`}>Inference · {providerInferenceLabel(provider)}</span></span></button>)}</div>
       <section className="provider-card">
-        <div className="provider-card-head"><div><div className="eyebrow">{current?.family === "anthropic" ? "ANTHROPIC MESSAGES API" : "SPRING AI · OPENAI-COMPATIBLE"}</div><h2>{current?.name ?? "Choose a provider"}</h2><p>Credential storage, model discovery, and inference are separate checks. Only a successful user-triggered inference test verifies this exact model, and it may incur provider usage.</p></div><span className={`provider-status ${current ? providerStatusClass(current) : ""}`}><i/>{current ? providerStatusText(current) : "Not connected"}</span></div>
+        <div className="provider-card-head"><div><div className="eyebrow">{current?.family === "anthropic" ? "ANTHROPIC MESSAGES API" : "SPRING AI · OPENAI-COMPATIBLE"}</div><h2>{current?.name ?? "Choose a provider"}</h2><p>Credential storage, model discovery, and inference are separate checks. Only a successful user-triggered inference test verifies this exact model, and it may incur provider usage.</p></div>{current && <div className="provider-status-stack"><span className={`provider-state-chip ${current.configured ? "connected" : "missing"}`}>Credential · {providerCredentialLabel(current)}</span><span className={`provider-state-chip ${providerInferenceClass(current)}`}>Inference · {providerInferenceLabel(current)}</span></div>}</div>
         {current?.inferenceTestedAt && <p className="provider-last-inference">Latest user-triggered inference test: {current.inferenceState.replaceAll("_", " ")} · model {current.inferenceTestedModel} · {new Date(current.inferenceTestedAt).toLocaleString()}</p>}
         {current?.configured && <p className="provider-circuit-note">Circuit breaker: {current.circuitState.replaceAll("_", " ")}. This is shared provider health state and does not initiate a provider request.</p>}
         <form onSubmit={configure} className="provider-form"><label>API key<span style={{position:"relative",display:"block"}}><input type={showApiKey ? "text" : "password"} autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={current?.configured ? "Saved securely · enter a new key to rotate" : "Paste your provider API key"} required minLength={8} maxLength={4096} style={{paddingRight:42}}/><button type="button" aria-label={showApiKey ? "Hide API key" : "Show API key"} aria-pressed={showApiKey} onClick={() => setShowApiKey((visible) => !visible)} disabled={!apiKey} style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",border:0,background:"transparent",padding:4,color:"#74758a",display:"grid",placeItems:"center"}}><span className="sr-only">{showApiKey ? "Hide API key" : "Show API key"}</span>{showApiKey ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span><small>The key is transmitted only to this authenticated API over HTTPS. It is not stored in browser storage. After saving, the entry clears from this form.</small></label><label>Model name<input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Provider model ID" maxLength={160}/><small>Choose a model from discovery after connecting, or enter a provider model ID.</small></label><div className="provider-actions"><button className="button-primary" type="submit" disabled={busy || !apiKey}>{busy ? <LoaderCircle className="spin" size={15}/> : <KeyRound size={15}/>} Save key and check model access</button>{current?.configured && <button type="button" className="provider-secondary" onClick={() => void discover()} disabled={busy}><RefreshCw size={14}/> Discover models</button>}</div></form>
