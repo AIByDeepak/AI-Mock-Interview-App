@@ -13,7 +13,7 @@
   .page-content .interview-grid>.interviewer-card,.page-content .interview-grid>.answer-card{min-height:0;padding:14px}
   .page-content .interview-grid>.interviewer-card>.voice-controls,.page-content .interview-grid>.interviewer-card>section{width:100%}
 }
-.page-content .room-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.page-content .room-top{position:sticky;top:0;z-index:15;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;margin:-8px 0 8px;background:var(--bg,#f7f8fc)}
 .page-content .room-top .live-state{margin-left:auto}
 .page-content .room-end{min-height:34px;padding:0 12px;border:1px solid #f0d8dc;border-radius:8px;background:#fff8f9;color:#a94254;font-size:11px;font-weight:700}
 .page-content .room-end:disabled{opacity:.55;cursor:not-allowed}

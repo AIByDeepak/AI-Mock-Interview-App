@@ -3,7 +3,7 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
 import { releaseMediaResources } from "./mediaCleanup.mjs";
-import { attachCameraPreview } from "./cameraPreview.mjs";
+import { attachCameraPreview, createMediaDeviceEnumerationGuard } from "./cameraPreview.mjs";
 import { createDeviceRequestGeneration, isKnownDeviceMissing, isUsableCameraStream, resumeAudioContextWhileCurrent } from "./deviceSetupLifecycle.mjs";
 
 type DeviceOption = { deviceId: string; label: string };
@@ -40,16 +40,18 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
   const micRequest = useRef(false);
   const cameraGeneration = useRef(0);
   const micGeneration = useRef(createDeviceRequestGeneration());
+  const deviceEnumeration = useRef(createMediaDeviceEnumerationGuard());
   const cameraIdRef = useRef(cameraId);
   const micIdRef = useRef(micId);
   const refreshDevicesRef = useRef<() => Promise<void>>(async () => {});
 
   async function refreshDevices() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
+    const request = deviceEnumeration.current.begin();
     const devices = await navigator.mediaDevices.enumerateDevices();
     // `devicechange` and permission requests can resolve after this panel unmounts.
     // Do not enqueue state updates once the interview room has been removed.
-    if (!mounted.current) return;
+    if (!mounted.current || !deviceEnumeration.current.isCurrent(request)) return;
     const cameras = devices.filter((device) => device.kind === "videoinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Camera ${index + 1}` }));
     const microphones = devices.filter((device) => device.kind === "audioinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microphone ${index + 1}` }));
     const activeCameraId = cameraStream.current?.getVideoTracks()[0]?.getSettings?.().deviceId || cameraIdRef.current;
@@ -221,12 +223,14 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
 
   useEffect(() => {
     const micRequestGenerations = micGeneration.current;
+    const deviceRequestGuard = deviceEnumeration.current;
     mounted.current = true;
     void Promise.resolve().then(() => refreshDevicesRef.current()).catch(() => undefined);
     const onDeviceChange = () => { void refreshDevicesRef.current().catch(() => undefined); };
     navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
     return () => {
       mounted.current = false;
+      deviceRequestGuard.invalidate();
       cameraGeneration.current += 1;
       micRequestGenerations.invalidate();
       navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);

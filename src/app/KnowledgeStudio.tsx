@@ -1,9 +1,10 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowRight, BookOpenCheck, FileText, LoaderCircle, Search, Trash2, Upload } from "lucide-react";
 import styles from "./knowledge-studio.module.css";
 import { formatKnowledgeDocumentDate, toKnowledgeDocumentList, toKnowledgeDocumentMetadata, validateKnowledgeDocumentFile, visibleKnowledgeDocuments } from "./knowledgeDocumentsModel.mjs";
+import { createKnowledgeRequestGate } from "./knowledgeRequestGate.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type Source = { id: string; topic: string; content: string; provenance: string; license: string };
@@ -24,6 +25,8 @@ export default function KnowledgeStudio({ token }: { token: string }) {
   const [documentsError, setDocumentsError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const answerRequestGate = useRef(createKnowledgeRequestGate());
+  const answerAbortController = useRef<AbortController | null>(null);
   const visibleDocuments = visibleKnowledgeDocuments(documents, documentsOwnerToken, token) as KnowledgeDocument[];
   const visibleDocumentsError = documentsErrorToken === token ? documentsError : "";
   const documentsLoading = Boolean(token) && documentsOwnerToken !== token && documentsErrorToken !== token;
@@ -64,6 +67,25 @@ export default function KnowledgeStudio({ token }: { token: string }) {
     return () => { active = false; controller.abort(); };
   }, [token]);
 
+  useEffect(() => {
+    let active = true;
+    const requestGate = answerRequestGate.current;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setBusy(false);
+      setAnswer("");
+      setSources([]);
+      setRetrievalMode("");
+      setRetrievalStatus("");
+      setError("");
+    });
+    return () => {
+      active = false;
+      requestGate.invalidate();
+      answerAbortController.current?.abort();
+    };
+  }, [token]);
+
   async function uploadDocument(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -101,6 +123,10 @@ export default function KnowledgeStudio({ token }: { token: string }) {
     event.preventDefault();
     if (!token) { setError("Sign in to use your source-grounded knowledge coach."); return; }
     if (!question.trim()) { setError("Enter a question to search the interview knowledge set."); return; }
+    const requestId = answerRequestGate.current.begin(token);
+    const controller = new AbortController();
+    answerAbortController.current?.abort();
+    answerAbortController.current = controller;
     setBusy(true); setError(""); setAnswer(""); setSources([]);
     setRetrievalMode(""); setRetrievalStatus("");
     try {
@@ -108,16 +134,25 @@ export default function KnowledgeStudio({ token }: { token: string }) {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ question: question.trim(), limit: 3 }),
+        signal: controller.signal,
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.detail || result.message || `Knowledge request failed (HTTP ${response.status})`);
+      if (!answerRequestGate.current.isCurrent(requestId, token)) return;
       setAnswer(typeof result.answer === "string" ? result.answer : "The knowledge service returned no answer.");
       setSources(Array.isArray(result.sources) ? result.sources : []);
       if (["lexical", "hybrid", "lexical_fallback"].includes(result.retrievalMode)) setRetrievalMode(result.retrievalMode as RetrievalMode);
       setRetrievalStatus(typeof result.retrievalStatus === "string" ? result.retrievalStatus : "unknown");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not search the interview knowledge set. Retry in a moment.");
-    } finally { setBusy(false); }
+      if (answerRequestGate.current.isCurrent(requestId, token) && !controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "Could not search the interview knowledge set. Retry in a moment.");
+      }
+    } finally {
+      if (answerRequestGate.current.isCurrent(requestId, token)) {
+        answerAbortController.current = null;
+        setBusy(false);
+      }
+    }
   }
 
   return <main className={styles.root}>

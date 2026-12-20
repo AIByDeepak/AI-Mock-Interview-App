@@ -1,0 +1,59 @@
+export const EMPTY_ATS_RESUME = Object.freeze({
+  fullName: "",
+  headline: "",
+  contact: "",
+  summary: "",
+  skills: "",
+  experience: "",
+  education: "",
+  certifications: "",
+});
+
+const FIELD_LIMITS = Object.freeze({
+  fullName: 120,
+  headline: 160,
+  contact: 240,
+  summary: 1_500,
+  skills: 1_200,
+  experience: 8_000,
+  education: 4_000,
+  certifications: 2_000,
+});
+
+function cleanField(value) {
+  return typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : "";
+}
+
+export function validateAtsResume(input) {
+  const values = Object.fromEntries(Object.keys(FIELD_LIMITS).map((key) => [key, cleanField(input?.[key])]));
+  if (!values.fullName) return "Add your name before building the ATS resume.";
+  if (!Object.entries(values).some(([key, value]) => key !== "fullName" && key !== "headline" && key !== "contact" && value)) {
+    return "Add at least one summary, skill, experience, education, or certification entry.";
+  }
+  for (const [key, max] of Object.entries(FIELD_LIMITS)) {
+    if (values[key].length > max) return `${key[0].toUpperCase()}${key.slice(1)} must be ${max.toLocaleString()} characters or fewer.`;
+  }
+  return "";
+}
+
+export function buildAtsResumeText(input) {
+  const error = validateAtsResume(input);
+  if (error) throw new Error(error);
+  const values = Object.fromEntries(Object.keys(FIELD_LIMITS).map((key) => [key, cleanField(input[key])]));
+  const sections = [values.fullName.toUpperCase()];
+  if (values.headline) sections.push(values.headline);
+  if (values.contact) sections.push(values.contact.split("|").map((part) => part.trim()).filter(Boolean).join(" | "));
+
+  for (const [label, key] of [
+    ["SUMMARY", "summary"],
+    ["SKILLS", "skills"],
+    ["EXPERIENCE", "experience"],
+    ["EDUCATION", "education"],
+    ["CERTIFICATIONS", "certifications"],
+  ]) {
+    if (values[key]) sections.push(`${label}\n${values[key]}`);
+  }
+  const result = sections.join("\n\n");
+  if (result.length > 20_000) throw new Error("This resume draft is too long to prepare safely. Shorten the entries and try again.");
+  return result;
+}

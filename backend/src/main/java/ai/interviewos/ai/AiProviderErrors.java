@@ -67,6 +67,10 @@ final class AiProviderErrors {
         return failure instanceof SanitizedProviderException;
     }
 
+    static CredentialIntegrityException credentialIntegrityFailure() {
+        return new CredentialIntegrityException();
+    }
+
     static boolean allowsFallback(RuntimeException failure) {
         if (failure instanceof SanitizedProviderException safe) return safe.fallbackAllowed();
         if (failure instanceof org.springframework.web.client.RestClientResponseException response) {
@@ -80,7 +84,7 @@ final class AiProviderErrors {
         return false;
     }
 
-    static final class SanitizedProviderException extends ResponseStatusException {
+    static class SanitizedProviderException extends ResponseStatusException {
         private final boolean fallbackAllowed;
 
         SanitizedProviderException(HttpStatus status, String reason, boolean fallbackAllowed) {
@@ -89,6 +93,14 @@ final class AiProviderErrors {
         }
 
         boolean fallbackAllowed() { return fallbackAllowed; }
+    }
+
+    /** Local encrypted-credential corruption is sanitized but must not affect upstream health. */
+    static final class CredentialIntegrityException extends SanitizedProviderException {
+        private CredentialIntegrityException() {
+            super(HttpStatus.BAD_GATEWAY,
+                "Saved provider credential could not be opened. Save the provider key again before retrying.", false);
+        }
     }
 
     static ResponseStatusException sanitized(String provider, RuntimeException failure) {

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, isCompletedInsightSession } from "./aiInsightsModel.mjs";
+import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, isCompletedInsightSession } from "./aiInsightsModel.mjs";
+import { readFileSync } from "node:fs";
+
+const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
 test("only completed sessions qualify as analysis candidates", () => {
   assert.equal(isCompletedInsightSession({ id: "done", status: "COMPLETED" }), true);
@@ -23,6 +26,24 @@ test("eligibility request keys change with account, session list, or retry", () 
   assert.notEqual(first, createInsightEligibilityKey("token-a", [{ id: "s2", status: "COMPLETED" }]));
   assert.notEqual(first, createInsightEligibilityKey("token-a", sessions, 1));
   assert.doesNotMatch(first, /token-a|token-b/);
+});
+
+test("insight analysis latest-request gate invalidates an older selection", () => {
+  const gate = createInsightAnalysisGate();
+  const first = gate.begin();
+  const second = gate.begin();
+  assert.equal(gate.isCurrent(first), false);
+  assert.equal(gate.isCurrent(second), true);
+  gate.invalidate();
+  assert.equal(gate.isCurrent(second), false);
+});
+
+test("analysis aborts on selection change and guards stale result, error, and loading updates", () => {
+  assert.match(pageSource, /fetch\(`\$\{API_BASE\}\/api\/insights\/analyze`, \{[\s\S]*?sessionId: selectedInsightSessionId[\s\S]*?signal: controller\.signal \}\)/);
+  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) \{ setInsight\(payload\.analysis\);/);
+  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setNotice/);
+  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setInsightLoading\(false\)/);
+  assert.match(pageSource, /function selectInsightSession\(sessionId: string\)[\s\S]*?insightAnalysisAbort\.current\?\.abort\(\)/);
 });
 
 test("checks only completed sessions and uses authenticated transcript requests", async () => {

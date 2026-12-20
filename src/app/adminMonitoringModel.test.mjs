@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMonitoringRequestGate, formatMonitoringValue, monitoringError, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { createMonitoringRequestGate, formatMonitoringValue, MONITORING_REQUEST_TIMEOUT_MS, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 
 test("exposes only the small approved metric set from the actuator catalog", () => {
   assert.deepEqual(supportedMetricNames(["jvm.memory.used", "user.email", "system.cpu.usage", "custom.secret", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]), ["jvm.memory.used", "system.cpu.usage", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]);
@@ -40,6 +40,15 @@ test("a newer refresh or token change invalidates earlier dashboard requests", (
   assert.equal(gate.isCurrent(nextAccountRequest), true);
   gate.invalidate();
   assert.equal(gate.isCurrent(nextAccountRequest), false);
+});
+
+test("monitoring requests have a bounded deadline and actionable timeout/cancel states", () => {
+  assert.equal(MONITORING_REQUEST_TIMEOUT_MS, 12_000);
+  assert.match(monitoringRequestFailure(new Error("network down"), true), /within 12 seconds.*Retry/);
+  const cancelled = new Error("aborted");
+  cancelled.name = "AbortError";
+  assert.match(monitoringRequestFailure(cancelled), /cancelled.*Retry/);
+  assert.equal(monitoringRequestFailure(new Error("backend unavailable")), "backend unavailable");
 });
 
 test("reads bounded admin counters and maximum timer measurements", () => {

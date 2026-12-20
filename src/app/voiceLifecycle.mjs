@@ -156,6 +156,16 @@ export function createRecognitionRestartController(setTimer = setTimeout, clearT
   };
 }
 
+/** Invalidates late AI turn completions when the user ends or replaces a voice turn. */
+export function createVoiceTurnLifecycle() {
+  let generation = 0;
+  return {
+    begin() { return ++generation; },
+    invalidate() { generation += 1; },
+    isCurrent(turnId) { return turnId === generation; },
+  };
+}
+
 /** Track simultaneous pointer/keyboard holds and emit one start/stop per listening interval. */
 export function createPushToTalkController() {
   const heldSources = new Set();
@@ -198,6 +208,11 @@ export function keepCurrentVoiceStreamOrStop(stream, isCurrent) {
 
 export function shouldAutoSubmitRecognizedTranscript(handsFreeEnabled, pushToTalkActive) {
   return Boolean(handsFreeEnabled && !pushToTalkActive);
+}
+
+/** Mode changes must cancel hands-free VAD even during a normal recognizer pause. */
+export function shouldStopVoiceForInputModeChange({ handsFreeEnabled, listening }) {
+  return Boolean(handsFreeEnabled || listening);
 }
 
 /** Return each final result index once per recognizer, even if a browser replays a result snapshot. */

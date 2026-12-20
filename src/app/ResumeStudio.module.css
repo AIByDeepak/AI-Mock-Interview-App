@@ -61,3 +61,83 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.builder {
+  border: 1px solid #e8e7f0;
+  border-radius: 14px;
+  padding: 16px;
+  background: #fff;
+}
+
+.builderHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.builderHeading h2 {
+  margin: 5px 0;
+  color: #23233a;
+  font-size: 17px;
+}
+
+.builderHeading p, .builderActions span {
+  margin: 0;
+  color: #7b7a90;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.builderFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.builderFields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #302f46;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.builderFields label:nth-of-type(4),
+.builderFields label:nth-of-type(6),
+.builderFields label:nth-of-type(7),
+.builderFields label:nth-of-type(8),
+.builderActions {
+  grid-column: 1 / -1;
+}
+
+.builderFields input, .builderFields textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #e1e0eb;
+  border-radius: 9px;
+  padding: 10px 11px;
+  background: #fff;
+  color: #28273c;
+  font: inherit;
+  font-size: 13px;
+}
+
+.builderFields textarea { min-height: 74px; resize: vertical; }
+.builderFields label:nth-of-type(4) textarea { min-height: 88px; }
+.builderFields small { color: #85849a; font-size: 11px; font-weight: 400; }
+
+.builderActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 700px) {
+  .builder { padding: 12px; }
+  .builderHeading { flex-direction: column; }
+  .builderFields { grid-template-columns: minmax(0, 1fr); }
+  .builderFields label, .builderActions { grid-column: 1; }
+}

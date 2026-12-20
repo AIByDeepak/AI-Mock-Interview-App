@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, ShieldCheck } from "lucide-react";
-import { readPrivacyExport } from "./privacyExportModel.mjs";
+import { createPrivacyExportRequestGate, readPrivacyExport } from "./privacyExportModel.mjs";
 import styles from "./PrivacyStudio.module.css";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
@@ -12,21 +12,30 @@ export default function PrivacyStudio({ token }: { token: string }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
+  const requestGate = useRef(createPrivacyExportRequestGate());
   const mounted = useRef(false);
 
   useEffect(() => {
+    const activeRequestGate = requestGate.current;
     mounted.current = true;
     return () => {
       mounted.current = false;
+      activeRequestGate.invalidate();
       request.current?.abort();
       request.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    requestGate.current.invalidate();
+    request.current?.abort();
+  }, [token]);
+
   async function downloadExport() {
     if (!token || busy) return;
     request.current?.abort();
     const controller = new AbortController();
+    const requestId = requestGate.current.begin();
     request.current = controller;
     setBusy(true);
     setError("");
@@ -40,6 +49,7 @@ export default function PrivacyStudio({ token }: { token: string }) {
         signal: controller.signal,
       });
       const bytes = await readPrivacyExport(response);
+      if (!requestGate.current.isCurrent(requestId)) return;
       const ownedBuffer = new Uint8Array(bytes.byteLength);
       ownedBuffer.set(bytes);
       const objectUrl = URL.createObjectURL(new Blob([ownedBuffer.buffer], { type: "application/json" }));
@@ -53,12 +63,14 @@ export default function PrivacyStudio({ token }: { token: string }) {
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
       if (mounted.current) setMessage("Your account export has been downloaded to this device.");
     } catch (cause) {
-      if (!controller.signal.aborted && mounted.current) {
+      if (!controller.signal.aborted && mounted.current && requestGate.current.isCurrent(requestId)) {
         setError(cause instanceof Error ? cause.message : "The account export is temporarily unavailable. Please try again.");
       }
     } finally {
-      if (request.current === controller) request.current = null;
-      if (mounted.current) setBusy(false);
+      if (request.current === controller) {
+        request.current = null;
+        if (mounted.current) setBusy(false);
+      }
     }
   }
 

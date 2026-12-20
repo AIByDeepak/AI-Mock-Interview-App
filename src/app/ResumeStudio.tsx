@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { createLatestRequestGate } from "./latestRequestGate.mjs";
+import { buildAtsResumeText, EMPTY_ATS_RESUME } from "./resumeBuilder.mjs";
 import { canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
 import styles from "./ResumeStudio.module.css";
 
@@ -23,6 +24,7 @@ type Props = {
   notice: string;
   setNotice: (notice: string) => void;
 };
+type AtsResumeDraft = Record<keyof typeof EMPTY_ATS_RESUME, string>;
 
 async function readApiJson<T extends object>(response: Response, fallback: string): Promise<T> {
   let body: unknown = null;
@@ -37,13 +39,15 @@ async function readApiJson<T extends object>(response: Response, fallback: strin
 }
 
 export default function ResumeStudio({ token, resumeText, onResumeTextChange, draftText, onDraftTextChange, jobDescription, onJobDescriptionChange, includeCareerContext, contextConsentReady, contextConsentBusy, onConsentChange, notice, setNotice }: Props) {
+  const [atsResume, setAtsResume] = useState<AtsResumeDraft>({ ...EMPTY_ATS_RESUME });
+  const [atsBuilderOpen, setAtsBuilderOpen] = useState(false);
   const [resumeFilename, setResumeFilename] = useState("");
   const [resumeParsing, setResumeParsing] = useState(false);
   const [resumeLoading, setResumeLoading] = useState(false);
   const [jdAnalysis, setJdAnalysis] = useState("");
   const [resumeAnalysis, setResumeAnalysis] = useState("");
   const [jdLoading, setJdLoading] = useState(false);
-  const [exportingFormat, setExportingFormat] = useState<"pdf" | "docx" | "">("");
+  const [exportingFormat, setExportingFormat] = useState<"pdf" | "ats-pdf" | "docx" | "">("");
   const [resumeDropActive, setResumeDropActive] = useState(false);
   const [jobDescriptionFilename, setJobDescriptionFilename] = useState("");
   const [jobDescriptionParsing, setJobDescriptionParsing] = useState(false);
@@ -260,14 +264,15 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     setResumeAnalysis("");
     const consentBlock = careerContextBlockReason(contextPermission);
     if (consentBlock) { setNotice(consentBlock); return; }
-    if (!resumeText.trim() || !jobDescription.trim()) { setNotice("Add both your resume and the target job description."); return; }
+    const sourceResume = resumeText.trim() || draftText.trim();
+    if (!sourceResume || !jobDescription.trim()) { setNotice("Add a resume draft and the target job description."); return; }
     resumeAnalysisAbort.current?.abort();
     const controller = new AbortController();
     resumeAnalysisAbort.current = controller;
     const request = resumeAnalysisGate.current.begin();
     setResumeLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/api/resume/optimize`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ resume: resumeText, jobDescription }), signal: controller.signal });
+      const response = await fetch(`${API_BASE}/api/resume/optimize`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ resume: sourceResume, jobDescription }), signal: controller.signal });
       const payload = await readApiJson<{ analysis: string }>(response, "Resume analysis is unavailable");
       const analysis = readResumeAnalysis(payload.analysis);
       if (resumeAnalysisGate.current.isCurrent(request)) setResumeAnalysis(analysis);
@@ -279,13 +284,13 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     }
   }
 
-  async function exportResume(format: "pdf" | "docx") {
+  async function exportResume(format: "pdf" | "docx", onePage = false) {
     setNotice("");
-    setExportingFormat(format);
+    setExportingFormat(onePage ? "ats-pdf" : format);
     try {
       const { createResumeExport } = await import("./resumeDocumentExport.mjs");
-      const blob = await createResumeExport(format, draftText);
-      const filename = `resume.${format}`;
+      const blob = await createResumeExport(format, draftText, { onePage });
+      const filename = onePage ? "resume-ats.pdf" : `resume.${format}`;
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -302,6 +307,16 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     }
   }
 
+  function buildStructuredResume() {
+    try {
+      const text = buildAtsResumeText(atsResume);
+      onDraftTextChange(text);
+      setNotice("ATS-friendly draft created. Review it below before exporting or sending it for analysis.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Complete the required resume fields before building a draft.");
+    }
+  }
+
   return <div className="resume-studio">
     <div className="page-title"><div className="eyebrow">CAREER WORKSPACE</div><h1>Make your experience relevant.</h1><p>Compare your resume with a target role. Suggestions must stay grounded in what you actually did.</p></div>
     <div className="resume-form">
@@ -314,10 +329,24 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
         <small aria-live="polite">{resumeParsing ? "Extracting text… your current resume stays available until parsing succeeds." : !token ? "Sign in to parse a resume" : resumeDropActive ? "Drop one supported resume file to import it" : resumeFilename ? `Loaded ${resumeFilename} · Choose another file or drop one here` : "Choose a file or drop one here · Up to 5 MB · Text-based PDFs only"}</small>
       </label>
       <label>Resume source<textarea className="resume-input" value={resumeText} onChange={event => updateResumeText(event.target.value)} placeholder="Paste your resume text..." maxLength={30_000}/><small>{resumeText.length}/30000 characters. The original is used for grounded AI analysis.</small></label>
+      <section className={styles.builder} aria-labelledby="ats-builder-title">
+        <div className={styles.builderHeading}><div><span className="eyebrow">STRUCTURED BUILDER</span><h2 id="ats-builder-title">Build a single-page ATS resume</h2><p>Use a plain, linear layout with standard section headings. The builder creates an editable text draft on this device.</p></div><button type="button" className="button-secondary" aria-expanded={atsBuilderOpen} aria-controls="ats-builder-fields" onClick={() => setAtsBuilderOpen(open => !open)}>{atsBuilderOpen ? "Hide builder" : "Open builder"}</button></div>
+        {atsBuilderOpen && <div id="ats-builder-fields" className={styles.builderFields}>
+          <label>Full name<input value={atsResume.fullName} maxLength={120} onChange={event => setAtsResume(current => ({ ...current, fullName: event.target.value }))} placeholder="Ada Lovelace"/></label>
+          <label>Target headline<input value={atsResume.headline} maxLength={160} onChange={event => setAtsResume(current => ({ ...current, headline: event.target.value }))} placeholder="Software Engineer"/></label>
+          <label>Contact details<input value={atsResume.contact} maxLength={240} onChange={event => setAtsResume(current => ({ ...current, contact: event.target.value }))} placeholder="email | phone | city | portfolio"/><small>Separate details with a vertical bar; omit anything you do not want to include.</small></label>
+          <label>Professional summary<textarea value={atsResume.summary} maxLength={1500} onChange={event => setAtsResume(current => ({ ...current, summary: event.target.value }))} placeholder="A short summary grounded in your experience"/></label>
+          <label>Skills<input value={atsResume.skills} maxLength={1200} onChange={event => setAtsResume(current => ({ ...current, skills: event.target.value }))} placeholder="Java, Spring Boot, SQL"/></label>
+          <label>Experience<textarea value={atsResume.experience} maxLength={8000} onChange={event => setAtsResume(current => ({ ...current, experience: event.target.value }))} placeholder="One role per block: employer | title | dates, then your evidence-based achievements"/><small>Do not add claims that you cannot support.</small></label>
+          <label>Education<textarea value={atsResume.education} maxLength={4000} onChange={event => setAtsResume(current => ({ ...current, education: event.target.value }))} placeholder="Institution | credential | dates"/></label>
+          <label>Certifications<textarea value={atsResume.certifications} maxLength={2000} onChange={event => setAtsResume(current => ({ ...current, certifications: event.target.value }))} placeholder="Certification | issuer | year"/></label>
+          <div className={styles.builderActions}><button type="button" className="button-primary" onClick={buildStructuredResume}>Create editable ATS draft<ArrowRight size={15}/></button><span>Review the result below. Export checks that it fits on one page at a readable scale.</span></div>
+        </div>}
+      </section>
       <label className={styles.jdUpload}>Import a job description (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importJobDescription} disabled={jobDescriptionParsing || !token}/><small aria-live="polite">{jobDescriptionParsing ? "Extracting text… the current job description stays available until parsing succeeds." : !token ? "Sign in to parse a job description" : jobDescriptionFilename ? `Loaded ${jobDescriptionFilename} · Choose another file to replace it` : "Up to 5 MB · Text-based PDFs only · Import does not save or send text to AI"}</small></label>
       <label>Target job description<textarea className="resume-input" value={jobDescription} onChange={event => updateJobDescription(event.target.value)} placeholder="Paste or import the job description..." maxLength={20_000}/><small>{jobDescription.length}/20000 characters · Editable before analysis</small></label>
       <label className="resume-context-toggle"><input type="checkbox" checked={includeCareerContext} disabled={!token || !contextConsentReady || contextConsentBusy} onChange={event => void onConsentChange(event.target.checked)}/> I consent to sending my resume and job description to my active AI provider for analysis and interview personalization. Consent is versioned and can be revoked here. {contextConsentBusy && "Saving choice…"}</label>
-      <div className="resume-actions"><button className="button-secondary" onClick={analyzeJobDescription} disabled={jobDescriptionParsing || jdLoading || !canAnalyzeWithContext || !jobDescription.trim()}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-primary" onClick={optimizeResume} disabled={jobDescriptionParsing || resumeLoading || !canAnalyzeWithContext || !resumeText.trim() || !jobDescription.trim()}>{resumeLoading ? "Analyzing evidence…" : "Optimize resume for role"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
+      <div className="resume-actions"><button className="button-secondary" onClick={analyzeJobDescription} disabled={jobDescriptionParsing || jdLoading || !canAnalyzeWithContext || !jobDescription.trim()}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-primary" onClick={optimizeResume} disabled={jobDescriptionParsing || resumeLoading || !canAnalyzeWithContext || !resumeText.trim() || !jobDescription.trim()}>{resumeLoading ? "Analyzing evidence…" : "Optimize resume for role"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("pdf", true)} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "ats-pdf" ? "Fitting one-page PDF…" : "Export one-page ATS PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
       {notice && <p className="inline-notice" role="status">{notice}</p>}
     </div>
     {jdAnalysis && <section className="resume-result"><span className="eyebrow">JOB DESCRIPTION ANALYSIS</span><pre>{jdAnalysis}</pre></section>}

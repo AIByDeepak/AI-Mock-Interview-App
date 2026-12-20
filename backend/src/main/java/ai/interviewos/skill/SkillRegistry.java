@@ -26,6 +26,7 @@ public class SkillRegistry {
     private static final int MAX_INPUT_CHARS = 20_000;
     private static final int MAX_MANIFEST_CHARS = 10_000;
     private static final int MAX_OUTPUT_CHARS = 20_000;
+    private static final int EXPECTED_SKILL_COUNT = 50;
     private static final String RESOURCE_PATTERN = "classpath*:/skills/*.md";
     private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final String SYSTEM_POLICY = "Execute the selected skill workflow using only evidence in the supplied input. "
@@ -84,8 +85,13 @@ public class SkillRegistry {
                 }
                 skills.add(new Skill(id, name, instructions));
             }
-            if (skills.isEmpty()) throw invalidManifest();
             skills.sort(Comparator.comparing(Skill::id));
+            if (skills.size() != EXPECTED_SKILL_COUNT) throw invalidManifest();
+            for (int index = 0; index < EXPECTED_SKILL_COUNT; index++) {
+                if (!skills.get(index).id().startsWith(String.format(java.util.Locale.ROOT, "%02d-", index + 1))) {
+                    throw invalidManifest();
+                }
+            }
             return List.copyOf(skills);
         } catch (IOException exception) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Skill registry could not be loaded");

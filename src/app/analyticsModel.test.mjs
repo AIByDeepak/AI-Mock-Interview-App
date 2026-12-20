@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeSavedSessions } from "./analyticsModel.mjs";
+import { formatTrackedPracticeDuration, summarizeSavedSessions } from "./analyticsModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 
@@ -53,6 +53,13 @@ test("duration analytics includes only bounded completed sessions with server du
   ], NOW);
   assert.equal(summary.totalPracticeSeconds, 120);
   assert.equal(summary.sessionsWithDuration, 1);
+});
+
+test("tracked practice time distinguishes missing durations from recorded zero minutes", () => {
+  assert.equal(formatTrackedPracticeDuration(0, 0), "Not tracked");
+  assert.equal(formatTrackedPracticeDuration(0, 1), "0 min");
+  assert.equal(formatTrackedPracticeDuration(3_661, 2), "1h 1m");
+  assert.equal(formatTrackedPracticeDuration(-1, 2), "Not tracked");
 });
 
 test("analytics flags totals when the API history reaches its 100-session response cap", () => {

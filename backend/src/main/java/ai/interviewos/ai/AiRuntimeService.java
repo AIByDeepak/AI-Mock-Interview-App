@@ -157,7 +157,14 @@ public class AiRuntimeService {
                 quota.reserve(ownerId);
                 quotaReserved[0] = true;
             }
-            String key = providers.decrypt(stored, ownerId);
+            String key;
+            try {
+                key = providers.decrypt(stored, ownerId);
+            } catch (RuntimeException exception) {
+                // This is a local credential-integrity failure, not an upstream transient failure.
+                // Mark it sanitized and non-fallback so a damaged key cannot route elsewhere.
+                throw AiProviderErrors.credentialIntegrityFailure();
+            }
             return providerInvoker.generate(provider, key, stored.model(), system, prompt);
         });
     }

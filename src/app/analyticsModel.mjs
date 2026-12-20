@@ -1,6 +1,13 @@
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const SAVED_SESSION_HISTORY_LIMIT = 100;
 
+export function formatTrackedPracticeDuration(seconds, trackedSessions) {
+  if (!Number.isSafeInteger(trackedSessions) || trackedSessions <= 0 || !Number.isSafeInteger(seconds) || seconds < 0) return "Not tracked";
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes} min`;
+}
+
 export function summarizeSavedSessions(sessions, now = Date.now()) {
   const historyMayBeTruncated = Array.isArray(sessions) && sessions.length >= SAVED_SESSION_HISTORY_LIMIT;
   const entries = Array.isArray(sessions) ? sessions.filter((session) =>

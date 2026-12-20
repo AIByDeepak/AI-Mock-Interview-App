@@ -1,7 +1,6 @@
 package ai.interviewos.ai;
 
 import java.util.Map;
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +24,7 @@ public class AiRequestQuotaService {
     /** Atomically reserves one AI request for this account's UTC day. */
     @Transactional
     public void reserve(UUID ownerId) {
+        requireOwner(ownerId);
         lockAccountQuota(ownerId);
         var reserved = jdbc.query("""
             INSERT INTO user_ai_daily_usage(owner_id, usage_date, request_count)
@@ -41,21 +41,21 @@ public class AiRequestQuotaService {
     }
 
     public Map<String, Integer> usage(UUID ownerId) {
-        Integer count = jdbc.queryForObject("""
-            SELECT COALESCE((SELECT request_count FROM user_ai_daily_usage
-                WHERE owner_id = ? AND usage_date = (now() AT TIME ZONE 'UTC')::date), 0)
-            """, Integer.class, ownerId);
-        int used = count == null ? 0 : count;
-        List<Integer> configuredLimits = jdbc.queryForList(
-            "SELECT daily_limit FROM user_ai_request_limit WHERE owner_id=?", Integer.class, ownerId);
-        Integer configuredLimit = configuredLimits.isEmpty() ? null : configuredLimits.getFirst();
-        int effectiveLimit = configuredLimit == null ? dailyLimit : Math.min(configuredLimit, dailyLimit);
-        return Map.of("dailyLimit", effectiveLimit, "serverMax", dailyLimit, "requestsUsed", used,
-            "requestsRemaining", Math.max(0, effectiveLimit - used));
+        requireOwner(ownerId);
+        UsageSnapshot snapshot = jdbc.queryForObject("""
+            SELECT
+                COALESCE((SELECT request_count FROM user_ai_daily_usage
+                    WHERE owner_id=? AND usage_date=(now() AT TIME ZONE 'UTC')::date), 0) AS requests_used,
+                LEAST(?, COALESCE((SELECT daily_limit FROM user_ai_request_limit WHERE owner_id=?), ?)) AS effective_limit
+            """, (rs, rowNum) -> new UsageSnapshot(rs.getInt("requests_used"), rs.getInt("effective_limit")),
+            ownerId, dailyLimit, ownerId, dailyLimit);
+        return Map.of("dailyLimit", snapshot.effectiveLimit(), "serverMax", dailyLimit,
+            "requestsUsed", snapshot.used(), "requestsRemaining", Math.max(0, snapshot.effectiveLimit() - snapshot.used()));
     }
 
     @Transactional
     public Map<String, Integer> setDailyLimit(UUID ownerId, int requestedLimit) {
+        requireOwner(ownerId);
         if (requestedLimit < 1 || requestedLimit > dailyLimit) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "Daily request limit must be between 1 and the server maximum of " + dailyLimit);
@@ -78,6 +78,12 @@ public class AiRequestQuotaService {
         jdbc.query("SELECT id FROM app_user WHERE id=? FOR UPDATE",
             (rs, rowNum) -> rs.getObject(1, UUID.class), ownerId);
     }
+
+    private static void requireOwner(UUID ownerId) {
+        if (ownerId == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication is required");
+    }
+
+    static record UsageSnapshot(int used, int effectiveLimit) {}
 
     public static class LimitExceededException extends ResponseStatusException {
         public LimitExceededException() {

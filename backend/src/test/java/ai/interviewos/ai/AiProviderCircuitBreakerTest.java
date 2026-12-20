@@ -82,6 +82,36 @@ class AiProviderCircuitBreakerTest {
     }
 
     @Test
+    void localCredentialIntegrityFailureDoesNotCountAsProviderFailure() {
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), Clock.systemUTC());
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> breaker.execute("openai", () -> { throw AiProviderErrors.credentialIntegrityFailure(); }));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertEquals("closed", breaker.status("openai"));
+        assertEquals("provider available", breaker.execute("openai", () -> "provider available"));
+    }
+
+    @Test
+    void localCredentialFailureReleasesHalfOpenProbeWithoutPoisoningProviderState() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-18T00:00:00Z"));
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), clock);
+        assertThrows(ResponseStatusException.class, () -> breaker.execute("anthropic", () -> {
+            throw new ResourceAccessException("temporary provider outage");
+        }));
+        clock.advance(Duration.ofSeconds(31));
+        assertEquals("half_open", breaker.status("anthropic"));
+
+        assertThrows(ResponseStatusException.class, () -> breaker.execute("anthropic", () -> {
+            throw AiProviderErrors.credentialIntegrityFailure();
+        }));
+
+        assertEquals("half_open", breaker.status("anthropic"));
+        assertEquals("recovered", breaker.execute("anthropic", () -> "recovered"));
+        assertEquals("closed", breaker.status("anthropic"));
+    }
+
+    @Test
     void credentialOrModelChangeCanResetOnlyThatAccountsProviderCircuit() {
         UUID owner = UUID.randomUUID();
         AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), Clock.systemUTC());

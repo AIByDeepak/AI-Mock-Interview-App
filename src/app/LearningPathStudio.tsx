@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Target } from "lucide-react";
 import styles from "./LearningPathStudio.module.css";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeTargetRole, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningTopicChecklist, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeTargetRole, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
 
 type SavedSession = { mode: string; created_at: string };
 
@@ -50,6 +50,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   const progress = useMemo(() => weeklySessionProgress(sessions, plan.weeklyTarget, clockNow), [sessions, plan.weeklyTarget, clockNow]);
   const dailyProgress = useMemo(() => dailySessionProgress(sessions, plan.dailyTarget, clockNow), [sessions, plan.dailyTarget, clockNow]);
   const recommendations = useMemo(() => recommendPracticeModes(sessions, modes, 4, clockNow, plan), [sessions, modes, plan, clockNow]);
+  const topicEntries = useMemo(() => learningTopicChecklist(modes, plan.completedTopics), [modes, plan.completedTopics]);
 
   function updatePlan(updates: Partial<ReturnType<typeof readLearningPlan>>) {
     let saved = false;
@@ -59,8 +60,9 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   }
 
   function toggleTopic(topic: string) {
-    const completedTopics = plan.completedTopics.includes(topic)
-      ? plan.completedTopics.filter((name: string) => name !== topic)
+    const topicKey = topic.toLowerCase();
+    const completedTopics = isLearningTopicComplete(plan.completedTopics, topic)
+      ? plan.completedTopics.filter((name: string) => name.toLowerCase() !== topicKey)
       : [...plan.completedTopics, topic];
     updatePlan({ completedTopics });
   }
@@ -102,7 +104,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
     </div>
     <div className={styles.topicsCard}>
       <div><span className={styles.eyebrow}>MY TOPIC CHECKLIST</span><h2>Track topics you’ve completed</h2><p>Completion is your own checklist choice and is saved only in this browser for this account. It is separate from session history and AI evaluation.</p></div>
-      {modes.length ? <div className={styles.topicGrid}>{modes.map((mode) => <label className={styles.topic} key={mode}><input type="checkbox" checked={plan.completedTopics.includes(mode)} onChange={() => toggleTopic(mode)}/><span>{mode}</span></label>)}</div> : <p className={styles.empty}>No interview topics are available yet.</p>}
+      {topicEntries.length ? <div className={styles.topicGrid}>{topicEntries.map(({ topic, available }) => <label className={styles.topic} key={topic}><input type="checkbox" checked={isLearningTopicComplete(plan.completedTopics, topic)} onChange={() => toggleTopic(topic)}/><span>{topic}{!available && <small className={styles.retiredTopic}>No longer offered · remove from checklist</small>}</span></label>)}</div> : <p className={styles.empty}>No interview topics are available yet.</p>}
       <small className={styles.topicCount}>{plan.completedTopics.length} topics marked complete</small>
     </div>
     <div className={styles.recommendations}>

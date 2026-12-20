@@ -11,13 +11,28 @@ export function liveKitConnectionControls({ connecting, connected, reconnecting,
 }
 
 /** Read sanitized readiness only; never forward arbitrary server fields or credential values. */
-export async function requestLiveKitReadiness({ apiBase, accessToken, signal, fetchImpl = fetch }) {
+export async function requestLiveKitReadiness({ apiBase, accessToken, signal, fetchImpl = fetch, timeoutMs = 12_000, setTimer = setTimeout, clearTimer = clearTimeout }) {
   if (!accessToken) throw new Error("Sign in to check private voice room configuration.");
-  const response = await fetchImpl(`${apiBase}/api/voice/sessions/status`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${accessToken}` },
-    ...(signal ? { signal } : {}),
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const forwardAbort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) forwardAbort();
+  else signal?.addEventListener("abort", forwardAbort, { once: true });
+  const timeout = setTimer(() => { timedOut = true; controller.abort(); }, Math.max(1, timeoutMs));
+  let response;
+  try {
+    response = await fetchImpl(`${apiBase}/api/voice/sessions/status`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
+    });
+  } catch (cause) {
+    if (timedOut) throw new Error("LiveKit status check timed out. Check the backend connection and retry.");
+    throw cause;
+  } finally {
+    clearTimer(timeout);
+    signal?.removeEventListener("abort", forwardAbort);
+  }
   if (response.status === 401) throw new Error("Your sign-in expired. Sign in again to check voice room configuration.");
   if (response.status !== 200 && response.status !== 503) {
     throw new Error(`Could not check voice room configuration (HTTP ${response.status}). Retry in a moment.`);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attachCameraPreview } from "./cameraPreview.mjs";
+import { attachCameraPreview, createMediaDeviceEnumerationGuard } from "./cameraPreview.mjs";
 
 function fakeEventTarget() {
   const listeners = new Map();
@@ -26,8 +26,9 @@ function fakeClock() {
 function fixture({ readyState = 2, width = 640, height = 360, track = {}, frameApi = false } = {}) {
   const videoEvents = fakeEventTarget();
   const trackEvents = fakeEventTarget();
+  const streamEvents = fakeEventTarget();
   const cameraTrack = { readyState: "live", enabled: true, muted: false, ...track, ...trackEvents };
-  const stream = { active: true, getVideoTracks: () => [cameraTrack] };
+  const stream = { active: true, getVideoTracks: () => [cameraTrack], ...streamEvents };
   let frameCallback;
   const video = {
     ...videoEvents, muted: false, autoplay: false, playsInline: false,
@@ -41,6 +42,18 @@ function fixture({ readyState = 2, width = 640, height = 360, track = {}, frameA
   };
   return { video, stream, track: cameraTrack };
 }
+
+test("device enumeration guard rejects stale overlapping scans and invalidates on teardown", () => {
+  const guard = createMediaDeviceEnumerationGuard();
+  const first = guard.begin();
+  const second = guard.begin();
+  assert.equal(guard.isCurrent(first), false);
+  assert.equal(guard.isCurrent(second), true);
+  guard.invalidate();
+  assert.equal(guard.isCurrent(second), false);
+  const afterTeardown = guard.begin();
+  assert.equal(guard.isCurrent(afterTeardown), true);
+});
 
 test("attaches muted inline preview and clears only its own stream on cleanup", () => {
   const { video, stream } = fixture();
@@ -78,6 +91,21 @@ test("reports no track, inactive, disabled, and muted camera states", () => {
   track.emit("ended");
   assert.match(messages.at(-1), /Camera stopped/);
   cleanup();
+});
+
+test("stream inactive event clears preview readiness even without a track ended event", () => {
+  const { video, stream } = fixture({ frameApi: true, readyState: 2 });
+  const messages = [];
+  const readiness = [];
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message), { onReady: (ready) => readiness.push(ready) });
+
+  stream.active = false;
+  stream.emit("inactive");
+
+  assert.match(messages.at(-1), /stream became inactive/i);
+  assert.deepEqual(readiness, [false]);
+  cleanup();
+  assert.equal(stream.listeners.size, 0);
 });
 
 test("uses deterministic watchdog for connected streams that never produce frames", () => {

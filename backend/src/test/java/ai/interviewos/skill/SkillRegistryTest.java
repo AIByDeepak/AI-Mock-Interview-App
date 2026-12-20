@@ -37,6 +37,10 @@ class SkillRegistryTest {
 
         assertEquals(50, skills.size());
         assertEquals(50, new HashSet<>(skills.stream().map(skill -> skill.get("id")).toList()).size());
+        for (int index = 0; index < skills.size(); index++) {
+            assertTrue(skills.get(index).get("id").startsWith(String.format("%02d-", index + 1)),
+                "the packaged skill catalog must contain every numbered workflow from 01 to 50");
+        }
         assertTrue(skills.stream().allMatch(skill -> !skill.get("name").isBlank()));
     }
 

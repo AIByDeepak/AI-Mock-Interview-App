@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildAtsResumeText, EMPTY_ATS_RESUME, validateAtsResume } from "./resumeBuilder.mjs";
+
+test("builds a linear ATS-friendly resume from structured fields", () => {
+  const text = buildAtsResumeText({
+    ...EMPTY_ATS_RESUME,
+    fullName: "Ada Lovelace",
+    headline: "Software Engineer",
+    contact: "ada@example.com | London",
+    summary: "Built reliable systems.",
+    skills: "Java, SQL",
+    experience: "Analytical Engine | Engineer | 1842\nDesigned a reusable engine.",
+    education: "University of London | Mathematics",
+  });
+  assert.equal(text, "ADA LOVELACE\n\nSoftware Engineer\n\nada@example.com | London\n\nSUMMARY\nBuilt reliable systems.\n\nSKILLS\nJava, SQL\n\nEXPERIENCE\nAnalytical Engine | Engineer | 1842\nDesigned a reusable engine.\n\nEDUCATION\nUniversity of London | Mathematics");
+  assert.doesNotMatch(text, /<|>|\u{1F300}/u);
+});
+
+test("requires a name and at least one resume evidence section", () => {
+  assert.match(validateAtsResume(EMPTY_ATS_RESUME), /Add your name/);
+  assert.match(validateAtsResume({ ...EMPTY_ATS_RESUME, fullName: "Ada" }), /at least one/);
+  assert.throws(() => buildAtsResumeText(EMPTY_ATS_RESUME), /Add your name/);
+});
+
+test("enforces field limits and normalizes pasted line endings", () => {
+  assert.match(validateAtsResume({ ...EMPTY_ATS_RESUME, fullName: "A".repeat(121), summary: "One line" }), /120 characters/);
+  const text = buildAtsResumeText({ ...EMPTY_ATS_RESUME, fullName: "Ada", experience: "First\r\nSecond" });
+  assert.match(text, /First\nSecond/);
+  assert.doesNotMatch(text, /\r/);
+});

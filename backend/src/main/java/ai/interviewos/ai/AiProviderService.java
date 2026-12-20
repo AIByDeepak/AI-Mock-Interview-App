@@ -127,7 +127,7 @@ public class AiProviderService {
         // Invalidate earlier verification before changing the credential so a partial write cannot
         // leave a stale "verified" badge attached to a rotated key.
         jdbc.update("DELETE FROM user_ai_provider_inference_status WHERE owner_id=? AND provider=?", ownerId, provider.id());
-        jdbc.update("INSERT INTO user_ai_provider(owner_id,provider,encrypted_api_key,model,active) VALUES (?,?,?,?,FALSE) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted_api_key=EXCLUDED.encrypted_api_key,model=EXCLUDED.model,updated_at=now()",
+        jdbc.update("INSERT INTO user_ai_provider(owner_id,provider,encrypted_api_key,model,active) VALUES (?,?,?,?,FALSE) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted_api_key=EXCLUDED.encrypted_api_key,model=EXCLUDED.model,allow_fallback=FALSE,updated_at=now()",
             ownerId, provider.id(), encrypted, selectedModel);
     }
 
@@ -244,7 +244,8 @@ public class AiProviderService {
         if (!availableModels.contains(selectedModel)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected model is not available for this credential; choose a model returned by discovery");
         }
-        int changed = jdbc.update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?", selectedModel, ownerId, provider.id());
+        int changed = jdbc.update("UPDATE user_ai_provider SET allow_fallback=CASE WHEN model IS DISTINCT FROM ? THEN FALSE ELSE allow_fallback END,model=?,updated_at=now() WHERE owner_id=? AND provider=?",
+            selectedModel, selectedModel, ownerId, provider.id());
         if (changed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Configure this provider before selecting a model");
         // A prior inference result describes its tested model only. Clear it on selection so
         // status cannot imply the newly selected model was tested or failed the same way.

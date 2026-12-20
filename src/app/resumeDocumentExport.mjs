@@ -3,12 +3,68 @@ import { jsPDF } from "jspdf";
 import { formatResumeLines, sanitizeResumeExportText } from "./resumeDocumentExportModel.mjs";
 
 /** @param {"pdf" | "docx"} format @param {string} draft @returns {Promise<Blob>} */
-export async function createResumeExport(format, draft) {
+export async function createResumeExport(format, draft, options = {}) {
   const cleanText = sanitizeResumeExportText(draft);
   if (!cleanText) throw new Error("Add an editable resume draft before exporting.");
-  if (format === "pdf") return createPdf(cleanText);
+  if (format === "pdf") return options.onePage ? createOnePagePdf(cleanText) : createPdf(cleanText);
   if (format === "docx") return createDocx(cleanText);
   throw new Error("Choose PDF or DOCX export.");
+}
+
+function createOnePagePdf(text) {
+  const pdf = new jsPDF({ unit: "pt", format: "a4" });
+  const margin = 28;
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const maxWidth = pageWidth - margin * 2;
+  let scale = 1;
+  let layout = [];
+  let usedHeight = Number.POSITIVE_INFINITY;
+
+  for (; scale >= 0.62; scale = Math.round((scale - 0.04) * 100) / 100) {
+    layout = [];
+    usedHeight = 0;
+    for (const item of formatResumeLines(text)) {
+      if (item.kind === "blank") {
+        const height = 5 * scale;
+        layout.push({ item, lines: [], fontSize: 0, height, after: 0 });
+        usedHeight += height;
+        continue;
+      }
+      const name = item.kind === "name";
+      const section = item.kind === "section";
+      const bullet = item.kind === "bullet";
+      const fontSize = (name ? 17 : section ? 10.5 : 9.5) * scale;
+      pdf.setFont("helvetica", name || section ? "bold" : "normal");
+      pdf.setFontSize(fontSize);
+      const prefix = bullet ? "- " : "";
+      const xOffset = bullet ? 10 : 0;
+      const lines = pdf.splitTextToSize(prefix + item.text, maxWidth - xOffset);
+      const height = lines.length * fontSize * 1.38;
+      const after = (section ? 4 : 1.5) * scale;
+      layout.push({ item, lines, fontSize, height, after });
+      usedHeight += height + after;
+    }
+    if (usedHeight <= pageHeight - margin * 2) break;
+  }
+
+  if (usedHeight > pageHeight - margin * 2) {
+    throw new Error("This draft is too long for a readable one-page PDF. Shorten the draft or use the standard PDF export.");
+  }
+
+  let y = margin + Math.max(0, (pageHeight - margin * 2 - usedHeight) / 2);
+  for (const entry of layout) {
+    if (entry.item.kind === "blank") {
+      y += entry.height;
+      continue;
+    }
+    const bullet = entry.item.kind === "bullet";
+    pdf.setFont("helvetica", entry.item.kind === "name" || entry.item.kind === "section" ? "bold" : "normal");
+    pdf.setFontSize(entry.fontSize);
+    pdf.text(entry.lines, margin + (bullet ? 10 : 0), y, { baseline: "top" });
+    y += entry.height + entry.after;
+  }
+  return pdf.output("blob");
 }
 
 function createPdf(text) {

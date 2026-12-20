@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, serializeCodingDraft, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
+import { CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, getCodingRunnerState, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, serializeCodingDraft, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
 
 test("coding request lifecycle aborts superseded requests and ignores stale completion", () => {
   const requests = createCodingRequestLifecycle();
@@ -63,6 +63,16 @@ test("Go and SQL drafts are supported for sandbox execution", () => {
   assert.equal(go.source, "package main");
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("go"));
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("sql"));
+});
+
+test("runner status is language-specific and never claims unavailable execution is ready", () => {
+  assert.equal(getCodingRunnerState({ statusReady: false }).kind, "checking");
+  assert.equal(getCodingRunnerState({ statusReady: true, available: false, languages: [], language: "cpp17" }).kind, "unavailable");
+  const missingLanguage = getCodingRunnerState({ statusReady: true, available: true, languages: ["python", "cpp20"], language: "cpp17" });
+  assert.equal(missingLanguage.kind, "unsupported-language");
+  assert.match(missingLanguage.detail, /cpp17/);
+  assert.equal(getCodingRunnerState({ statusReady: true, available: true, languages: [], language: "java" }).kind, "unsupported-language");
+  assert.equal(getCodingRunnerState({ statusReady: true, available: true, languages: ["cpp17"], language: "cpp17" }).kind, "ready");
 });
 
 test("execution preflight rejects unsupported, empty, or oversized content", () => {

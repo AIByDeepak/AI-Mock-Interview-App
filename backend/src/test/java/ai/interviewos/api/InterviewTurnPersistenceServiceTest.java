@@ -20,7 +20,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.web.server.ResponseStatusException;
 
 class InterviewTurnPersistenceServiceTest {
-    private static final String LOCK_SESSION = "SELECT id FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
+    private static final String LOCK_SESSION = "SELECT status FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
     private static final String LATEST_TURN = "SELECT id,turn_index,speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 1";
     private static final String MAX_TURN = "SELECT COALESCE(MAX(turn_index),0)+1 FROM interview_turn WHERE session_id=?";
     private static final String INSERT_TURN = "INSERT INTO interview_turn(id,session_id,turn_index,speaker,content) VALUES (?,?,?,?,?)";
@@ -72,6 +72,20 @@ class InterviewTurnPersistenceServiceTest {
     }
 
     @Test
+    void refusesPersistenceAfterSessionCompletionUnderTheSessionLock() {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        when(jdbc.query(eq(LOCK_SESSION), any(RowMapper.class), eq(session), eq(owner))).thenReturn(List.of("COMPLETED"));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.persistFollowUp(owner, session, "A follow-up"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        verify(jdbc, never()).queryForList(eq(LATEST_TURN), eq(session));
+        verify(jdbc, never()).update(eq(INSERT_TURN), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void openingRetryReturnsExistingQuestionWithoutInsertingAgain() {
         UUID owner = UUID.randomUUID();
         UUID session = UUID.randomUUID();
@@ -86,6 +100,6 @@ class InterviewTurnPersistenceServiceTest {
 
     @SuppressWarnings("unchecked")
     private void ownSession(UUID owner, UUID session) {
-        when(jdbc.query(eq(LOCK_SESSION), any(RowMapper.class), eq(session), eq(owner))).thenReturn(List.of(session));
+        when(jdbc.query(eq(LOCK_SESSION), any(RowMapper.class), eq(session), eq(owner))).thenReturn(List.of("IN_PROGRESS"));
     }
 }

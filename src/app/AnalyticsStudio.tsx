@@ -3,31 +3,25 @@
 import dynamic from "next/dynamic";
 import { Activity, CheckCircle2, Clock3, Layers3, Video } from "lucide-react";
 import styles from "./AnalyticsStudio.module.css";
-import { summarizeSavedSessions } from "./analyticsModel.mjs";
+import { formatTrackedPracticeDuration, summarizeSavedSessions } from "./analyticsModel.mjs";
 
 const AnalyticsScene = dynamic(() => import("./AnalyticsScene"), {
   ssr: false,
   loading: () => <div className={styles.sceneLoading} role="status">Loading the visual summary…</div>,
 });
 
-function formatDuration(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  return hours ? `${hours}h ${minutes % 60}m` : `${minutes} min`;
-}
-
 type SavedSession = { mode: string; status: string; created_at: string; duration_seconds?: number | null };
 
 export default function AnalyticsStudio({ sessions }: { sessions: SavedSession[] }) {
   const summary = summarizeSavedSessions(sessions) as {
-    total: number; completed: number; inProgress: number; modesPracticed: number; totalPracticeSeconds: number;
+    total: number; completed: number; inProgress: number; modesPracticed: number; totalPracticeSeconds: number; sessionsWithDuration: number;
     recentSevenDays: number; historyMayBeTruncated: boolean; modeBreakdown: Array<{ mode: string; count: number }>;
   };
   return <section className={styles.root} aria-label="Practice analytics">
     <div className={styles.metrics}>
       <article className={styles.metric}><span><Video size={16}/></span><strong>{summary.total}</strong><small>Saved sessions shown</small></article>
       <article className={styles.metric}><span><CheckCircle2 size={16}/></span><strong>{summary.completed}</strong><small>Completed sessions</small></article>
-      <article className={styles.metric}><span><Clock3 size={16}/></span><strong>{formatDuration(summary.totalPracticeSeconds)}</strong><small>Tracked practice time</small></article>
+      <article className={styles.metric}><span><Clock3 size={16}/></span><strong>{formatTrackedPracticeDuration(summary.totalPracticeSeconds, summary.sessionsWithDuration)}</strong><small>{summary.sessionsWithDuration ? `From ${summary.sessionsWithDuration} completed session${summary.sessionsWithDuration === 1 ? "" : "s"}` : "No server-recorded durations"}</small></article>
       <article className={styles.metric}><span><Activity size={16}/></span><strong>{summary.recentSevenDays}</strong><small>Sessions in the last 7 days</small></article>
       <article className={styles.metric}><span><Layers3 size={16}/></span><strong>{summary.modesPracticed}</strong><small>Modes practiced</small></article>
     </div>

@@ -70,6 +70,18 @@ class AiProviderCredentialSaveTest {
     }
 
     @Test
+    void rotatingCredentialClearsPriorFallbackConsent() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(responseSpec.body(com.fasterxml.jackson.databind.JsonNode.class))
+            .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"llama-3.3-70b-versatile\"}]}"));
+
+        service.save(owner, "groq", providedKey, "llama-3.3-70b-versatile");
+
+        verify(jdbc).update(org.mockito.ArgumentMatchers.argThat(sql -> sql.contains("allow_fallback=FALSE")),
+            eq(owner), eq("groq"), org.mockito.ArgumentMatchers.anyString(), eq("llama-3.3-70b-versatile"));
+    }
+
+    @Test
     void rejectsModelNotReturnedByCredentialCatalogWithoutPersistingKey() throws Exception {
         when(responseSpec.body(com.fasterxml.jackson.databind.JsonNode.class))
             .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"gpt-4.1-mini\"}]}"));
@@ -116,10 +128,10 @@ class AiProviderCredentialSaveTest {
     }
 
     @Test
-    void selectingAnotherAvailableModelClearsInferenceStatusForTheOldSelection() throws Exception {
+    void selectingAnotherAvailableModelClearsFallbackConsentAndInferenceStatus() throws Exception {
         UUID owner = UUID.randomUUID();
-        String encrypted = new CredentialCipher(signingKey()).encrypt(owner, "openai", providedKey);
-        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<ResultSetExtractor<String>>any(), eq(owner), eq("openai")))
+        String encrypted = new CredentialCipher(signingKey()).encrypt(owner, "groq", providedKey);
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<ResultSetExtractor<String>>any(), eq(owner), eq("groq")))
             .thenAnswer(invocation -> {
                 ResultSetExtractor<String> extractor = invocation.getArgument(1);
                 ResultSet resultSet = mock(ResultSet.class);
@@ -128,17 +140,17 @@ class AiProviderCredentialSaveTest {
                 return extractor.extractData(resultSet);
             });
         when(responseSpec.body(com.fasterxml.jackson.databind.JsonNode.class))
-            .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"gpt-4o-mini\"}]}"));
-        when(jdbc.update(eq("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?"),
-            eq("gpt-4o-mini"), eq(owner), eq("openai"))).thenReturn(1);
+            .thenReturn(new ObjectMapper().readTree("{\"data\":[{\"id\":\"llama-3.3-70b-versatile\"}]}"));
+        when(jdbc.update(eq("UPDATE user_ai_provider SET allow_fallback=CASE WHEN model IS DISTINCT FROM ? THEN FALSE ELSE allow_fallback END,model=?,updated_at=now() WHERE owner_id=? AND provider=?"),
+            eq("llama-3.3-70b-versatile"), eq("llama-3.3-70b-versatile"), eq(owner), eq("groq"))).thenReturn(1);
 
-        service.selectModel(owner, "openai", "gpt-4o-mini");
+        service.selectModel(owner, "groq", "llama-3.3-70b-versatile");
 
         var ordered = inOrder(jdbc);
-        ordered.verify(jdbc).update("UPDATE user_ai_provider SET model=?,updated_at=now() WHERE owner_id=? AND provider=?",
-            "gpt-4o-mini", owner, "openai");
+        ordered.verify(jdbc).update("UPDATE user_ai_provider SET allow_fallback=CASE WHEN model IS DISTINCT FROM ? THEN FALSE ELSE allow_fallback END,model=?,updated_at=now() WHERE owner_id=? AND provider=?",
+            "llama-3.3-70b-versatile", "llama-3.3-70b-versatile", owner, "groq");
         ordered.verify(jdbc).update("DELETE FROM user_ai_provider_inference_status WHERE owner_id=? AND provider=?",
-            owner, "openai");
+            owner, "groq");
     }
 
     private static SecretKey signingKey() {

@@ -1,5 +1,15 @@
 export const MAX_PRIVACY_EXPORT_BYTES = 16 * 1024 * 1024;
 
+/** Keeps account exports scoped to the token/account that started the request. */
+export function createPrivacyExportRequestGate() {
+  let generation = 0;
+  return {
+    begin() { return ++generation; },
+    invalidate() { generation += 1; },
+    isCurrent(requestId) { return requestId === generation; },
+  };
+}
+
 function exportError(status) {
   if (status === 401) return new Error("Sign in again to download your account data.");
   if (status === 403) return new Error("Your account is not allowed to download this export.");

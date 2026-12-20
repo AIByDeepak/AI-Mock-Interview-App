@@ -1,5 +1,15 @@
 const DEFAULT_FRAME_TIMEOUT_MS = 1800;
 
+/** Ignore out-of-order enumerateDevices results after a newer devicechange scan begins. */
+export function createMediaDeviceEnumerationGuard() {
+  let generation = 0;
+  return {
+    begin() { generation += 1; return generation; },
+    isCurrent(requestId) { return requestId === generation; },
+    invalidate() { generation += 1; },
+  };
+}
+
 /** Attach a local camera stream and report preview states without requesting permissions. */
 export function attachCameraPreview(video, stream, report, options = {}) {
   const { setTimer = setTimeout, clearTimer = clearTimeout, frameTimeoutMs = DEFAULT_FRAME_TIMEOUT_MS, onReady = () => {} } = options;
@@ -62,6 +72,7 @@ export function attachCameraPreview(video, stream, report, options = {}) {
   const onMuted = () => notify("Camera is temporarily muted. Check the camera or select another device.");
   const onUnmuted = () => inspect();
   const onEnded = () => notify("Camera stopped. Restart the camera to continue.");
+  const onInactive = () => notify("Camera stream became inactive. Restart the camera to continue.");
   const onWaiting = () => scheduleWatchdog();
   const onError = () => notify("Camera preview failed. Restart the camera or choose another device.");
 
@@ -89,6 +100,7 @@ export function attachCameraPreview(video, stream, report, options = {}) {
   listen(track, "mute", onMuted);
   listen(track, "unmute", onUnmuted);
   listen(track, "ended", onEnded);
+  listen(stream, "inactive", onInactive);
 
   if (typeof video.requestVideoFrameCallback === "function") frameCallback = video.requestVideoFrameCallback(onFrame);
   inspect();

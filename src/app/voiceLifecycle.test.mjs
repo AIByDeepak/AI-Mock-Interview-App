@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 test("permission and missing-device failures end a voice capture attempt", () => {
   for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) assert.equal(isTerminalSpeechError(error), true);
@@ -99,6 +99,19 @@ test("natural recognition end can restart hands-free capture, while manual stop 
   assert.deepEqual(restarted, ["resumed"]);
 });
 
+test("ending or replacing a voice turn makes late AI completions stale", () => {
+  const lifecycle = createVoiceTurnLifecycle();
+  const pendingTurn = lifecycle.begin();
+  assert.equal(lifecycle.isCurrent(pendingTurn), true);
+
+  lifecycle.invalidate(); // user ends hands-free while the AI request is pending
+  assert.equal(lifecycle.isCurrent(pendingTurn), false);
+
+  const replacementTurn = lifecycle.begin();
+  assert.equal(lifecycle.isCurrent(pendingTurn), false);
+  assert.equal(lifecycle.isCurrent(replacementTurn), true);
+});
+
 test("push-to-talk starts once, tolerates repeated events, and stops after all hold sources release", () => {
   const ptt = createPushToTalkController();
   assert.equal(ptt.press("pointer"), "start");
@@ -124,6 +137,12 @@ test("push-to-talk recognized speech stays in the editable answer and never auto
   assert.equal(shouldAutoSubmitRecognizedTranscript(false, false), false);
   assert.equal(shouldAutoSubmitRecognizedTranscript(true, true), false);
   assert.equal(shouldAutoSubmitRecognizedTranscript(true, false), true);
+});
+
+test("switching input mode stops hands-free VAD during recognition pauses", () => {
+  assert.equal(shouldStopVoiceForInputModeChange({ handsFreeEnabled: true, listening: false }), true);
+  assert.equal(shouldStopVoiceForInputModeChange({ handsFreeEnabled: false, listening: true }), true);
+  assert.equal(shouldStopVoiceForInputModeChange({ handsFreeEnabled: false, listening: false }), false);
 });
 
 test("replayed final recognition snapshots do not duplicate transcript segments or VAD submissions", () => {

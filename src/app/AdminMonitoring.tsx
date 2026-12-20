@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, HardDrive, RefreshCw, Server } from "lucide-react";
-import { createMonitoringRequestGate, formatMonitoringValue, monitoringError, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { createMonitoringRequestGate, formatMonitoringValue, MONITORING_REQUEST_TIMEOUT_MS, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type MetricValue = { name: string; value: number | null; unit: string };
@@ -16,25 +16,40 @@ export default function AdminMonitoring({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const requestGate = useRef(createMonitoringRequestGate());
+  const activeController = useRef<AbortController | null>(null);
+  const timeoutHandle = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     const request = requestGate.current.begin();
+    activeController.current?.abort();
+    if (timeoutHandle.current !== null) window.clearTimeout(timeoutHandle.current);
+    const controller = new AbortController();
+    activeController.current = controller;
+    let timedOut = false;
+    timeoutHandle.current = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort("monitoring-timeout");
+    }, MONITORING_REQUEST_TIMEOUT_MS);
     setLoading(true);
     setError("");
     setMetrics([]);
     setSummary(null);
     setSummaryError("");
     if (!token) {
+      controller.abort();
       setHealth("Unavailable");
       setError(monitoringError(401, "summary"));
       setLoading(false);
+      if (timeoutHandle.current !== null) window.clearTimeout(timeoutHandle.current);
+      timeoutHandle.current = null;
+      activeController.current = null;
       return;
     }
     try {
       const auth = { Authorization: `Bearer ${token}` };
       const [healthResponse, summaryResponse] = await Promise.all([
-        fetch(`${API_BASE}/actuator/health`, { headers: auth }),
-        fetch(`${API_BASE}/api/admin/summary`, { headers: auth }),
+        fetch(`${API_BASE}/actuator/health`, { headers: auth, signal: controller.signal }),
+        fetch(`${API_BASE}/api/admin/summary`, { headers: auth, signal: controller.signal }),
       ]);
       if (!requestGate.current.isCurrent(request)) return;
       if (!healthResponse.ok) throw new Error(monitoringError(healthResponse.status, "health"));
@@ -49,23 +64,28 @@ export default function AdminMonitoring({ token }: { token: string }) {
       } else {
         setSummaryError(monitoringError(summaryResponse.status, "summary"));
       }
-      const catalogResponse = await fetch(`${API_BASE}/actuator/metrics`, { headers: auth });
+      const catalogResponse = await fetch(`${API_BASE}/actuator/metrics`, { headers: auth, signal: controller.signal });
       if (!requestGate.current.isCurrent(request)) return;
       if (!catalogResponse.ok) throw new Error(monitoringError(catalogResponse.status, "metrics"));
       const catalog = await catalogResponse.json() as { names?: string[] };
       if (!requestGate.current.isCurrent(request)) return;
       const available = supportedMetricNames(catalog.names);
       const resolved = await Promise.all(available.map(async (name) => {
-        const response = await fetch(`${API_BASE}/actuator/metrics/${encodeURIComponent(name)}`, { headers: auth });
+        const response = await fetch(`${API_BASE}/actuator/metrics/${encodeURIComponent(name)}`, { headers: auth, signal: controller.signal });
         if (!response.ok) return { name, value: null, unit: "" };
         const payload = await response.json() as { measurements?: { statistic: string; value: number }[]; baseUnit?: string };
         return { name, ...readMetricValue(payload, name) };
       }));
       if (requestGate.current.isCurrent(request)) setMetrics(resolved);
     } catch (cause) {
-      if (requestGate.current.isCurrent(request)) setError(cause instanceof Error ? cause.message : "Could not load platform monitoring.");
+      if (requestGate.current.isCurrent(request)) setError(monitoringRequestFailure(cause, timedOut));
     } finally {
       if (requestGate.current.isCurrent(request)) setLoading(false);
+      if (activeController.current === controller) {
+        if (timeoutHandle.current !== null) window.clearTimeout(timeoutHandle.current);
+        timeoutHandle.current = null;
+        activeController.current = null;
+      }
     }
   }, [token]);
 
@@ -75,6 +95,10 @@ export default function AdminMonitoring({ token }: { token: string }) {
     return () => {
       window.clearTimeout(handle);
       gate.invalidate();
+      activeController.current?.abort();
+      activeController.current = null;
+      if (timeoutHandle.current !== null) window.clearTimeout(timeoutHandle.current);
+      timeoutHandle.current = null;
     };
   }, [refresh]);
 

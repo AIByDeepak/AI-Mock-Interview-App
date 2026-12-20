@@ -45,6 +45,14 @@ test("voice and device controls retain visible keyboard focus indicators", () =>
   assert.match(answerFocus, /outline-offset:2px/);
 });
 
+test("room navigation and end-interview controls stay visible while the room is scrolled", () => {
+  const roomTop = rule(".page-content .room-top");
+  assert.match(roomTop, /position:sticky/);
+  assert.match(roomTop, /top:0/);
+  assert.match(roomTop, /z-index:15/);
+  assert.match(roomTop, /background:var\(--bg,#f7f8fc\)/);
+});
+
 test("interviewer voice animation respects reduced-motion preferences", () => {
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{[^]*?\.interview-grid \.interviewer-orb \.orb-core[^]*?animation:none!important/);
   assert.match(css, /\.interview-grid \.wavebars i\{animation:none!important/);

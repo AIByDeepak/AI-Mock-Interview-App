@@ -7,6 +7,7 @@ export const MONITORED_METRICS = Object.freeze([
   "interviewos.admin.summary.errors",
   "interviewos.admin.summary.duration",
 ]);
+export const MONITORING_REQUEST_TIMEOUT_MS = 12_000;
 
 export function createMonitoringRequestGate() {
   let generation = 0;
@@ -47,6 +48,12 @@ export function monitoringError(status, resource) {
   if (resource === "metrics") return "Could not load platform metrics.";
   if (resource === "summary") return "Could not load aggregate administrator summary.";
   return "Could not load this runtime metric.";
+}
+
+export function monitoringRequestFailure(cause, timedOut = false) {
+  if (timedOut) return "Platform monitoring did not respond within 12 seconds. Retry the refresh.";
+  if (cause instanceof Error && cause.name === "AbortError") return "Platform monitoring request was cancelled. Retry the refresh.";
+  return cause instanceof Error ? cause.message : "Could not load platform monitoring.";
 }
 
 export function readHealthStatus(payload) {

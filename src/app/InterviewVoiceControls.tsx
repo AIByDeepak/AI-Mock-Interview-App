@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 import { interviewLanguageForLocale, localeForInterviewLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -65,6 +65,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   const restartController = useRef<ReturnType<typeof createRecognitionRestartController> | null>(null);
   const speechOutput = useRef<ReturnType<typeof createSpeechOutputController> | null>(null);
   const openingGate = useRef(createHandsFreeOpeningGate());
+  const voiceTurnLifecycle = useRef(createVoiceTurnLifecycle());
   const lastSpokenReply = useRef("");
   const recorder = useRef<MediaRecorder | null>(null);
   const microphoneStream = useRef<MediaStream | null>(null);
@@ -129,6 +130,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   }, [scheduleHandsFreeListening, setVoiceState, speakAutoReply]);
 
   const submitVoiceTurn = useCallback(async (transcript: string) => {
+    const turnId = voiceTurnLifecycle.current.begin();
     autoReplyPending.current = autoConversationRef.current;
     const current = recognition.current;
     recognition.current = null;
@@ -138,11 +140,13 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     setVoiceState("thinking");
     try {
       const interviewerReply = await voiceTurnRef.current?.(transcript);
+      if (!voiceTurnLifecycle.current.isCurrent(turnId)) return;
       if (typeof interviewerReply === "string" && interviewerReply.trim() && speakRepliesRef.current) {
         lastSpokenReply.current = interviewerReply;
         await speakAutoReply(interviewerReply);
       }
     } catch {
+      if (!voiceTurnLifecycle.current.isCurrent(turnId)) return;
       autoReplyPending.current = false;
       setVoiceNotice("Could not continue the voice interview. Review your answer and use Send response to retry.");
       autoConversationRef.current = false;
@@ -151,6 +155,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       setVoiceState("idle");
       return;
     }
+    if (!voiceTurnLifecycle.current.isCurrent(turnId)) return;
     autoReplyPending.current = false;
     if (autoConversationRef.current) {
       setVoiceState("idle");
@@ -173,6 +178,8 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   }, []);
 
   function stopListening() {
+    voiceTurnLifecycle.current.invalidate();
+    autoReplyPending.current = false;
     autoConversationRef.current = false;
     openingGate.current.stop();
     setAutoConversation(false);
@@ -191,6 +198,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     if (pushToTalk.press(source) !== "start") return;
     setPushToTalkActive(true);
     if (autoConversationRef.current) {
+      voiceTurnLifecycle.current.invalidate();
       autoConversationRef.current = false;
       openingGate.current.stop();
       restartController.current?.cancel();
@@ -532,9 +540,11 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   useEffect(() => {
     const voiceCaptureRequests = cloudCaptureRequest.current;
     const conversationGate = openingGate.current;
+    const activeTurnLifecycle = voiceTurnLifecycle.current;
     componentMounted.current = true;
     return () => {
       componentMounted.current = false;
+      activeTurnLifecycle.invalidate();
       voiceCaptureRequests.invalidate();
       cloudRequestPending.current = false;
       autoConversationRef.current = false;
@@ -570,7 +580,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       </select>
     </label>
     <label className="voice-language">Speech input mode
-      <select value={inputMode} onChange={(event) => { if (cloudStarting) cancelCloudRequest(); if (cloudRecording) stopCloudRecording(); if (listening) stopListening(); autoConversationRef.current = false; setAutoConversation(false); setVoiceState("idle"); setInputMode(event.target.value as "browser" | "cloud"); setVoiceNotice(""); }}>
+      <select value={inputMode} onChange={(event) => { if (cloudStarting) cancelCloudRequest(); if (cloudRecording) stopCloudRecording(); if (shouldStopVoiceForInputModeChange({ handsFreeEnabled: autoConversationRef.current, listening })) stopListening(); autoConversationRef.current = false; setAutoConversation(false); setVoiceState("idle"); setInputMode(event.target.value as "browser" | "cloud"); setVoiceNotice(""); }}>
         <option value="browser">Browser speech (no audio upload)</option>
         <option value="cloud">Cloud transcription (OpenAI / Groq)</option>
       </select>

@@ -39,12 +39,12 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @Import({SecurityConfiguration.class, ApiSecurityErrors.class})
 class InterviewStartAuthorizationTest {
-    private static final String LOOKUP = "SELECT mode,language FROM interview_session WHERE id=? AND owner_id=?";
+    private static final String LOOKUP = "SELECT mode,language,status FROM interview_session WHERE id=? AND owner_id=?";
     private static final String LATEST_TURN = "SELECT id,turn_index,speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 1";
     private static final String FIRST_INTERVIEWER = "SELECT id,turn_index,speaker,content FROM interview_turn WHERE session_id=? AND speaker='interviewer' ORDER BY turn_index LIMIT 1";
     private static final String MAX_TURN = "SELECT COALESCE(MAX(turn_index),0)+1 FROM interview_turn WHERE session_id=?";
     private static final String INSERT_TURN = "INSERT INTO interview_turn(id,session_id,turn_index,speaker,content) VALUES (?,?,?,?,?)";
-    private static final String LOCK_SESSION = "SELECT id FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
+    private static final String LOCK_SESSION = "SELECT status FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
     private static final String LOCK_SESSION_STATUS = "SELECT status FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE";
     private static final String SESSION_TURN_COUNTS = "SELECT COUNT(*) FILTER (WHERE speaker='candidate') AS candidate_turns,COUNT(*) FILTER (WHERE speaker='interviewer') AS interviewer_turns FROM interview_turn WHERE session_id=?";
     private static final String COMPLETE_SESSION = "UPDATE interview_session SET status=?,ended_at=COALESCE(ended_at,now()) WHERE id=? AND owner_id=? AND status='IN_PROGRESS'";
@@ -422,7 +422,7 @@ class InterviewStartAuthorizationTest {
         UUID session = UUID.randomUUID();
         UUID existingTurn = UUID.randomUUID();
         when(jdbc.query(eq(LOCK_SESSION), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(owner)))
-            .thenReturn(java.util.List.of(session));
+            .thenReturn(java.util.List.of("IN_PROGRESS"));
         when(jdbc.query(eq(LOCK_SESSION), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(otherOwner)))
             .thenReturn(java.util.List.of());
         when(jdbc.queryForList(eq(LATEST_TURN), eq(session)))
@@ -440,6 +440,52 @@ class InterviewStartAuthorizationTest {
             .andExpect(status().isNotFound());
 
         verify(jdbc, never()).update(eq(INSERT_TURN), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void closedSessionRejectsCandidateTurnWithoutChangingTranscript() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        when(jdbc.query(eq(LOCK_SESSION), any(org.springframework.jdbc.core.RowMapper.class), eq(session), eq(owner)))
+            .thenReturn(java.util.List.of("COMPLETED"));
+        var ownerAuth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+
+        mvc.perform(post("/api/sessions/{id}/turns", session).with(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"speaker\":\"candidate\",\"content\":\"A late answer\"}"))
+            .andExpect(status().isConflict());
+
+        verify(jdbc, never()).update(eq(INSERT_TURN), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void closedSessionRejectsFollowUpBeforeCallingAi() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering", "English", "COMPLETED");
+        var ownerAuth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+
+        mvc.perform(post("/api/interview/turn").with(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"sessionId\":\"%s\",\"mode\":\"Backend Engineering\",\"answer\":\"Late answer\"}".formatted(session)))
+            .andExpect(status().isConflict());
+
+        verify(ai, never()).generate(eq(owner), anyString(), anyString());
+    }
+
+    @Test
+    void closedSessionCannotGenerateAnotherOpeningQuestion() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        allowOwnedMode(session, owner, "Backend Engineering", "English", "ABANDONED");
+        var ownerAuth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", java.util.List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+
+        mvc.perform(post("/api/interview/start").with(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"sessionId\":\"%s\",\"mode\":\"Backend Engineering\"}".formatted(session)))
+            .andExpect(status().isConflict());
+
+        verify(ai, never()).generate(eq(owner), anyString(), anyString());
     }
 
     @Test
@@ -604,6 +650,11 @@ class InterviewStartAuthorizationTest {
 
     @SuppressWarnings("unchecked")
     private void allowOwnedMode(UUID session, UUID owner, String mode, String language) throws Exception {
+        allowOwnedMode(session, owner, mode, language, "IN_PROGRESS");
+    }
+
+    @SuppressWarnings("unchecked")
+    private void allowOwnedMode(UUID session, UUID owner, String mode, String language, String status) throws Exception {
         when(jdbc.query(eq(LOOKUP), any(ResultSetExtractor.class), eq(session), eq(owner)))
             .thenAnswer(invocation -> {
                 ResultSetExtractor<ApiController.SavedInterview> extractor = invocation.getArgument(1);
@@ -612,6 +663,7 @@ class InterviewStartAuthorizationTest {
                 if (mode != null) {
                     when(resultSet.getString("mode")).thenReturn(mode);
                     when(resultSet.getString("language")).thenReturn(language);
+                    when(resultSet.getString("status")).thenReturn(status);
                 }
                 return extractor.extractData(resultSet);
             });

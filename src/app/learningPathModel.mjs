@@ -70,6 +70,21 @@ export function normalizeCompletedTopics(value) {
   return names;
 }
 
+export function learningTopicChecklist(modes, completedTopics) {
+  const available = normalizeCompletedTopics(modes);
+  const saved = normalizeCompletedTopics(completedTopics);
+  const availableKeys = new Set(available.map((name) => name.toLowerCase()));
+  return [
+    ...available.map((topic) => ({ topic, available: true })),
+    ...saved.filter((topic) => !availableKeys.has(topic.toLowerCase())).map((topic) => ({ topic, available: false })),
+  ];
+}
+
+export function isLearningTopicComplete(completedTopics, topic) {
+  const target = typeof topic === "string" ? topic.trim().toLowerCase() : "";
+  return Boolean(target && normalizeCompletedTopics(completedTopics).some((saved) => saved.toLowerCase() === target));
+}
+
 function defaultPlan() {
   return { version: 3, weeklyTarget: DEFAULT_WEEKLY_TARGET, dailyTarget: DEFAULT_DAILY_TARGET,
     completedTopics: [], practiceGoal: DEFAULT_PRACTICE_GOAL, targetRole: "" };

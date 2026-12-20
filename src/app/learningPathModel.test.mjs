@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, learningPlanStorageKey, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanStorageKey, learningTopicChecklist, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 
@@ -131,6 +131,17 @@ test("learning plan persists bounded daily, weekly, and explicit topic choices p
   assert.equal(normalizePracticeGoal("send-everything-to-ai"), DEFAULT_PRACTICE_GOAL);
   assert.equal(writeLearningPlan(storage, accountA, { targetRole: "private-role", practiceGoal: "not-a-goal" }), true);
   assert.equal(readLearningPlan(storage, accountA).practiceGoal, DEFAULT_PRACTICE_GOAL);
+});
+
+test("completed topics remain removable when the API mode catalog changes or casing differs", () => {
+  assert.deepEqual(learningTopicChecklist(["Java Interview", "System Design"], ["java interview", "Retired Mode"]), [
+    { topic: "Java Interview", available: true },
+    { topic: "System Design", available: true },
+    { topic: "Retired Mode", available: false },
+  ]);
+  assert.equal(isLearningTopicComplete(["java interview"], "Java Interview"), true);
+  assert.equal(isLearningTopicComplete(["Retired Mode"], "retired mode"), true);
+  assert.equal(isLearningTopicComplete(["Java Interview"], "System Design"), false);
 });
 
 test("learning plan migrates version-one weekly targets and safely rejects unavailable storage", () => {

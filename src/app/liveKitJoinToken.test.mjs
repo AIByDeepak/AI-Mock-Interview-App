@@ -40,13 +40,49 @@ test("requests authenticated LiveKit readiness and returns only sanitized setup 
   assert.equal(request.url, "https://api.example.test/api/voice/sessions/status");
   assert.equal(request.init.method, "GET");
   assert.equal(request.init.headers.Authorization, "Bearer user-jwt");
-  assert.equal(request.init.signal, signal);
+  assert.ok(request.init.signal instanceof AbortSignal);
+  assert.notEqual(request.init.signal, signal, "the request uses a linked signal so its timeout can be canceled independently");
   assert.deepEqual(readiness, {
     configured: false,
     status: "not_configured",
     missingConfiguration: ["LIVEKIT_URL", "LIVEKIT_API_SECRET"],
     invalidConfiguration: ["LIVEKIT_API_KEY"],
   });
+});
+
+test("times out an unresponsive readiness check and clears its timer", async () => {
+  let fireTimeout;
+  let cleared = false;
+  const check = requestLiveKitReadiness({
+    apiBase: "",
+    accessToken: "jwt",
+    timeoutMs: 20,
+    setTimer: (callback) => { fireTimeout = callback; return 7; },
+    clearTimer: (id) => { assert.equal(id, 7); cleared = true; },
+    fetchImpl: (_url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })),
+  });
+  fireTimeout();
+  await assert.rejects(check, /status check timed out/);
+  assert.equal(cleared, true);
+});
+
+test("readiness timeout forwards caller cancellation to the in-flight request", async () => {
+  const caller = new AbortController();
+  let requestSignal;
+  const check = requestLiveKitReadiness({
+    apiBase: "",
+    accessToken: "jwt",
+    signal: caller.signal,
+    setTimer: () => 1,
+    clearTimer() {},
+    fetchImpl: (_url, init) => {
+      requestSignal = init.signal;
+      return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+    },
+  });
+  caller.abort();
+  await assert.rejects(check, /aborted/);
+  assert.equal(requestSignal.aborted, true);
 });
 
 test("accepts only a configured ready response and rejects unauthenticated readiness checks", async () => {

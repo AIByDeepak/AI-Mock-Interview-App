@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.List;
 import java.util.UUID;
@@ -35,7 +36,9 @@ class AiRequestQuotaServiceTest {
         InOrder order = inOrder(jdbc);
         order.verify(jdbc).query(contains("SELECT id FROM app_user WHERE id=? FOR UPDATE"),
             any(RowMapper.class), eq(owner));
-        order.verify(jdbc).query(contains("ON CONFLICT (owner_id, usage_date) DO UPDATE"),
+        order.verify(jdbc).query(org.mockito.ArgumentMatchers.argThat(sql ->
+                sql.contains("(now() AT TIME ZONE 'UTC')::date")
+                    && sql.contains("ON CONFLICT (owner_id, usage_date) DO UPDATE")),
             any(RowMapper.class), eq(owner), eq(12), eq(12));
         verify(jdbc).query(contains("user_ai_request_limit"), any(RowMapper.class), eq(owner), eq(12), eq(12));
     }
@@ -57,7 +60,8 @@ class AiRequestQuotaServiceTest {
     void usageOnlyReturnsCountsForTheRequestedOwnerAndNeverCredentials() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         UUID owner = UUID.randomUUID();
-        when(jdbc.queryForObject(contains("request_count FROM user_ai_daily_usage"), eq(Integer.class), eq(owner))).thenReturn(4);
+        when(jdbc.queryForObject(contains("requests_used"), any(RowMapper.class), eq(owner), eq(10), eq(owner), eq(10)))
+            .thenReturn(new AiRequestQuotaService.UsageSnapshot(4, 10));
         AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 10);
 
         var usage = quota.usage(owner);
@@ -67,15 +71,16 @@ class AiRequestQuotaServiceTest {
         assertEquals(4, usage.get("requestsUsed"));
         assertEquals(6, usage.get("requestsRemaining"));
         assertEquals(4, usage.size());
-        verify(jdbc).queryForList(contains("user_ai_request_limit WHERE owner_id=?"), eq(Integer.class), eq(owner));
+        verify(jdbc).queryForObject(contains("usage_date=(now() AT TIME ZONE 'UTC')::date"), any(RowMapper.class),
+            eq(owner), eq(10), eq(owner), eq(10));
     }
 
     @Test
     void accountOverrideLowersEffectiveLimitAndReportsOwnerScopedUsage() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         UUID owner = UUID.randomUUID();
-        when(jdbc.queryForObject(contains("request_count FROM user_ai_daily_usage"), eq(Integer.class), eq(owner))).thenReturn(4);
-        when(jdbc.queryForList(contains("user_ai_request_limit WHERE owner_id=?"), eq(Integer.class), eq(owner))).thenReturn(List.of(6));
+        when(jdbc.queryForObject(contains("requests_used"), any(RowMapper.class), eq(owner), eq(10), eq(owner), eq(10)))
+            .thenReturn(new AiRequestQuotaService.UsageSnapshot(4, 6));
         AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 10);
 
         var usage = quota.setDailyLimit(owner, 6);
@@ -88,7 +93,7 @@ class AiRequestQuotaServiceTest {
         order.verify(jdbc).query(contains("SELECT id FROM app_user WHERE id=? FOR UPDATE"),
             any(RowMapper.class), eq(owner));
         order.verify(jdbc).update(contains("ON CONFLICT (owner_id) DO UPDATE"), eq(owner), eq(6));
-        verify(jdbc).queryForList(contains("user_ai_request_limit WHERE owner_id=?"), eq(Integer.class), eq(owner));
+        order.verify(jdbc).queryForObject(contains("requests_used"), any(RowMapper.class), eq(owner), eq(10), eq(owner), eq(10));
     }
 
     @Test
@@ -101,5 +106,26 @@ class AiRequestQuotaServiceTest {
         assertEquals(400, assertThrows(ResponseStatusException.class, () -> quota.setDailyLimit(owner, 0)).getStatusCode().value());
         verify(jdbc, never()).update(anyString(), eq(owner), eq(11));
         verify(jdbc, never()).update(anyString(), eq(owner), eq(0));
+    }
+
+    @Test
+    void rejectsMissingOwnerBeforeAnyDatabaseReadOrWrite() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 10);
+
+        assertEquals(401, assertThrows(ResponseStatusException.class, () -> quota.reserve(null)).getStatusCode().value());
+        assertEquals(401, assertThrows(ResponseStatusException.class, () -> quota.usage(null)).getStatusCode().value());
+        assertEquals(401, assertThrows(ResponseStatusException.class, () -> quota.setDailyLimit(null, 5)).getStatusCode().value());
+
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void requiresPositiveServerMaximumAtConstruction() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
+        assertThrows(IllegalArgumentException.class, () -> new AiRequestQuotaService(jdbc, 0));
+        assertThrows(IllegalArgumentException.class, () -> new AiRequestQuotaService(jdbc, -1));
+        verifyNoInteractions(jdbc);
     }
 }

@@ -1,0 +1,41 @@
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(120px, 1fr) minmax(120px, 1fr);
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+
+.panel label {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  color: #4c4b62;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.panel input,
+.panel select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid #e6e4ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #26263e;
+  padding: 0 10px;
+  font: inherit;
+  font-weight: 500;
+}
+
+.panel small {
+  color: #9292a5;
+  font-size: 9px;
+  font-weight: 400;
+  text-align: right;
+}
+
+@media (max-width: 600px) {
+  .panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .role { grid-column: 1 / -1; }
+}

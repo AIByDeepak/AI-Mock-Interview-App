@@ -42,9 +42,10 @@ public class InterviewTurnPersistenceService {
     }
 
     private void lockOwnedSession(UUID owner, UUID session) {
-        List<UUID> owned = jdbc.query("SELECT id FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE",
-            (rs, row) -> rs.getObject(1, UUID.class), session, owner);
-        if (owned.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Interview session not found");
+        List<String> statuses = jdbc.query("SELECT status FROM interview_session WHERE id=? AND owner_id=? FOR UPDATE",
+            (rs, row) -> rs.getString(1), session, owner);
+        if (statuses.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Interview session not found");
+        if (!"IN_PROGRESS".equals(statuses.getFirst())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Interview session is already closed");
     }
 
     private void persist(UUID session, String response) {

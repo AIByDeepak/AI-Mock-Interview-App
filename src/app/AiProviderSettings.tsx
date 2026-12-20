@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Wifi } from "lucide-react";
 import { providerCredentialLabel, providerInferenceClass, providerInferenceLabel } from "./providerStatusModel.mjs";
-import { readAuthenticatedJson } from "./authSession.mjs";
+import { requestAuthenticatedJson } from "./providerRequest.mjs";
+import { createProviderSettingsLoadLifecycle } from "./providerSettingsLoadLifecycle.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type Provider = { id: string; name: string; model: string; configured: boolean; active: boolean; family: string; allowFallback: boolean; credentialState: "missing" | "saved"; selectionState: "inactive" | "active"; inferenceState: "untested" | "verified" | "unavailable" | "rate_limited" | "billing_blocked"; inferenceVerified: boolean; inferenceTestedModel: string; inferenceTestedAt: string; circuitState: "closed" | "open" | "half_open" };
@@ -12,6 +13,8 @@ type Usage = { dailyLimit: number; serverMax: number; requestsUsed: number; requ
 export default function AiProviderSettings({ token, onConfigured, onSessionRejected }: { token: string; onConfigured: (configured: boolean) => void; onSessionRejected: (message: string) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [usageStatus, setUsageStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [usageError, setUsageError] = useState("");
   const [dailyLimitInput, setDailyLimitInput] = useState("");
   const [selected, setSelected] = useState("openai");
   const [apiKey, setApiKey] = useState("");
@@ -21,36 +24,72 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [loadLifecycle] = useState(() => createProviderSettingsLoadLifecycle());
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
     if (init.body) headers.set("Content-Type", "application/json");
-    const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
-    const payload = await readAuthenticatedJson(response, onSessionRejected);
-    return payload;
+    return requestAuthenticatedJson(fetch, `${API_BASE}${path}`, { ...init, headers }, onSessionRejected);
   }, [onSessionRejected, token]);
 
   const load = useCallback(async () => {
-    const [items, currentUsage] = await Promise.all([
-      request("/api/ai/providers") as Promise<Provider[]>,
-      request("/api/ai/usage") as Promise<Usage>,
+    const generation = loadLifecycle.begin();
+    setUsageStatus("loading");
+    setUsageError("");
+    const [providersResult, usageResult] = await Promise.allSettled([
+      request("/api/ai/providers", { signal: generation.signal }) as Promise<Provider[]>,
+      request("/api/ai/usage", { signal: generation.signal }) as Promise<Usage>,
     ]);
-    setProviders(items);
-    setUsage(currentUsage);
-    setDailyLimitInput(String(currentUsage.dailyLimit));
-    const selectedProvider = items.find((provider) => provider.id === selected);
-    setModel(selectedProvider?.configured ? selectedProvider.model : "");
-    onConfigured(items.some((item) => item.active));
-  }, [onConfigured, request, selected]);
+    if (!loadLifecycle.isCurrent(generation.generation)) return;
+    if (providersResult.status === "fulfilled") {
+      const items = providersResult.value;
+      setProviders(items);
+      const selectedProvider = items.find((provider) => provider.id === selected);
+      setModel(selectedProvider?.configured ? selectedProvider.model : "");
+      onConfigured(items.some((item) => item.active));
+      setError("");
+    } else {
+      setProviders([]);
+      onConfigured(false);
+      setError(providersResult.reason instanceof Error ? providersResult.reason.message : "Could not load provider settings.");
+    }
+    if (usageResult.status === "fulfilled") {
+      setUsage(usageResult.value);
+      setDailyLimitInput(String(usageResult.value.dailyLimit));
+      setUsageStatus("ready");
+    } else {
+      setUsage(null);
+      setDailyLimitInput("");
+      setUsageStatus("error");
+      setUsageError(usageResult.reason instanceof Error ? usageResult.reason.message : "Could not load daily request usage.");
+    }
+    loadLifecycle.finish(generation.generation);
+  }, [loadLifecycle, onConfigured, request, selected]);
 
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void load().catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "Could not load provider settings."); });
     }, 0);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [load]);
+    return () => { cancelled = true; window.clearTimeout(timer); loadLifecycle.invalidate(); };
+  }, [load, loadLifecycle]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setProviders([]);
+      setUsage(null);
+      setUsageStatus("loading");
+      setDailyLimitInput("");
+      setModels([]);
+      setModel("");
+      setApiKey("");
+      setError("");
+      setUsageError("");
+      onConfigured(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [onConfigured, token]);
 
   const current = providers.find((provider) => provider.id === selected);
 
@@ -81,8 +120,6 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
       const result = await request(`/api/ai/providers/${selected}/inference-test`, { method: "POST" }) as { provider: string; state: string };
       setNotice(`One inference request succeeded directly with ${result.provider}. Provider usage may have been incurred.`);
       await load();
-      const currentUsage = await request("/api/ai/usage") as Usage;
-      setUsage(currentUsage); setDailyLimitInput(String(currentUsage.dailyLimit));
     } catch (reason) {
       await load().catch(() => undefined);
       setError(reason instanceof Error ? reason.message : "Inference test failed.");
@@ -117,7 +154,11 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   async function saveDailyLimit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const requestedLimit = Number(dailyLimitInput);
-    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || (usage && requestedLimit > usage.serverMax)) {
+    if (usageStatus !== "ready" || !usage) {
+      setError("Daily request usage is unavailable. Retry loading it before saving the cap.");
+      return;
+    }
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > usage.serverMax) {
       setError(`Choose a whole number from 1 to ${usage?.serverMax ?? "the server maximum"}.`);
       return;
     }
@@ -143,7 +184,7 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   return <div className="provider-settings">
     <div className="page-title"><div className="eyebrow">AI CONTROL CENTER</div><h1>AI providers &amp; API keys</h1><p>Connect your own provider credentials. Keys are encrypted by the backend and never sent back to this page.</p></div>
     <div className="provider-security-note"><ShieldCheck size={19}/><span><b>Encrypted per account</b><small>Your credential is encrypted at rest, scoped to your user account, and only shown once when you enter it. Provider traffic is sent from the InterviewOS backend.</small></span></div>
-    <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p>{usage ? `${usage.requestsUsed} requests used · ${usage.requestsRemaining} remaining today (UTC)` : "Loading today's request usage…"}</p></div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={usage?.serverMax ?? 100} step={1} value={dailyLimitInput} onChange={(event) => setDailyLimitInput(event.target.value)} disabled={busy || !usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || !usage}>Save cap</button></form><small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
+    <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p aria-live="polite">{usageStatus === "loading" ? "Loading today's request usage…" : usageStatus === "error" ? `Usage unavailable: ${usageError}` : usage ? `${usage.requestsUsed} requests used · ${usage.requestsRemaining} remaining today (UTC)` : "Daily usage is unavailable."}</p>{usageStatus === "error" && <button type="button" className="provider-secondary" onClick={() => void load()} disabled={busy}><RefreshCw size={14}/> Retry usage</button>}</div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={usage?.serverMax ?? 100} step={1} value={dailyLimitInput} onChange={(event) => setDailyLimitInput(event.target.value)} disabled={busy || usageStatus !== "ready" || !usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || usageStatus !== "ready" || !usage}>Save cap</button></form><small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
     <div className="provider-layout">
       <div className="provider-list">{providers.map((provider) => <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.model}</small></span><span className="provider-state-stack"><span className={`provider-state-chip ${provider.configured ? "connected" : "missing"}`}>{providerCredentialLabel(provider)}</span><span className={`provider-state-chip ${providerInferenceClass(provider)}`}>Inference · {providerInferenceLabel(provider)}</span></span></button>)}</div>
       <section className="provider-card">

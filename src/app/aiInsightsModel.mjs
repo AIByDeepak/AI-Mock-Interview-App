@@ -16,6 +16,15 @@ export function createInsightEligibilityKey(token, sessions, retry = 0) {
   return (hash >>> 0).toString(36);
 }
 
+export function createInsightAnalysisGate() {
+  let generation = 0;
+  return {
+    begin() { generation += 1; return generation; },
+    invalidate() { generation += 1; },
+    isCurrent(request) { return request === generation; },
+  };
+}
+
 /** Checks only completed sessions, with a small request cap and the caller's account token. */
 export async function findEligibleInsightSessions({ sessions, apiBase, token, fetchImpl = fetch, signal, concurrency = 3 }) {
   const completed = (Array.isArray(sessions) ? sessions : []).filter(isCompletedInsightSession);

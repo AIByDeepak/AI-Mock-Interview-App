@@ -54,6 +54,16 @@ export function validateCodingExecutionInput({ language, source, stdin, sourceEx
   return "";
 }
 
+/** Keep sandbox status and the Run control honest for the selected language. */
+export function getCodingRunnerState({ statusReady, available, languages, language } = {}) {
+  if (!statusReady) return { kind: "checking", heading: "Checking sandbox availability…", detail: "Execution remains disabled until the backend confirms support." };
+  if (!available) return { kind: "unavailable", heading: "Execution is not configured or unavailable.", detail: "The editor, local drafts, and AI review remain available. Configure JUDGE0_BASE_URL on the backend to enable safe remote execution." };
+  if (!EXECUTABLE_CODING_LANGUAGES.includes(language) || !Array.isArray(languages) || !languages.includes(language)) {
+    return { kind: "unsupported-language", heading: "This language is not enabled in the remote sandbox.", detail: `The runner did not advertise ${String(language || "selected language")}. Choose a supported language or configure the runner to enable it.` };
+  }
+  return { kind: "ready", heading: "Remote sandbox enabled for this language.", detail: "Submitted code and input are sent to the configured Judge0 service for isolated execution. SQL runs in its SQLite sandbox with network access disabled." };
+}
+
 function boundedOutput(value) {
   if (typeof value !== "string") return "";
   if (value.length <= MAX_CODING_OUTPUT_CHARS) return value;

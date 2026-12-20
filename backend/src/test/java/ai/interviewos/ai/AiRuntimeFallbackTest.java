@@ -242,6 +242,67 @@ class AiRuntimeFallbackTest {
     }
 
     @Test
+    void unreadablePrimaryCredentialDoesNotFallbackOrExposeCipherFailure() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "bad-active-ciphertext", true);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.decrypt(active, owner)).thenThrow(new IllegalStateException("cipher authentication failed"))
+            .thenReturn("repaired-key");
+        AiProviderService.StoredProvider groq = stored("groq", "consented-groq-ciphertext", false, true);
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, groq));
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30));
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, breaker, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            return "provider recovered";
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertTrue(error.getReason().contains("Save the provider key again"));
+        assertFalse(error.getReason().contains("cipher authentication failed"));
+        assertTrue(attempted.isEmpty());
+        assertEquals("closed", breaker.status(AiProviderCircuitBreaker.accountKey(owner, "anthropic")));
+        verify(providers, never()).configuredProviders(owner);
+        verify(quota).reserve(owner);
+
+        assertEquals("provider recovered", service.generate(owner, "system", "prompt"));
+        assertEquals(List.of("anthropic"), attempted);
+        assertEquals("closed", breaker.status(AiProviderCircuitBreaker.accountKey(owner, "anthropic")));
+    }
+
+    @Test
+    void openCircuitShortCircuitsBeforeQuotaReservationAndCredentialDecryption() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "active-ciphertext", true);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.configuredProviders(owner)).thenReturn(List.of());
+        when(providers.decrypt(active, owner)).thenReturn("test-key-active");
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30));
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, breaker, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            throw AiProviderErrors.sanitized(provider.id(), 503);
+        });
+
+        assertThrows(ResponseStatusException.class, () -> service.generate(owner, "system", "prompt"));
+        assertEquals("open", breaker.status(AiProviderCircuitBreaker.accountKey(owner, "anthropic")));
+        assertThrows(ResponseStatusException.class, () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(List.of("anthropic"), attempted);
+        verify(quota).reserve(owner);
+        verify(providers).decrypt(active, owner);
+    }
+
+    @Test
     void modelErrorsAndBillingWithoutConsentNeverTriggerFallback() {
         for (int status : List.of(400, 404)) {
             UUID owner = UUID.randomUUID();

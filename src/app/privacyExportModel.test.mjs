@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_PRIVACY_EXPORT_BYTES, readPrivacyExport } from "./privacyExportModel.mjs";
+import { createPrivacyExportRequestGate, MAX_PRIVACY_EXPORT_BYTES, readPrivacyExport } from "./privacyExportModel.mjs";
+
+test("account or component changes invalidate an in-flight export before it can be delivered", () => {
+  const gate = createPrivacyExportRequestGate();
+  const previousAccountRequest = gate.begin();
+  assert.equal(gate.isCurrent(previousAccountRequest), true);
+
+  gate.invalidate(); // token changed or the privacy page unmounted
+  const nextAccountRequest = gate.begin();
+  assert.equal(gate.isCurrent(previousAccountRequest), false);
+  assert.equal(gate.isCurrent(nextAccountRequest), true);
+});
 
 test("reads a valid account JSON export from a bounded stream", async () => {
   const response = new Response(JSON.stringify({ account: { email: "private@example.test" }, sessions: [] }), {
