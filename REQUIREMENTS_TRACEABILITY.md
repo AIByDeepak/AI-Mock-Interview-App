@@ -1,16 +1,16 @@
 # InterviewOS AI requirement traceability
 
-## Authoritative status reconciliation (2026-12-21; production baseline `e246596`)
+## Authoritative status reconciliation (2026-12-21; production source `f4bd3d4`)
 
 `MASTER_TASK_CHECKLIST.md` has **227** stable requirements. Recalculated mutually exclusive statuses: **3 VERIFIED, 134 PARTIAL, 32 IN PROGRESS, 58 NOT STARTED, 0 IMPLEMENTED-but-untested, 0 tracker BLOCKED, 0 SKIPPED**. Verified acceptance is **3/227 = 1.32%** and **224** remain incomplete. User grouping is **3 verified, 134 partial, 90 pending** (58 not started + 32 in progress). RQ-196 is one external diagnostic blocker because a prior Anthropic request was rejected for billing/credits; this overlaps the incomplete count. No paid retry was made.
 
-Page-by-page acceptance remains **0/32**. Evidence fields have **104** blank/dash test entries, **107** blank/dash browser entries, and **61** blank/dash deployment entries; **31** deployment fields mention pending acceptance. These are ledger evidence gaps, not separate statuses. The current worktree batch is uncommitted and undeployed; `NOT DEPLOYED` is not a tracker status.
+Page-by-page acceptance remains **0/32**. Evidence fields have **104** blank/dash test entries, **107** blank/dash browser entries, and **61** blank/dash deployment entries; **31** deployment fields mention pending acceptance. These are ledger evidence gaps, not separate statuses. The pushed source SHA `f4bd3d450178b6b4af82ae6240b838a0ae0a6095` is Published on Netlify as deploy `6b28ace907cfabc011304b18` and Live on Render as deploy `dep-dckapq8473hc73ds15vg`. Source deployment is verified; 61 requirement rows still lack feature-specific deployment evidence.
 
-Production baseline SHA `e246596d715f11bbad5e9723999f70a05e67e9fc` was dashboard-confirmed as Netlify Published (`6b27fb44f26389da70d6ac02`) and Render Live (`dep-dcjvmh0n74is739gclo0`). Public health previously returned `status=UP`, `database=UP`, `aiProvider=none`. Render's recorded free-instance startup was 160.302 seconds to Spring readiness and 172.275 seconds to deployment live.
+Render deploy `dep-dckapq8473hc73ds15vg` reports Live for the exact SHA above, with a dashboard duration of 3m43s. Public `/api/health` returned `status=UP`, `database=UP`, `aiConfigured=false`, and 30 modes. Public browser inspection confirmed the new navigation and 30-mode configuration. Authenticated Provider Settings loaded and displayed daily usage `0 used / 100 remaining`; saved Gemini and Anthropic credentials are still explicitly **Inference · Untested**. No paid inference was attempted. A live API health check and limited workflow inspection are not whole-page acceptance; no complete page is marked accepted.
 
-Current integrated source verification: frontend **336/336** tests, Java 21 Maven **332/332** tests, ESLint, TypeScript and Next production build pass. Focused evidence includes account preferences backend **13/13**, frontend **9/9**; skill output-schema **15/15**; UML diagram **20/20**; provider settings **6/6**; voice lifecycle **35/35**. No whole page has passed browser acceptance, and this batch is not deployed.
+Current integrated source verification: frontend **336/336** tests, Java 21 Maven **332/332** tests, ESLint, TypeScript and Next production build pass. Focused evidence includes account preferences backend **13/13**, frontend **9/9**; skill output-schema **15/15**; UML diagram **20/20**; provider settings **6/6**; voice lifecycle **35/35**. The source batch is deployed, but no whole page has passed browser acceptance.
 
-## Current implementation snapshot (source HEAD `e246596`; edits remain local)
+## Current implementation snapshot (source HEAD `f4bd3d4`; pushed and deployed)
 
 - Account Settings now has JWT-owner-scoped, persisted interview-language preferences with an English/Hindi/Hinglish allowlist, loading/retry/save feedback, and tests. This continuation also wires the server preference into initial and fresh sign-in state with a token guard; that integration has not yet run in the integrated suite.
 - The 50 skill manifests now carry bounded typed JSON output schemas while retaining the legacy catalog field. Validation rejects malformed JSON, wrong/missing/extra fields, and out-of-bound output. Tests are mocked; live provider quality is unverified.
@@ -18,7 +18,7 @@ Current integrated source verification: frontend **336/336** tests, Java 21 Mave
 - Hands-free voice lifecycle now cancels stale turns/transcription and gates recognition around interviewer playback; physical hardware and actual provider/LiveKit calls remain unverified. LiveKit still requires backend credentials.
 - HLD/LLD class nodes now support bounded editable UML attribute/operation lists persisted through JSON import/export. Sequence diagrams remain in the existing custom editor. Excalidraw integration remains missing.
 - Previous functional slices remain partial: consent-gated free-provider fallback, local camera/microphone lifecycle, browser speech/TTS, authenticated Judge0 when configured, resume/JD optimization/export, grounded Knowledge Coach, and account-scoped learning. Live cloud AI, real LiveKit room, hardware capture, remote Judge0, deployed vector retrieval and complete public workflows remain unverified or externally configured.
-- No new requirement is promoted based solely on focused tests. The full build, browser acceptance, commit/push and production deployment for this current batch are outstanding.
+- No new requirement is promoted based solely on focused tests. The full build, commit/push, and matching public deployments are verified; whole-page browser acceptance and live provider-backed workflows remain outstanding.
 
 ## Requirement evidence index
 
