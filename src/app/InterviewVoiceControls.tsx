@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldResumeHandsFreeAfterSpeech, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 import { interviewLanguageForLocale, localeForInterviewLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -96,7 +96,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   }, []);
 
   const speakAutoReply = useCallback((text: string) => {
-    if (!speechOutput.current) return Promise.resolve();
+    if (!speechOutput.current) return Promise.resolve({ status: "unavailable" as const });
     lastCompletedSpokenReply.current = "";
     setSpeechRetryForReply("");
     return speechOutput.current.speak(text, {
@@ -110,7 +110,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
         }
         setVoiceState("idle");
       },
-    }).then(() => undefined);
+    });
   }, [setVoiceState]);
 
   const scheduleHandsFreeListening = useCallback(() => {
@@ -119,6 +119,20 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       () => startListeningRef.current(),
     );
   }, []);
+
+  const continueHandsFreeAfterSpeech = useCallback((text: string, status: string) => {
+    autoReplyPending.current = false;
+    if (!autoConversationRef.current) return;
+    if (shouldResumeHandsFreeAfterSpeech({ status, autoConversation: true, speakReplies: speakRepliesRef.current })) {
+      scheduleHandsFreeListening();
+      return;
+    }
+    if (status === "cancelled" || status === "unavailable") {
+      setVoiceNotice("The AI follow-up was not played to completion. Retry playback or continue with text; listening is paused so you do not miss the question.");
+      setSpeechRetryForReply(text);
+    }
+    setVoiceState("idle");
+  }, [scheduleHandsFreeListening, setVoiceState]);
 
   const continueHandsFreeAfterOpening = useCallback((text: string) => {
     if (!autoConversationRef.current) return;
@@ -137,13 +151,12 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
           })) {
             lastCompletedSpokenReply.current = "";
             autoReplyPending.current = true;
-            void speakAutoReply(text).then(() => {
-              autoReplyPending.current = false;
-              scheduleHandsFreeListening();
+            void speakAutoReply(text).then((playback) => {
+              continueHandsFreeAfterSpeech(text, playback.status);
             });
             return;
           }
-          scheduleHandsFreeListening();
+          continueHandsFreeAfterSpeech(text, result.status);
         });
         return;
       }
@@ -151,15 +164,14 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
         lastSpokenReply.current = text;
         lastCompletedSpokenReply.current = "";
         autoReplyPending.current = true;
-        void speakAutoReply(text).then(() => {
-          autoReplyPending.current = false;
-          scheduleHandsFreeListening();
+        void speakAutoReply(text).then((playback) => {
+          continueHandsFreeAfterSpeech(text, playback.status);
         });
         return;
       }
     }
     scheduleHandsFreeListening();
-  }, [scheduleHandsFreeListening, setVoiceState, speakAutoReply]);
+  }, [continueHandsFreeAfterSpeech, scheduleHandsFreeListening, setVoiceState, speakAutoReply]);
 
   const submitVoiceTurn = useCallback(async (transcript: string) => {
     const turnId = beginVoiceTurn(restartController.current, voiceTurnLifecycle.current);
@@ -170,13 +182,16 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     setListening(false);
     listeningRef.current = false;
     setVoiceState("thinking");
+    let interviewerReply: string | void;
+    let playbackStatus: string | null = null;
     try {
-      const interviewerReply = await voiceTurnRef.current?.(transcript);
+      interviewerReply = await voiceTurnRef.current?.(transcript);
       if (!voiceTurnLifecycle.current.isCurrent(turnId)) return;
       if (typeof interviewerReply === "string" && interviewerReply.trim() && speakRepliesRef.current) {
         lastSpokenReply.current = interviewerReply;
         lastCompletedSpokenReply.current = "";
-        await speakAutoReply(interviewerReply);
+        const playback = await speakAutoReply(interviewerReply);
+        playbackStatus = playback.status;
       }
     } catch {
       if (!voiceTurnLifecycle.current.isCurrent(turnId)) return;
@@ -192,9 +207,11 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     autoReplyPending.current = false;
     if (autoConversationRef.current) {
       setVoiceState("idle");
-      restartController.current?.schedule(() => autoConversationRef.current, () => startListeningRef.current());
+      if (typeof interviewerReply === "string" && interviewerReply.trim() && speakRepliesRef.current) {
+        continueHandsFreeAfterSpeech(interviewerReply, playbackStatus ?? "unavailable");
+      } else restartController.current?.schedule(() => autoConversationRef.current, () => startListeningRef.current());
     } else setVoiceState("idle");
-  }, [setVoiceState, speakAutoReply]);
+  }, [continueHandsFreeAfterSpeech, setVoiceState, speakAutoReply]);
 
   const silenceSubmitter = useRef<ReturnType<typeof createVoiceSilenceSubmitter> | null>(null);
 
@@ -232,6 +249,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     setPushToTalkActive(true);
     if (autoConversationRef.current) {
       voiceTurnLifecycle.current.invalidate();
+      autoReplyPending.current = false;
       autoConversationRef.current = false;
       openingGate.current.stop();
       restartController.current?.cancel();
@@ -525,8 +543,8 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     setListening(false);
     listeningRef.current = false;
     setVoiceNotice("");
-    await speakAutoReply(text);
-    if (autoConversationRef.current) scheduleHandsFreeListening();
+    const playback = await speakAutoReply(text);
+    if (autoConversationRef.current) continueHandsFreeAfterSpeech(text, playback.status);
   }
 
   useEffect(() => {

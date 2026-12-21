@@ -9,6 +9,13 @@ export function normalizeUmlMembers(value) {
     .filter(Boolean).slice(0, MAX_UML_MEMBERS_PER_KIND);
 }
 
+/** Keep blank lines while a user edits a UML member list; normalize only on commit. */
+export function limitUmlMemberDraft(value) {
+  if (typeof value !== "string") return "";
+  return value.split("\n").slice(0, MAX_UML_MEMBERS_PER_KIND)
+    .map((line) => line.slice(0, MAX_UML_MEMBER_CHARS)).join("\n");
+}
+
 export function isDiagramImportFileWithinLimit(fileSize) {
   return Number.isSafeInteger(fileSize) && fileSize >= 0 && fileSize <= MAX_DIAGRAM_IMPORT_BYTES;
 }

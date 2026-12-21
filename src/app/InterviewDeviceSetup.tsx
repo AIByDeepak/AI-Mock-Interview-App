@@ -1,10 +1,10 @@
 "use client";
 
-import { RefObject, useEffect, useRef, useState } from "react";
-import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
+import { RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { Camera, CameraOff, Mic, MicOff, MonitorOff, MonitorUp } from "lucide-react";
 import { releaseMediaResources } from "./mediaCleanup.mjs";
 import { attachCameraPreview, createMediaDeviceEnumerationGuard } from "./cameraPreview.mjs";
-import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, DEVICE_MEDIA_REQUEST_TIMEOUT_MS, isKnownDeviceMissing, isUsableCameraStream, resumeAudioContextWhileCurrent } from "./deviceSetupLifecycle.mjs";
+import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, DEVICE_MEDIA_REQUEST_TIMEOUT_MS, displayShareFailureMessage, isKnownDeviceMissing, isUsableCameraStream, isUsableDisplayShareStream, keepCurrentDisplayShareOrStop, resumeAudioContextWhileCurrent, stopDisplayShareStream } from "./deviceSetupLifecycle.mjs";
 
 type DeviceOption = { deviceId: string; label: string };
 
@@ -19,21 +19,29 @@ function deviceError(error: unknown, label: string) {
   return `Could not start the ${label.toLowerCase()}. Check browser permissions and device availability.`;
 }
 
-export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: { videoRef: RefObject<HTMLVideoElement | null>; onCameraStateChange: (active: boolean) => void }) {
+export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, sessionId }: { videoRef: RefObject<HTMLVideoElement | null>; onCameraStateChange: (active: boolean) => void; sessionId: string }) {
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraPreviewReady, setCameraPreviewReady] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraStreamVersion, setCameraStreamVersion] = useState(0);
   const [micBusy, setMicBusy] = useState(false);
+  const [screenSharing, setScreenSharing] = useState(false);
+  const [screenShareBusy, setScreenShareBusy] = useState(false);
   const [cameraDevices, setCameraDevices] = useState<DeviceOption[]>([]);
   const [micDevices, setMicDevices] = useState<DeviceOption[]>([]);
   const [cameraId, setCameraId] = useState("");
   const [micId, setMicId] = useState("");
   const [level, setLevel] = useState(0);
   const [deviceNotice, setDeviceNotice] = useState("");
+  const [screenShareNotice, setScreenShareNotice] = useState("");
   const cameraStream = useRef<MediaStream | null>(null);
   const micStream = useRef<MediaStream | null>(null);
+  const screenStream = useRef<MediaStream | null>(null);
+  const screenPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const screenShareRequestPending = useRef(false);
+  const screenShareGeneration = useRef(createDeviceRequestGeneration());
+  const screenSessionId = useRef(sessionId);
   const audioContext = useRef<AudioContext | null>(null);
   const animationFrame = useRef<number | null>(null);
   const mounted = useRef(false);
@@ -104,6 +112,69 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
     void releaseMediaResources({ stream, audioContext: context, animationFrame: frame });
     setMicOn(false);
     setLevel(0);
+  }
+
+  const stopScreenShare = useCallback((notice = "") => {
+    screenShareGeneration.current.invalidate();
+    screenShareRequestPending.current = false;
+    const stream = screenStream.current;
+    screenStream.current = null;
+    stopDisplayShareStream(stream);
+    setScreenSharing(false);
+    setScreenShareBusy(false);
+    if (notice) setScreenShareNotice(notice);
+  }, []);
+
+  async function startScreenShare() {
+    const getDisplayMedia = navigator.mediaDevices?.getDisplayMedia;
+    if (!getDisplayMedia) {
+      setScreenShareNotice("Screen sharing requires a secure HTTPS page and a supported browser.");
+      return;
+    }
+    if (screenShareRequestPending.current) return;
+    const generation = screenShareGeneration.current.begin();
+    screenShareRequestPending.current = true;
+    setScreenShareBusy(true);
+    setScreenShareNotice("");
+    let adopted = false;
+    try {
+      // Called directly from the button's click handler so the browser can show its picker.
+      const stream = await getDisplayMedia.call(navigator.mediaDevices, { video: true, audio: false });
+      if (!keepCurrentDisplayShareOrStop(stream, () => mounted.current && screenShareGeneration.current.isCurrent(generation))) return;
+      if (!isUsableDisplayShareStream(stream)) {
+        stopDisplayShareStream(stream);
+        setScreenShareNotice("The selected screen did not provide an active video track. Choose another screen and retry.");
+        return;
+      }
+      screenStream.current = stream;
+      adopted = true;
+      setScreenSharing(true);
+      stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
+        if (screenStream.current === stream && screenShareGeneration.current.isCurrent(generation)) {
+          stopScreenShare("Screen sharing ended from the browser picker.");
+        }
+      }, { once: true }));
+    } catch (error) {
+      if (mounted.current && screenShareGeneration.current.isCurrent(generation)) setScreenShareNotice(displayShareFailureMessage(error));
+    } finally {
+      if (screenShareGeneration.current.isCurrent(generation)) {
+        screenShareRequestPending.current = false;
+        if (!adopted) screenShareGeneration.current.finish(generation);
+        setScreenShareBusy(false);
+      }
+    }
+  }
+
+  function toggleScreenShare() {
+    if (screenSharing) {
+      stopScreenShare("Screen sharing stopped.");
+      return;
+    }
+    if (screenShareRequestPending.current) {
+      stopScreenShare("Screen share request canceled. If the browser picker is open, cancel it there; a late selection will be stopped.");
+      return;
+    }
+    void startScreenShare();
   }
 
   async function startCamera(deviceId = cameraId) {
@@ -240,6 +311,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
   }
 
   useEffect(() => {
+    const displayShareRequests = screenShareGeneration.current;
     const micRequestGenerations = micGeneration.current;
     const deviceRequestGuard = deviceEnumeration.current;
     mounted.current = true;
@@ -258,11 +330,21 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
       const microphone = micStream.current; micStream.current = null;
       const frame = animationFrame.current; animationFrame.current = null;
       const context = audioContext.current; audioContext.current = null;
+      displayShareRequests.invalidate();
+      screenShareRequestPending.current = false;
+      const display = screenStream.current; screenStream.current = null;
+      stopDisplayShareStream(display);
       releaseMediaResources({ stream: camera, audioContext: null, animationFrame: null });
       void releaseMediaResources({ stream: microphone, audioContext: context, animationFrame: frame });
     };
     // Device references are owned by this component; cleanup must run only when the room leaves.
   }, []);
+
+  useEffect(() => {
+    if (screenSessionId.current === sessionId) return;
+    screenSessionId.current = sessionId;
+    stopScreenShare("Screen sharing stopped because the interview session changed.");
+  }, [sessionId, stopScreenShare]);
 
   useEffect(() => { onCameraStateChange(cameraOn && cameraPreviewReady); }, [cameraOn, cameraPreviewReady, onCameraStateChange]);
 
@@ -275,15 +357,34 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange }: 
     }, { onReady: (ready: boolean) => { if (mounted.current) setCameraPreviewReady(ready); } });
   }, [cameraOn, cameraStreamVersion, videoRef]);
 
+  useEffect(() => {
+    const video = screenPreviewRef.current;
+    const stream = screenStream.current;
+    if (!screenSharing || !video || !stream) return;
+    video.srcObject = stream;
+    void video.play().catch(() => {
+      if (screenStream.current === stream) setScreenShareNotice("Screen sharing is active, but the local preview could not start. Stop sharing and try again.");
+    });
+    return () => {
+      if (video.srcObject === stream) {
+        video.pause();
+        video.srcObject = null;
+      }
+    };
+  }, [screenSharing]);
+
   return <section className="device-setup" aria-label="Camera and microphone setup">
     <div className="device-setup-head"><div><strong>Device check</strong><small>Camera preview stays on this device. Microphone audio only drives the live input meter.</small></div></div>
     <div className="device-controls">
       <button className={`device-toggle ${cameraOn && cameraPreviewReady ? "device-active" : ""}`} type="button" onClick={() => void toggleCamera()} aria-pressed={cameraOn && cameraPreviewReady} aria-busy={cameraBusy || (cameraOn && !cameraPreviewReady)} disabled={cameraBusy}><span>{cameraOn ? <Camera size={15}/> : <CameraOff size={15}/>}</span>{cameraBusy ? "Waiting for camera permission…" : cameraOn ? cameraPreviewReady ? "Camera on" : "Waiting for camera preview…" : "Turn camera on"}</button>
       <button className={`device-toggle ${micOn ? "device-active" : ""}`} type="button" onClick={() => void toggleMic()} aria-pressed={micOn} aria-busy={micBusy} disabled={micBusy}><span>{micOn ? <Mic size={15}/> : <MicOff size={15}/>}</span>{micBusy ? "Waiting for microphone permission…" : micOn ? "Microphone on" : "Test microphone"}</button>
+      <button className={`device-toggle ${screenSharing ? "device-active" : ""}`} type="button" onClick={toggleScreenShare} aria-pressed={screenSharing} aria-busy={screenShareBusy}><span>{screenSharing ? <MonitorOff size={15}/> : <MonitorUp size={15}/>}</span>{screenShareBusy ? "Opening screen picker…" : screenSharing ? "Stop screen share" : "Share screen"}</button>
       {cameraDevices.length > 1 && <label className="device-select">Camera<select value={cameraId} disabled={cameraBusy} onChange={(event) => void changeCamera(event.target.value)}>{cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
       {micDevices.length > 1 && <label className="device-select">Microphone<select value={micId} disabled={micBusy} onChange={(event) => void changeMic(event.target.value)}>{micDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}</select></label>}
       {micOn && <div className="mic-level" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}><span style={{ width: `${Math.round(level * 100)}%` }}/></div>}
     </div>
+    {screenSharing && <div className="screen-share-preview"><video ref={screenPreviewRef} autoPlay muted playsInline aria-label="Your shared screen preview"/><span>Screen share preview</span></div>}
+    {screenShareNotice && <p className="device-error" role="alert">{screenShareNotice}</p>}
     {deviceNotice && <p className="device-error" role="alert">{deviceNotice}{/camera/i.test(deviceNotice) && <button className="device-retry" type="button" disabled={cameraBusy} onClick={() => { stopCamera(); void startCamera(cameraId); }}>Restart camera</button>}</p>}
   </section>;
 }

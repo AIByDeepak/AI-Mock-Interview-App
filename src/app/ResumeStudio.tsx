@@ -7,7 +7,7 @@ import { requestAuthenticatedJson } from "./providerRequest.mjs";
 import { SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
 import { prepareOnePageAtsResumeDraft, EMPTY_ATS_RESUME } from "./resumeBuilder.mjs";
 import { canOptimizeResume } from "./resumeWorkflow.mjs";
-import { canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
+import { canShareCareerContext, careerContextBlockReason, createProviderActionReview, providerActionReviewMatches, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
 import styles from "./ResumeStudio.module.css";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
@@ -54,7 +54,7 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   const [resumeDropActive, setResumeDropActive] = useState(false);
   const [jobDescriptionFilename, setJobDescriptionFilename] = useState("");
   const [jobDescriptionParsing, setJobDescriptionParsing] = useState(false);
-  const [providerConfirmAction, setProviderConfirmAction] = useState<ProviderAction | null>(null);
+  const [providerConfirmation, setProviderConfirmation] = useState<{ action: ProviderAction; token: string; review: NonNullable<ReturnType<typeof createProviderActionReview>> } | null>(null);
   const [providerRetryAction, setProviderRetryAction] = useState<ProviderAction | null>(null);
   const resumeImportGate = useRef(createLatestRequestGate());
   const jobDescriptionImportGate = useRef(createLatestRequestGate());
@@ -73,6 +73,8 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   const contextPermission = { token, consent: includeCareerContext, consentReady: contextConsentReady, consentBusy: contextConsentBusy };
   const canAnalyzeWithContext = canShareCareerContext(contextPermission);
   const canOptimizeCurrentResume = canOptimizeResume({ resumeText, draftText, jobDescription, canAnalyzeWithContext });
+  const providerConfirmationCurrent = Boolean(providerConfirmation?.token === token
+    && providerActionReviewMatches(providerConfirmation.review, { resumeText, draftText, jobDescription }));
 
   useEffect(() => {
     currentToken.current = token;
@@ -351,14 +353,26 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     }
   }
 
-  function requestProviderAction(action: ProviderAction) { setNotice(""); setProviderConfirmAction(action); }
+  function requestProviderAction(action: ProviderAction) {
+    setNotice("");
+    const review = createProviderActionReview(action, { resumeText, draftText, jobDescription });
+    if (!review) return;
+    setProviderConfirmation({ action, token, review });
+  }
   function retryProviderAction() { if (providerRetryAction) requestProviderAction(providerRetryAction); }
+  function cancelProviderAction() {
+    setProviderConfirmation(null);
+  }
   function confirmProviderAction() {
-    const action = providerConfirmAction;
-    setProviderConfirmAction(null);
-    if (!action || !token) return;
-    if (action === "jd-analysis") void analyzeJobDescription();
-    else if (action === "resume-analysis") void optimizeResume();
+    const pending = providerConfirmation;
+    setProviderConfirmation(null);
+    if (!pending || !token) return;
+    if (pending.token !== token || !providerActionReviewMatches(pending.review, { resumeText, draftText, jobDescription })) {
+      setNotice("Your account, resume, or job description changed while confirmation was open. Review it and confirm the request again.");
+      return;
+    }
+    if (pending.action === "jd-analysis") void analyzeJobDescription();
+    else if (pending.action === "resume-analysis") void optimizeResume();
     else void rewriteResume();
   }
 
@@ -491,7 +505,7 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
       <div className="resume-actions"><button className="button-secondary" onClick={() => requestProviderAction("jd-analysis")} disabled={jobDescriptionParsing || jdLoading || !canAnalyzeWithContext || !jobDescription.trim()}>{jdLoading ? "Analyzing JD…" : "Analyze job description"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => requestProviderAction("resume-analysis")} disabled={jobDescriptionParsing || resumeLoading || !canOptimizeCurrentResume}>{resumeLoading ? "Analyzing evidence…" : "Show match analysis"}<ArrowRight size={15}/></button><button className="button-primary" onClick={() => requestProviderAction("rewrite")} disabled={jobDescriptionParsing || rewriteLoading || !canOptimizeCurrentResume}>{rewriteLoading ? "Drafting rewrite…" : "Generate editable rewrite"}<ArrowRight size={15}/></button><button className="button-secondary" onClick={() => void exportResume("pdf")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Export draft PDF"}</button><button className="button-secondary" onClick={() => void exportResume("pdf", true)} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "ats-pdf" ? "Fitting one-page PDF…" : "Export one-page ATS PDF"}</button><button className="button-secondary" onClick={() => void exportResume("docx")} disabled={!draftText.trim() || Boolean(exportingFormat)}>{exportingFormat === "docx" ? "Preparing DOCX…" : "Export draft DOCX"}</button></div>
       {notice && <p className="inline-notice" role="status">{notice}</p>}
       {providerRetryAction && <button type="button" className="button-secondary" onClick={retryProviderAction}>Retry with provider (confirmation required)</button>}
-      {providerConfirmAction && <div className={styles.providerConfirmBackdrop} role="presentation"><section className={styles.providerConfirm} role="alertdialog" aria-modal="true" aria-labelledby="resume-provider-confirm-title" aria-describedby="resume-provider-confirm-copy"><h2 id="resume-provider-confirm-title">Confirm provider use</h2><p id="resume-provider-confirm-copy">This request sends the selected resume and job description to your active AI provider. Provider usage may be metered and could incur charges under your provider agreement. Your separate versioned career-context consent remains required. Cancel sends nothing.</p><div><button type="button" className="button-secondary" onClick={() => setProviderConfirmAction(null)}>Cancel</button><button type="button" className="button-primary" disabled={!token || !canAnalyzeWithContext} onClick={confirmProviderAction}>Confirm and continue</button></div></section></div>}
+    {providerConfirmation && <div className={styles.providerConfirmBackdrop} role="presentation"><section className={styles.providerConfirm} role="alertdialog" aria-modal="true" aria-labelledby="resume-provider-confirm-title" aria-describedby="resume-provider-confirm-copy"><h2 id="resume-provider-confirm-title">Confirm provider use</h2><p id="resume-provider-confirm-copy">This request sends the selected resume and job description to your active AI provider. Provider usage may be metered and could incur charges under your provider agreement. Your separate versioned career-context consent remains required. Cancel sends nothing.</p>{!providerConfirmationCurrent && <p role="alert">The account or text changed after this review. Close and review your current content before confirming again.</p>}<div><button type="button" className="button-secondary" onClick={cancelProviderAction}>Cancel</button><button type="button" className="button-primary" disabled={!token || !canAnalyzeWithContext || !providerConfirmationCurrent} onClick={confirmProviderAction}>Confirm and continue</button></div></section></div>}
     </div>
     {jdAnalysis && <section className="resume-result"><span className="eyebrow">JOB DESCRIPTION ANALYSIS</span><pre>{jdAnalysis}</pre></section>}
     {resumeAnalysis && <section className="resume-result"><span className="eyebrow">GROUNDED OPTIMIZATION NOTES</span><pre>{resumeAnalysis}</pre><small>These are analysis notes. Review each suggestion against your source before applying it to the editable draft.</small></section>}

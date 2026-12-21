@@ -68,3 +68,24 @@ export function readResumeAnalysis(value) {
   if (value.length > 20_000) throw new Error("The returned analysis exceeded the 20,000 character display limit.");
   return value;
 }
+
+/** Snapshot only the content that a confirmed provider action will send. */
+export function createProviderActionReview(action, { resumeText, draftText, jobDescription } = {}) {
+  if (!["jd-analysis", "resume-analysis", "rewrite"].includes(action)) return null;
+  const review = { action, jobDescription: typeof jobDescription === "string" ? jobDescription : "" };
+  if (action !== "jd-analysis") {
+    const sourceResume = typeof resumeText === "string" && resumeText.trim()
+      ? resumeText.trim()
+      : typeof draftText === "string" ? draftText.trim() : "";
+    review.resume = sourceResume;
+  }
+  return review;
+}
+
+/** Require the reviewed source and action to stay unchanged until confirmation. */
+export function providerActionReviewMatches(review, current) {
+  if (!review) return false;
+  const latest = createProviderActionReview(review.action, current);
+  if (!latest || latest.action !== review.action || latest.jobDescription !== review.jobDescription) return false;
+  return review.action === "jd-analysis" || latest.resume === review.resume;
+}

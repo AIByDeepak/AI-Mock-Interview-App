@@ -100,7 +100,7 @@ class AiRuntimeFallbackTest {
         assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
         assertEquals(List.of("anthropic", "groq"), attempted);
         verify(quota).reserve(owner);
-        verify(providers, org.mockito.Mockito.times(2)).configuredProviders(owner);
+        verify(providers, org.mockito.Mockito.times(3)).configuredProviders(owner);
         verify(providers, never()).configuredProviders(otherOwner);
         verify(providers).decrypt(active, owner);
         verify(providers).decrypt(groq, owner);
@@ -522,6 +522,40 @@ class AiRuntimeFallbackTest {
         assertEquals(List.of("anthropic", "openrouter"), attempted);
         verify(providers).isVerifiedZeroPriceOpenRouterModel("org/model:free");
         verify(providers).decrypt(openRouter, owner);
+    }
+
+    @Test
+    void openRouterConsentRevokedDuringPricingLookupPreventsFallbackCall() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "anthropic-ciphertext", true);
+        AiProviderService.StoredProvider consented = new AiProviderService.StoredProvider(
+            "openrouter", "org/model:free", false, "openrouter-ciphertext", true);
+        AiProviderService.StoredProvider revoked = new AiProviderService.StoredProvider(
+            "openrouter", "org/model:free", false, "openrouter-ciphertext", false);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.configuredProviders(owner)).thenReturn(
+            List.of(active, consented), List.of(active, consented), List.of(active, revoked));
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.catalog("openrouter")).thenReturn(provider("openrouter"));
+        when(providers.decrypt(active, owner)).thenReturn("test-anthropic-key");
+        when(providers.isVerifiedZeroPriceOpenRouterModel("org/model:free")).thenReturn(true);
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            throw AiProviderErrors.sanitized("anthropic", 503);
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertEquals(List.of("anthropic"), attempted);
+        verify(providers).isVerifiedZeroPriceOpenRouterModel("org/model:free");
+        verify(providers, never()).decrypt(consented, owner);
+        verify(providers, never()).decrypt(revoked, owner);
+        verify(quota).reserve(owner);
     }
 
     @Test

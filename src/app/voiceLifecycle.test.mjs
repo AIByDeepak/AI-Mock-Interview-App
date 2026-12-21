@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldResumeHandsFreeAfterSpeech, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 const componentSource = readFileSync(new URL("./InterviewVoiceControls.tsx", import.meta.url), "utf8");
 
@@ -68,6 +68,19 @@ test("reply effect defers during auto-turn TTS so it cannot cancel the awaited A
   assert.equal(replyEffectAction({ listening: true, cloudRecording: false, autoReplyPending: true }), "cancel");
   assert.equal(replyEffectAction({ listening: false, cloudRecording: true, autoReplyPending: false }), "cancel");
   assert.equal(replyEffectAction({ listening: false, cloudRecording: false, autoReplyPending: false }), "speak");
+});
+
+test("hands-free recognition resumes only after required AI follow-up playback completes", () => {
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "ended", autoConversation: true, speakReplies: true }), true);
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "error", autoConversation: true, speakReplies: true }), false);
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "timeout", autoConversation: true, speakReplies: true }), false);
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "cancelled", autoConversation: true, speakReplies: true }), false);
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "unavailable", autoConversation: true, speakReplies: true }), false);
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "cancelled", autoConversation: true, speakReplies: false }), true);
+  assert.equal(shouldResumeHandsFreeAfterSpeech({ status: "ended", autoConversation: false, speakReplies: true }), false);
+  assert.match(componentSource, /return speechOutput\.current\.speak\(text, \{/);
+  assert.match(componentSource, /continueHandsFreeAfterSpeech\(interviewerReply, playbackStatus \?\? "unavailable"\)/);
+  assert.match(componentSource, /The AI follow-up was not played to completion[\s\S]*?listening is paused/);
 });
 
 test("a manual voice capture stops for a new spoken AI reply without interrupting hands-free or cloud turns", () => {
@@ -218,11 +231,20 @@ test("session or account changes cancel recognition, pending silence submission,
   assert.match(componentSource, /microphoneStream\.current\?\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
 });
 
+test("push-to-talk interruption clears the pending auto reply so later replies are not deferred", () => {
+  const start = componentSource.indexOf("function beginPushToTalk(");
+  const end = componentSource.indexOf("function endPushToTalk(", start);
+  assert.ok(start >= 0 && end > start, "the push-to-talk interruption handler exists");
+  const handler = componentSource.slice(start, end);
+  assert.match(handler, /voiceTurnLifecycle\.current\.invalidate\(\);[\s\S]*?autoReplyPending\.current = false;/);
+  assert.equal(replyEffectAction({ listening: false, cloudRecording: false, autoReplyPending: false }), "speak");
+});
+
 test("hands-free recognition starts after AI speech completes and auto-submits only final speech after silence", () => {
   assert.match(componentSource, /collectNewFinalSpeechSegments\(event\.results, seenFinalIndexes\)/);
   assert.match(componentSource, /shouldAutoSubmitRecognizedTranscript\(autoConversationRef\.current, pushToTalkRef\.current\.isActive\(\)\)/);
   assert.match(componentSource, /silenceSubmitter\.current\?\.add\(transcript\)/);
-  assert.match(componentSource, /void speakAutoReply\(text\)\.then\(\(\) => \{[\s\S]*?scheduleHandsFreeListening\(\)/);
+  assert.match(componentSource, /void speakAutoReply\(text\)\.then\(\(playback\) => \{[\s\S]*?continueHandsFreeAfterSpeech\(text, playback\.status\)/);
   assert.match(componentSource, /await speakAutoReply\(interviewerReply\)/);
   assert.match(componentSource, /restartController\.current\?\.schedule\(\(\) => autoConversationRef\.current/);
   assert.match(componentSource, /onVoiceSubmit\?: \(transcript: string\) => Promise<string \| void>/);

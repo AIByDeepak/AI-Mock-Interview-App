@@ -121,3 +121,12 @@ test("signed-in initialization loads the account language before future intervie
   assert.match(pageSource, /method: "PUT"/);
   assert.match(componentSource, /onSessionRejected\?: \(message: string\) => void/);
 });
+
+test("preference load failure retains the device fallback without overwriting app-wide language", () => {
+  const store = storage();
+  saveDefaultInterviewLanguage(store, "user-a", "Hindi");
+  assert.equal(readDefaultInterviewLanguage(store, "user-a"), "Hindi");
+  assert.match(componentSource, /setDefaultLanguage\(readDefaultInterviewLanguage\(window\.localStorage, account\.id\)\)/);
+  const preferenceFailure = componentSource.slice(componentSource.indexOf('} catch (cause) {'), componentSource.indexOf('} catch (cause) {', componentSource.indexOf('} catch (cause) {') + 1));
+  assert.doesNotMatch(preferenceFailure, /languageChangeRef\.current\("English"\)/);
+});

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringHealthFailure, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 import { readFileSync } from "node:fs";
 
 const componentSource = readFileSync(new URL("./AdminMonitoring.tsx", import.meta.url), "utf8");
@@ -34,6 +34,16 @@ test("summary network or malformed-response failures do not block independent he
   assert.match(componentSource, /Promise\.allSettled\(\[/);
   assert.match(componentSource, /const catalogResponse = await fetch/);
   assert.match(componentSource, /Could not load aggregate administrator summary\./);
+});
+
+test("health endpoint failures are isolated so summary and metrics can still load", () => {
+  assert.equal(monitoringHealthFailure(new TypeError("network failure")), "Could not read platform health.");
+  const aborted = new Error("request aborted");
+  aborted.name = "AbortError";
+  assert.throws(() => monitoringHealthFailure(aborted), error => error === aborted);
+  assert.match(componentSource, /healthResult\.status === "rejected"/);
+  assert.match(componentSource, /const catalogResponse = await fetch/);
+  assert.match(componentSource, /ownerMatches && healthError/);
 });
 
 test("normalizes known health states and refuses malformed endpoint values", () => {

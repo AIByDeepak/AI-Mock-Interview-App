@@ -154,6 +154,11 @@ export function shouldReplayAfterSpeechCancellation({ status, text, lastSpoken, 
     && shouldReplaySpokenReply({ text, lastSpoken, lastCompleted, hasPending: false });
 }
 
+/** Keep hands-free recognition paused until required interviewer speech actually finishes. */
+export function shouldResumeHandsFreeAfterSpeech({ status, autoConversation, speakReplies }) {
+  return Boolean(autoConversation && (!speakReplies || status === "ended"));
+}
+
 /** Manual speech capture must stop before a new interviewer reply is spoken. */
 export function shouldStopManualCaptureForReply({ listening, cloudRecording, autoConversation, autoReplyPending, hasNewReply, canSpeak, speechAvailable, speakReplies }) {
   return Boolean(listening && !cloudRecording && !autoConversation && !autoReplyPending && hasNewReply && canSpeak && speechAvailable && speakReplies);

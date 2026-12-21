@@ -40,6 +40,15 @@ class VoiceRoomControllerAuthorizationTest {
     }
 
     @Test
+    void rejectsAuthenticatedPrincipalWithInvalidOwnerSubjectBeforeCallingTokenService() throws Exception {
+        mvc.perform(post("/api/voice/sessions/{sessionId}/token", UUID.randomUUID())
+                .with(jwt().jwt(token -> token.subject("not-a-user-id"))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isUnauthorized());
+        verifyNoInteractions(tokens);
+    }
+
+    @Test
     void authenticatedPrincipalWithoutUserOrAdminRoleCannotReadVoiceStatusOrRequestToken() throws Exception {
         UUID subject = UUID.randomUUID();
         var roleless = jwt().jwt(token -> token.subject(subject.toString()))

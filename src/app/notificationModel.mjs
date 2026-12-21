@@ -69,3 +69,9 @@ export function notificationViewState({ loading, error, items }) {
   if (error) return "error";
   return Array.isArray(items) && items.length ? "ready" : "empty";
 }
+
+export function notificationUnreadLabel({ hasLoaded, loading, error, unreadCount }) {
+  if (!hasLoaded) return error ? "Unread count unavailable" : loading ? "Loading unread count" : "Unread count unavailable";
+  const count = Number.isSafeInteger(unreadCount) && unreadCount >= 0 ? unreadCount : 0;
+  return `${count} unread`;
+}

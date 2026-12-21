@@ -139,6 +139,28 @@ class Judge0ClientTest {
     }
 
     @Test
+    void rejectsOversizedOrMalformedEncodedInputsBeforeOpeningRunnerConnection() {
+        Judge0Client client = new Judge0Client(new ObjectMapper());
+        String oversizedSource = "A".repeat(((CodingExecutionService.MAX_SOURCE_CHARS * 4 + 2) / 3) * 4 + 4);
+        String oversizedStdin = "A".repeat(((CodingExecutionService.MAX_STDIN_CHARS * 4 + 2) / 3) * 4 + 4);
+
+        ResponseStatusException sourceError = assertThrows(ResponseStatusException.class, () -> client.execute(
+            "http://127.0.0.1:1", "", 71, "", oversizedSource, "", 2, 5));
+        assertEquals(HttpStatus.BAD_REQUEST, sourceError.getStatusCode());
+        assertTrue(sourceError.getReason().contains("Source code"));
+
+        ResponseStatusException stdinError = assertThrows(ResponseStatusException.class, () -> client.execute(
+            "http://127.0.0.1:1", "", 71, "", "", oversizedStdin, 2, 5));
+        assertEquals(HttpStatus.BAD_REQUEST, stdinError.getStatusCode());
+        assertTrue(stdinError.getReason().contains("Standard input"));
+
+        ResponseStatusException malformed = assertThrows(ResponseStatusException.class, () -> client.execute(
+            "http://127.0.0.1:1", "", 71, "", "%%%", "", 2, 5));
+        assertEquals(HttpStatus.BAD_REQUEST, malformed.getStatusCode());
+        assertEquals("Source code encoding is invalid", malformed.getReason());
+    }
+
+    @Test
     void rejectsMalformedTrailingAndNonObjectResponsesWithSanitizedErrors() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicReference<String> responseBody = new AtomicReference<>();

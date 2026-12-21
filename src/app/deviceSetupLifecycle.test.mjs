@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, isKnownDeviceMissing, isUsableCameraStream, resumeAudioContextWhileCurrent } from "./deviceSetupLifecycle.mjs";
+import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, displayShareFailureMessage, isKnownDeviceMissing, isUsableCameraStream, isUsableDisplayShareStream, keepCurrentDisplayShareOrStop, resumeAudioContextWhileCurrent, stopDisplayShareStream } from "./deviceSetupLifecycle.mjs";
 
 function deferred() {
   let resolve;
@@ -80,6 +80,43 @@ test("camera setup rejects streams without an active, enabled video track", () =
   assert.equal(isUsableCameraStream({ active: true, getVideoTracks: () => [{ readyState: "live", enabled: false }] }), false);
   assert.equal(isUsableCameraStream({ active: true, getVideoTracks: () => [] }), false);
   assert.equal(isUsableCameraStream(null), false);
+});
+
+test("display sharing requires a live enabled display video track", () => {
+  assert.equal(isUsableDisplayShareStream({ active: true, getVideoTracks: () => [{ readyState: "live", enabled: true }] }), true);
+  assert.equal(isUsableDisplayShareStream({ active: false, getVideoTracks: () => [{ readyState: "live", enabled: true }] }), false);
+  assert.equal(isUsableDisplayShareStream({ active: true, getVideoTracks: () => [{ readyState: "ended", enabled: true }] }), false);
+  assert.equal(isUsableDisplayShareStream({ active: true, getVideoTracks: () => [{ readyState: "live", enabled: false }] }), false);
+  assert.equal(isUsableDisplayShareStream({ active: true, getVideoTracks: () => [] }), false);
+});
+
+test("late display capture after cancel, session change, or unmount stops every display track only", () => {
+  const cameraStopped = [];
+  const displayStopped = [];
+  const camera = { getTracks: () => [{ stop: () => cameraStopped.push(true) }] };
+  for (const lifecycleChange of ["cancel", "session-change", "unmount"]) {
+    const requests = createDeviceRequestGeneration();
+    const request = requests.begin();
+    requests.invalidate();
+    const display = {
+      getTracks: () => [
+        { stop: () => displayStopped.push(`${lifecycleChange}:video`) },
+        { stop: () => displayStopped.push(`${lifecycleChange}:audio`) },
+      ],
+    };
+    assert.equal(keepCurrentDisplayShareOrStop(display, () => requests.isCurrent(request)), false);
+  }
+  assert.deepEqual(displayStopped, ["cancel:video", "cancel:audio", "session-change:video", "session-change:audio", "unmount:video", "unmount:audio"]);
+  assert.deepEqual(cameraStopped, [], "display cleanup must not stop a separately owned camera stream");
+  stopDisplayShareStream(camera);
+  assert.deepEqual(cameraStopped, [true], "the stop helper affects only the stream it is given");
+});
+
+test("screen picker denial, cancellation, and ended-device failures have actionable messages", () => {
+  assert.match(displayShareFailureMessage({ name: "NotAllowedError" }), /denied or canceled.*browser picker.*retry/i);
+  assert.match(displayShareFailureMessage({ name: "AbortError" }), /canceled.*try again/i);
+  assert.match(displayShareFailureMessage({ name: "NotFoundError" }), /No shareable screen or window/);
+  assert.match(displayShareFailureMessage({ name: "NotReadableError" }), /screen is unavailable/);
 });
 
 test("microphone switch invalidates the old request before starting a fresh generation", () => {

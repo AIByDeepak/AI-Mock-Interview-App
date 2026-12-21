@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import ai.interviewos.ai.AiRuntimeService;
 import ai.interviewos.ai.InterviewStrategy;
+import ai.interviewos.api.InterviewEvaluationService;
 import ai.interviewos.resume.ResumeDocumentParser;
 import ai.interviewos.security.ApiSecurityErrors;
 import ai.interviewos.security.SecurityConfiguration;
@@ -53,6 +54,7 @@ class InterviewStartAuthorizationTest {
     @MockBean SkillRegistry skills;
     @MockBean JdbcTemplate jdbc;
     @MockBean AiRuntimeService ai;
+    @MockBean InterviewEvaluationService evaluations;
     @MockBean InterviewStrategy strategy;
     @MockBean ResumeDocumentParser resumeParser;
     @MockBean InterviewTurnPersistenceService turnPersistence;
@@ -578,18 +580,14 @@ class InterviewStartAuthorizationTest {
     @Test
     void transcriptInsightsAreGroundedAndAccountScoped() throws Exception {
         UUID owner=UUID.randomUUID(),session=UUID.randomUUID();
-        when(jdbc.queryForList(eq("SELECT mode,target_role FROM interview_session WHERE id=? AND owner_id=?"),eq(session),eq(owner)))
-            .thenReturn(java.util.List.of(java.util.Map.of("mode","Backend Engineering","target_role","Backend Engineer")));
-        when(jdbc.queryForList(eq("SELECT speaker,content FROM interview_turn WHERE session_id=? ORDER BY turn_index DESC LIMIT 40"),eq(session)))
-            .thenReturn(new java.util.ArrayList<>(java.util.List.of(java.util.Map.of("speaker","candidate","content","I built a cache and measured p95 latency."))));
-        when(ai.generate(eq(owner),contains("Do not invent scores"),contains("measured p95 latency"))).thenReturn("Strength: quantified latency work.");
+        when(evaluations.evaluate(owner, session)).thenReturn(java.util.Map.of("analysis", "Strength: quantified latency work.", "overallScore", 82));
         var auth=jwt().jwt(token->token.subject(owner.toString()).claim("roles",java.util.List.of("ROLE_USER"))).authorities(new SimpleGrantedAuthority("ROLE_USER"));
         mvc.perform(post("/api/insights/analyze").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"sessionId\":\""+session+"\"}"))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.analysis").value("Strength: quantified latency work."));
+            .andExpect(status().isOk()).andExpect(jsonPath("$.analysis").value("Strength: quantified latency work."))
+            .andExpect(jsonPath("$.overallScore").value(82));
         mvc.perform(post("/api/insights/analyze").contentType(MediaType.APPLICATION_JSON).content("{\"sessionId\":\""+session+"\"}"))
             .andExpect(status().isUnauthorized());
-        when(jdbc.queryForList(eq("SELECT mode,target_role FROM interview_session WHERE id=? AND owner_id=?"),eq(session),eq(owner)))
-            .thenReturn(java.util.List.of());
+        when(evaluations.evaluate(owner, session)).thenThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Interview session not found"));
         mvc.perform(post("/api/insights/analyze").with(auth).contentType(MediaType.APPLICATION_JSON).content("{\"sessionId\":\""+session+"\"}"))
             .andExpect(status().isNotFound());
     }

@@ -10,11 +10,11 @@ const AnalyticsScene = dynamic(() => import("./AnalyticsScene"), {
   loading: () => <div className={styles.sceneLoading} role="status">Loading the visual summary…</div>,
 });
 
-type SavedSession = { mode: string; status: string; created_at: string; duration_seconds?: number | null };
+type SavedSession = { mode: string; status: string; created_at: string; duration_seconds?: number | null; evaluation_score?: number | null };
 
 export default function AnalyticsStudio({ sessions }: { sessions: SavedSession[] }) {
   const summary = summarizeSavedSessions(sessions) as {
-    total: number; completed: number; inProgress: number; modesPracticed: number; totalPracticeSeconds: number; sessionsWithDuration: number;
+    total: number; completed: number; inProgress: number; modesPracticed: number; totalPracticeSeconds: number; sessionsWithDuration: number; averageScore: number | null; evaluatedSessions: number;
     recentSevenDays: number; historyMayBeTruncated: boolean; modeBreakdown: Array<{ mode: string; count: number }>;
   };
   return <section className={styles.root} aria-label="Practice analytics">
@@ -24,6 +24,7 @@ export default function AnalyticsStudio({ sessions }: { sessions: SavedSession[]
       <article className={styles.metric}><span><Clock3 size={16}/></span><strong>{formatTrackedPracticeDuration(summary.totalPracticeSeconds, summary.sessionsWithDuration)}</strong><small>{summary.sessionsWithDuration ? `From ${summary.sessionsWithDuration} completed session${summary.sessionsWithDuration === 1 ? "" : "s"}` : "No server-recorded durations"}</small></article>
       <article className={styles.metric}><span><Activity size={16}/></span><strong>{summary.recentSevenDays}</strong><small>Sessions in the last 7 days</small></article>
       <article className={styles.metric}><span><Layers3 size={16}/></span><strong>{summary.modesPracticed}</strong><small>Modes practiced</small></article>
+      <article className={styles.metric}><span><CheckCircle2 size={16}/></span><strong>{summary.averageScore === null ? "—" : `${summary.averageScore}/100`}</strong><small>{summary.evaluatedSessions ? `Average of ${summary.evaluatedSessions} saved AI evaluation${summary.evaluatedSessions === 1 ? "" : "s"}` : "No saved AI evaluations"}</small></article>
     </div>
     {summary.total === 0 ? <p className={styles.empty} role="status">Saved interview history will appear here after you begin a practice session.</p> : <>
       <AnalyticsScene modeBreakdown={summary.modeBreakdown}/>

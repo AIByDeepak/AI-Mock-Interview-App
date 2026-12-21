@@ -38,6 +38,7 @@ class JobDescriptionUploadTest {
     @MockBean SkillRegistry skills;
     @MockBean JdbcTemplate jdbc;
     @MockBean AiRuntimeService ai;
+    @MockBean InterviewEvaluationService evaluations;
     @MockBean InterviewStrategy strategy;
     @MockBean ResumeDocumentParser resumeParser;
     @MockBean InterviewTurnPersistenceService turnPersistence;

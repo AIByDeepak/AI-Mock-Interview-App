@@ -16,6 +16,25 @@ export function readInsightAnalysis(payload) {
   return analysis;
 }
 
+export function readInterviewEvaluation(payload) {
+  const analysis = readInsightAnalysis(payload);
+  const overallScore = payload?.overallScore;
+  const dimensions = payload?.dimensions;
+  if (!Number.isSafeInteger(overallScore) || overallScore < 0 || overallScore > 100 || !Array.isArray(dimensions) || dimensions.length !== 3) {
+    throw new Error("The insights service returned an invalid scorecard. Retry the evaluation.");
+  }
+  const names = ["answer_quality", "role_relevance", "communication"];
+  const normalizedDimensions = dimensions.map((dimension, index) => {
+    if (dimension?.name !== names[index] || !Number.isSafeInteger(dimension.score) || dimension.score < 1 || dimension.score > 5
+      || typeof dimension.evidence !== "string" || !dimension.evidence.trim() || dimension.evidence.length > 280
+      || typeof dimension.feedback !== "string" || !dimension.feedback.trim() || dimension.feedback.length > 500) {
+      throw new Error("The insights service returned an invalid scorecard. Retry the evaluation.");
+    }
+    return { name: dimension.name, score: dimension.score, evidence: dimension.evidence.trim(), feedback: dimension.feedback.trim() };
+  });
+  return { analysis, overallScore, dimensions: normalizedDimensions, cached: payload.cached === true };
+}
+
 /** Opaque, non-cryptographic UI request key; never used for authorization or persisted. */
 export function createInsightEligibilityKey(token, sessions, retry = 0) {
   const sessionIds = (Array.isArray(sessions) ? sessions : []).map((session) => `${session?.id ?? ""}:${session?.status ?? ""}`).join("|");

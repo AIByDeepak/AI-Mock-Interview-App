@@ -59,6 +59,7 @@ class SkillRegistryTest {
             Map<String, Map<String, Object>> properties = (Map<String, Map<String, Object>>) schema.get("properties");
             @SuppressWarnings("unchecked")
             List<String> required = (List<String>) schema.get("required");
+            assertEquals(false, schema.get("additionalProperties"), "published inputs must match server rejection of extra keys");
             assertTrue(!properties.isEmpty() && properties.size() <= 12);
             assertTrue(!required.isEmpty());
             assertTrue(required.stream().allMatch(properties::containsKey));
@@ -146,6 +147,7 @@ class SkillRegistryTest {
         for (String invalid : List.of(
             "not-json",
             "{\"type\":\"array\",\"properties\":{},\"required\":[]}",
+            "{\"type\":\"object\",\"additionalProperties\":true,\"properties\":{\"x\":{\"type\":\"string\",\"maxLength\":5}},\"required\":[\"x\"]}",
             "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\",\"maxLength\":99999}},\"required\":[\"x\"]}",
             "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"boolean\"}},\"required\":[\"missing\"]}",
             "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"number\",\"minimum\":-999999999999999999999999}},\"required\":[\"x\"]}",

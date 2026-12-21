@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, MAX_NOTIFICATION_ITEMS, notificationError, notificationViewState, readNotificationFeed, readNotificationReadAllResult, readNotificationReadResult } from "./notificationModel.mjs";
+import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, MAX_NOTIFICATION_ITEMS, notificationError, notificationUnreadLabel, notificationViewState, readNotificationFeed, readNotificationReadAllResult, readNotificationReadResult } from "./notificationModel.mjs";
 
 const componentSource = readFileSync(new URL("./NotificationStudio.tsx", import.meta.url), "utf8");
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
@@ -51,6 +51,14 @@ test("loading, empty, ready and retryable error states are distinct", () => {
   assert.match(componentSource, /Refresh/);
   assert.match(componentSource, /No notifications yet/);
   assert.match(componentSource, /disabled=\{loading \|\| markingAll \|\| Boolean\(busyId\)\}/);
+});
+
+test("unread count does not appear as zero before the first successful feed response", () => {
+  assert.equal(notificationUnreadLabel({ hasLoaded: false, loading: true, error: "", unreadCount: 0 }), "Loading unread count");
+  assert.equal(notificationUnreadLabel({ hasLoaded: false, loading: false, error: "offline", unreadCount: 0 }), "Unread count unavailable");
+  assert.equal(notificationUnreadLabel({ hasLoaded: true, loading: false, error: "", unreadCount: 0 }), "0 unread");
+  assert.equal(notificationUnreadLabel({ hasLoaded: true, loading: true, error: "", unreadCount: 7 }), "7 unread");
+  assert.match(componentSource, /notificationUnreadLabel\(\{ hasLoaded, loading, error, unreadCount \}\)/);
 });
 
 test("stale notification requests cannot update a different signed-in account", () => {

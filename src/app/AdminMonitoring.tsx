@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, HardDrive, RefreshCw, Server } from "lucide-react";
-import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
+import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringHealthFailure, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type MetricValue = { name: string; value: number | null; unit: string; unavailableReason?: string };
@@ -10,6 +10,7 @@ type AdminSummary = { users: number; sessions: number; roles: Array<{ role: stri
 
 export default function AdminMonitoring({ token }: { token: string }) {
   const [health, setHealth] = useState("Checking");
+  const [healthError, setHealthError] = useState("");
   const [metrics, setMetrics] = useState<MetricValue[]>([]);
   const [summary, setSummary] = useState<AdminSummary | null>(null);
   const [summaryError, setSummaryError] = useState("");
@@ -33,6 +34,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
     }, MONITORING_REQUEST_TIMEOUT_MS);
     setLoading(true);
     setHealth("Checking");
+    setHealthError("");
     setError("");
     setMetrics([]);
     setSummary(null);
@@ -54,13 +56,23 @@ export default function AdminMonitoring({ token }: { token: string }) {
         fetch(`${API_BASE}/api/admin/summary`, { headers: auth, signal: controller.signal }),
       ]);
       if (!requestGate.current.isCurrent(request)) return;
-      if (healthResult.status === "rejected") throw healthResult.reason;
-      const healthResponse = healthResult.value;
-      if (!healthResponse.ok) throw new Error(monitoringError(healthResponse.status, "health"));
-      const healthPayload = await healthResponse.json() as { status?: string };
-      if (!requestGate.current.isCurrent(request)) return;
       setDataOwnerToken(token);
-      setHealth(readHealthStatus(healthPayload));
+      if (healthResult.status === "rejected") {
+        setHealth("Unavailable");
+        setHealthError(monitoringHealthFailure(healthResult.reason));
+      } else if (!healthResult.value.ok) {
+        setHealth("Unavailable");
+        setHealthError(monitoringError(healthResult.value.status, "health"));
+      } else {
+        try {
+          const healthPayload = await healthResult.value.json() as { status?: string };
+          if (!requestGate.current.isCurrent(request)) return;
+          setHealth(readHealthStatus(healthPayload));
+        } catch (healthCause) {
+          setHealth("Unavailable");
+          setHealthError(monitoringHealthFailure(healthCause));
+        }
+      }
       if (summaryResult.status === "rejected") {
         setSummaryError(adminSummaryFailure(summaryResult.reason));
       } else if (summaryResult.value.ok) {
@@ -123,6 +135,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
     <div className="page-title"><div className="eyebrow">ADMIN · PLATFORM HEALTH</div><h1>Platform monitoring</h1><p>Operational health and aggregate runtime metrics. This view does not include prompts, resumes, or user-level content.</p></div>
     <div className="section-head"><div><h2>Live service metrics</h2><p>Data is read from the protected Spring Actuator endpoints.</p></div><button className="button-secondary" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15}/>{loading ? "Refreshing…" : "Refresh metrics"}</button></div>
     {error && <p className="inline-notice" role="alert">{error}</p>}
+    {ownerMatches && healthError && <p className="inline-notice" role="alert">{healthError}</p>}
     <div className="stats-grid">{cards.map(({ label, value, icon: Icon, tone }) => <article className="stat-card" key={label}><div className="stat-top"><span className={`stat-icon ${tone}`}><Icon size={16}/></span></div><div className="stat-value">{value}</div><div className="stat-label">{label}</div><div className="stat-foot">{label === "Application health" ? "Spring Actuator health check" : "Aggregated runtime metric"}</div></article>)}</div>
     {summaryError && <p className="inline-notice" role="alert">{summaryError}</p>}
     {visibleSummary && <section aria-label="Aggregate account summary"><div className="section-head"><div><h2>Aggregate account summary</h2><p>Counts only; no account identifiers or user content are shown.</p></div></div><div className="stats-grid"><article className="stat-card"><div className="stat-value">{visibleSummary.users.toLocaleString()}</div><div className="stat-label">Registered accounts</div><div className="stat-foot">Aggregate count</div></article><article className="stat-card"><div className="stat-value">{visibleSummary.sessions.toLocaleString()}</div><div className="stat-label">Saved interview sessions</div><div className="stat-foot">Aggregate count</div></article><article className="stat-card"><div className="stat-value">{visibleSummary.roles.length}</div><div className="stat-label">Role groups</div><div className="stat-foot">{visibleSummary.roles.map(({ role, count }) => `${role}: ${count.toLocaleString()}`).join(" · ") || "No role counts returned"}</div></article></div></section>}

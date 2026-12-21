@@ -37,6 +37,12 @@ export function learningPlanStorageErrorForAccount(error, accountId) {
   return error && error.accountId === accountId && typeof error.message === "string" ? error.message : "";
 }
 
+export function learningPlanSyncStatusForAccount(statusRecord, accountId) {
+  if (!statusRecord || statusRecord.accountId !== accountId) return "loading";
+  return ["loading", "local", "pending", "saving", "saved"].includes(statusRecord.status)
+    ? statusRecord.status : "loading";
+}
+
 export function normalizeWeeklyTarget(value) {
   const target = Number(value);
   return Number.isInteger(target) && target >= MIN_WEEKLY_TARGET && target <= MAX_WEEKLY_TARGET

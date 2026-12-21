@@ -199,6 +199,8 @@ public class SkillRegistry {
             JsonNode properties = root == null ? null : root.path("properties");
             JsonNode required = root == null ? null : root.path("required");
             if (root == null || !root.isObject() || !root.path("type").asText().equals("object")
+                || (root.has("additionalProperties") && (!root.path("additionalProperties").isBoolean()
+                    || root.path("additionalProperties").booleanValue()))
                 || !properties.isObject() || properties.isEmpty() || properties.size() > 12
                 || !required.isArray() || required.size() > properties.size()) throw invalidManifest();
             Set<String> names = new HashSet<>();
@@ -240,7 +242,11 @@ public class SkillRegistry {
                 requiredFields.add(field.textValue());
             }
             if (requiredFields.isEmpty()) throw invalidManifest();
-            return new InputSchema(root, List.copyOf(requiredFields));
+            // The service rejects keys outside `properties`; publish the same closed-object
+            // contract even for older manifests that omitted JSON Schema's permissive default.
+            com.fasterxml.jackson.databind.node.ObjectNode normalized = (com.fasterxml.jackson.databind.node.ObjectNode) root.deepCopy();
+            normalized.put("additionalProperties", false);
+            return new InputSchema(normalized, List.copyOf(requiredFields));
         } catch (IOException exception) {
             throw invalidManifest();
         }

@@ -75,8 +75,11 @@ public class AiRequestQuotaService {
      * during the short quota transaction, never during the provider network request.
      */
     private void lockAccountQuota(UUID ownerId) {
-        jdbc.query("SELECT id FROM app_user WHERE id=? FOR UPDATE",
+        var account = jdbc.query("SELECT id FROM app_user WHERE id=? FOR UPDATE",
             (rs, rowNum) -> rs.getObject(1, UUID.class), ownerId);
+        if (account == null || account.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found");
+        }
     }
 
     private static void requireOwner(UUID ownerId) {

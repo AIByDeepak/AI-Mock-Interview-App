@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, RefreshCw } from "lucide-react";
 import styles from "./NotificationStudio.module.css";
-import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, notificationViewState, readNotificationFeed } from "./notificationModel.mjs";
+import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, notificationUnreadLabel, notificationViewState, readNotificationFeed } from "./notificationModel.mjs";
 import { requestNotificationJson } from "./notificationRequest.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
@@ -12,6 +12,7 @@ type Notification = { id: string; type: string; title: string; message: string; 
 export default function NotificationStudio({ token }: { token: string }) {
   const [items, setItems] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [markingAll, setMarkingAll] = useState(false);
@@ -34,7 +35,7 @@ export default function NotificationStudio({ token }: { token: string }) {
         credentials: "omit", cache: "no-store", ...(requestSignal ? { signal: requestSignal } : {}),
       });
       const feed = readNotificationFeed(payload);
-      if (gate.current.isCurrent(id, token)) { setItems(feed.items); setUnreadCount(feed.unreadCount); }
+      if (gate.current.isCurrent(id, token)) { setItems(feed.items); setUnreadCount(feed.unreadCount); setHasLoaded(true); }
     } catch (cause) {
       if (!requestSignal?.aborted && gate.current.isCurrent(id, token)) setError(cause instanceof Error ? cause.message : "Notifications could not be loaded.");
     } finally {
@@ -110,7 +111,7 @@ export default function NotificationStudio({ token }: { token: string }) {
   }
 
   return <main className={styles.root} aria-labelledby="notifications-title">
-    <div className={styles.heading}><div><span className={styles.eyebrow}>ACCOUNT UPDATES</span><h1 id="notifications-title">Notifications</h1><p>Updates created from activity in your account.</p></div><div className={styles.actions}><span className={styles.count} aria-label={`${unreadCount} unread notifications`}>{unreadCount} unread</span><button type="button" onClick={markAllRead} disabled={unreadCount === 0 || markingAll || Boolean(busyId)}>{markingAll ? "Marking…" : <><CheckCheck size={14}/> Mark all read</>}</button><button type="button" onClick={() => void load()} disabled={loading || markingAll || Boolean(busyId)}><RefreshCw size={14}/>{loading ? "Refreshing…" : "Refresh"}</button></div></div>
+    <div className={styles.heading}><div><span className={styles.eyebrow}>ACCOUNT UPDATES</span><h1 id="notifications-title">Notifications</h1><p>Updates created from activity in your account.</p></div><div className={styles.actions}><span className={styles.count} aria-label={notificationUnreadLabel({ hasLoaded, loading, error, unreadCount })}>{notificationUnreadLabel({ hasLoaded, loading, error, unreadCount })}</span><button type="button" onClick={markAllRead} disabled={!hasLoaded || unreadCount === 0 || markingAll || Boolean(busyId)}>{markingAll ? "Marking…" : <><CheckCheck size={14}/> Mark all read</>}</button><button type="button" onClick={() => void load()} disabled={loading || markingAll || Boolean(busyId)}><RefreshCw size={14}/>{loading ? "Refreshing…" : "Refresh"}</button></div></div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {viewState === "loading" && <p className={styles.empty} role="status">Loading your notifications…</p>}
     {viewState === "empty" && <p className={styles.empty} role="status">No notifications yet. Completed interview updates will appear here.</p>}

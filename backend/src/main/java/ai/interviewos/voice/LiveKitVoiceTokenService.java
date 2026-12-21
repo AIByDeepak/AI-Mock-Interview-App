@@ -78,7 +78,7 @@ public class LiveKitVoiceTokenService {
         }
         if (!validConfiguration()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                "LiveKit voice rooms are unavailable. Configure LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET in the backend environment, then redeploy.");
+                configurationFailureMessage());
         }
 
         // Derive room identity solely from the owned session. Neither a client room name
@@ -99,6 +99,23 @@ public class LiveKitVoiceTokenService {
 
     private boolean validConfiguration() {
         return validCredential(apiKey, 256) && validCredential(apiSecret, 1024) && validServerUrl(serverUrl, activeProfiles);
+    }
+
+    private String configurationFailureMessage() {
+        Map<String, Object> status = readiness();
+        List<String> names = new ArrayList<>();
+        for (String field : List.of("missingConfiguration", "invalidConfiguration")) {
+            Object value = status.get(field);
+            if (value instanceof List<?> items) {
+                for (Object item : items) {
+                    if (item instanceof String name && List.of("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET").contains(name)
+                        && !names.contains(name)) names.add(name);
+                }
+            }
+        }
+        if (names.isEmpty()) return "LiveKit voice rooms are unavailable. Ask an administrator to review the backend LiveKit settings.";
+        return "LiveKit voice rooms are unavailable. Configure or correct these backend setting names: "
+            + String.join(", ", names) + ". Values are not returned; redeploy the backend after updating them.";
     }
 
     private static void inspectSetting(String name, String value, int maxLength, List<String> missing, List<String> invalid) {

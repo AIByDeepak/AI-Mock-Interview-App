@@ -19,6 +19,8 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   const [usageError, setUsageError] = useState("");
   const [usageOwnerToken, setUsageOwnerToken] = useState("");
   const [dailyLimitInput, setDailyLimitInput] = useState("");
+  const [usageSaveState, setUsageSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [usageSaveMessage, setUsageSaveMessage] = useState("");
   const [selected, setSelected] = useState("openai");
   const [apiKey, setApiKey] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
@@ -92,6 +94,8 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
       setUsageOwnerToken("");
       setUsageStatus("loading");
       setDailyLimitInput("");
+      setUsageSaveState("idle");
+      setUsageSaveMessage("");
       setModels([]);
       setModel("");
       setApiKey("");
@@ -178,13 +182,16 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
     const submittedToken = token;
     const requestedLimit = Number(dailyLimitInput);
     if (usageStatus !== "ready" || !usage) {
-      setError("Daily request usage is unavailable. Retry loading it before saving the cap.");
+      setUsageSaveState("error");
+      setUsageSaveMessage("Daily request usage is unavailable. Retry loading it before saving the cap.");
       return;
     }
     if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > usage.serverMax) {
-      setError(`Choose a whole number from 1 to ${usage?.serverMax ?? "the server maximum"}.`);
+      setUsageSaveState("error");
+      setUsageSaveMessage(`Choose a whole number from 1 to ${usage.serverMax}.`);
       return;
     }
+    setUsageSaveState("saving"); setUsageSaveMessage("");
     setBusy(true); setError(""); setNotice("");
     try {
       const updated = await request("/api/ai/usage/limit", {
@@ -192,10 +199,11 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
       }) as Usage;
       if (!isCurrentProviderSession(submittedToken, currentToken.current)) return;
       setUsage(updated); setDailyLimitInput(String(updated.dailyLimit));
-      setNotice("Daily request cap saved.");
+      setUsageSaveState("saved");
     } catch (reason) {
       if (isCurrentProviderSession(submittedToken, currentToken.current)) {
-        setError(reason instanceof Error ? reason.message : "Could not save the daily request cap.");
+        setUsageSaveState("error");
+        setUsageSaveMessage(reason instanceof Error ? reason.message : "Could not save the daily request cap.");
       }
     } finally {
       if (isCurrentProviderSession(submittedToken, currentToken.current)) setBusy(false);
@@ -213,7 +221,7 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   return <div className="provider-settings">
     <div className="page-title"><div className="eyebrow">AI CONTROL CENTER</div><h1>AI providers &amp; API keys</h1><p>Connect your own provider credentials. Keys are encrypted by the backend and never sent back to this page.</p></div>
     <div className="provider-security-note"><ShieldCheck size={19}/><span><b>Encrypted per account</b><small>Your credential is encrypted at rest, scoped to your user account, and only shown once when you enter it. Provider traffic is sent from the InterviewOS backend.</small></span></div>
-    <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p aria-live="polite">{visibleUsage.status === "loading" ? "Loading today's request usage…" : visibleUsage.status === "error" ? `Usage unavailable: ${visibleUsage.error}` : visibleUsage.usage ? `${visibleUsage.usage.requestsUsed} requests used · ${visibleUsage.usage.requestsRemaining} remaining today (UTC)` : "Daily usage is unavailable."}</p>{visibleUsage.status === "error" && <button type="button" className="provider-secondary" onClick={() => void load()} disabled={busy}><RefreshCw size={14}/> Retry usage</button>}</div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={visibleUsage.usage?.serverMax ?? 100} step={1} value={visibleUsage.usage ? dailyLimitInput : ""} onChange={(event) => setDailyLimitInput(event.target.value)} disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage}>Save cap</button></form><small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
+    <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p aria-live="polite">{visibleUsage.status === "loading" ? "Loading today's request usage…" : visibleUsage.status === "error" ? `Usage unavailable: ${visibleUsage.error}` : visibleUsage.usage ? `${visibleUsage.usage.requestsUsed} requests used · ${visibleUsage.usage.requestsRemaining} remaining today (UTC)` : "Daily usage is unavailable."}</p>{visibleUsage.status === "error" && <button type="button" className="provider-secondary" onClick={() => void load()} disabled={busy}><RefreshCw size={14}/> Retry usage</button>}</div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={visibleUsage.usage?.serverMax ?? 100} step={1} value={visibleUsage.usage ? dailyLimitInput : ""} onChange={(event) => { setDailyLimitInput(event.target.value); setUsageSaveState("idle"); setUsageSaveMessage(""); }} disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage}>{usageSaveState === "saving" ? "Saving…" : "Save cap"}</button></form>{usageSaveState !== "idle" && <p className={usageSaveState === "error" ? "provider-error" : "provider-success"} role={usageSaveState === "error" ? "alert" : "status"} aria-live="polite">{usageSaveState === "saving" ? "Saving daily request cap…" : usageSaveState === "saved" ? "Daily request cap saved." : usageSaveMessage}</p>}<small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
     <div className="provider-layout">
       <div className="provider-list">{providers.map((provider) => <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); setBusy(false); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.model}</small></span><span className="provider-state-stack"><span className={`provider-state-chip ${provider.configured ? "connected" : "missing"}`}>{providerCredentialLabel(provider)}</span><span className={`provider-state-chip ${providerInferenceClass(provider)}`}>Inference · {providerInferenceLabel(provider)}</span></span></button>)}</div>
       <section className="provider-card">

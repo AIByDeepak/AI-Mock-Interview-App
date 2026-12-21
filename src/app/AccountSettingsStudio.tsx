@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Settings2, UserRound } from "lucide-react";
-import { createProfileLoadGate, parseAccountProfile, parseProfilePreferences, PROFILE_LOAD_TIMEOUT_MS, PROFILE_PREFERENCE_TIMEOUT_MS, profileLoadTimeoutError, buildProfilePreferenceUpdate } from "./profileSettingsModel.mjs";
+import { createProfileLoadGate, parseAccountProfile, parseProfilePreferences, PROFILE_LOAD_TIMEOUT_MS, PROFILE_PREFERENCE_TIMEOUT_MS, profileLoadTimeoutError, buildProfilePreferenceUpdate, readDefaultInterviewLanguage } from "./profileSettingsModel.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
 import { VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
@@ -84,8 +84,8 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
         const fallback = cause instanceof TypeError
           ? "Could not reach the saved interview preference. Check your connection and retry."
           : cause instanceof Error ? cause.message : "Could not load the saved interview preference. Retry account settings.";
-        setDefaultLanguage("English");
-        languageChangeRef.current("English");
+        try { setDefaultLanguage(readDefaultInterviewLanguage(window.localStorage, account.id)); }
+        catch { setDefaultLanguage("English"); }
         setPreferenceStatus("error");
         setPreferenceError(fallback);
       }

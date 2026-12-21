@@ -48,7 +48,7 @@ class PrivacyExportServiceTest {
                 "granted", true, "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
         when(jdbc.queryForList(contains("FROM user_ats_resume_draft WHERE owner_id=?"), eq(owner)))
             .thenReturn(List.of(Map.of("draft_json", Map.of("fullName", "Ada"), "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
-        when(jdbc.queryForList(contains("FROM interview_session WHERE owner_id=?"), eq(owner)))
+        when(jdbc.queryForList(contains("FROM interview_session s LEFT JOIN interview_evaluation"), eq(owner)))
             .thenReturn(List.of(Map.of("id", sessionId, "mode", "Java Interview", "role", "Engineer")));
         when(jdbc.queryForList(contains("WHERE t.session_id=? AND s.owner_id=?"), eq(sessionId), eq(owner)))
             .thenReturn(List.of(Map.of("id", UUID.randomUUID(), "index", 1, "speaker", "candidate", "content", "my answer")));
@@ -65,7 +65,7 @@ class PrivacyExportServiceTest {
         assertFalse(json.contains("encrypted_api_key"));
         assertFalse(json.contains("secret"));
         verify(jdbc).queryForMap(contains("WHERE id=?"), eq(owner));
-        verify(jdbc).queryForList(contains("WHERE owner_id=? ORDER BY created_at,id"), eq(owner));
+        verify(jdbc).queryForList(contains("s.owner_id=? ORDER BY s.created_at,s.id"), eq(owner));
         verify(jdbc).queryForList(contains("s.owner_id=?"), eq(sessionId), eq(owner));
     }
 
@@ -79,7 +79,7 @@ class PrivacyExportServiceTest {
         when(jdbc.queryForList(contains("SELECT provider,model,active"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM user_ats_resume_draft WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
-        when(jdbc.queryForList(contains("FROM interview_session WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM interview_session s LEFT JOIN interview_evaluation"), eq(owner))).thenReturn(List.of());
 
         String json = new String(exports.export(owner), java.nio.charset.StandardCharsets.UTF_8);
 

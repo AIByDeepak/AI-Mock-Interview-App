@@ -50,6 +50,16 @@ class VoiceTranscriptionAuthorizationTest {
     }
 
     @Test
+    void rejectsAuthenticatedPrincipalWithMalformedOwnerSubjectBeforeCallingTranscriptionService() throws Exception {
+        mvc.perform(multipart("/api/voice/sessions/{sessionId}/transcription", UUID.randomUUID())
+                .file(new MockMultipartFile("audio", "voice.webm", "audio/webm", new byte[]{1}))
+                .with(jwt().jwt(token -> token.subject("not-a-user-id").claim("roles", java.util.List.of("ROLE_USER")))
+                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isUnauthorized());
+        verifyNoInteractions(transcriptions);
+    }
+
+    @Test
     void rejectsAuthenticatedPrincipalsWithoutUserOrAdminRole() throws Exception {
         mvc.perform(multipart("/api/voice/sessions/{sessionId}/transcription", UUID.randomUUID())
                 .file(new MockMultipartFile("audio", "voice.webm", "audio/webm", new byte[]{1}))

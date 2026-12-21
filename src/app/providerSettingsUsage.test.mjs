@@ -21,3 +21,27 @@ test("daily usage has an explicit deadline, authenticated rejection handling, an
   assert.match(source, /Credential storage, model discovery, and inference are separate checks/);
   assert.match(source, /inference has not been tested/i);
 });
+
+test("the request cap uses the authenticated limit endpoint and enforces server bounds", () => {
+  assert.match(source, /async function saveDailyLimit\(event: React\.FormEvent<HTMLFormElement>\)/);
+  assert.match(source, /if \(usageStatus !== "ready" \|\| !usage\)/);
+  assert.match(source, /!Number\.isInteger\(requestedLimit\) \|\| requestedLimit < 1 \|\| requestedLimit > usage\.serverMax/);
+  assert.match(source, /request\("\/api\/ai\/usage\/limit",\s*\{\s*method: "PUT", body: JSON\.stringify\(\{ dailyLimit: requestedLimit \}\)/);
+  assert.match(source, /setUsage\(updated\); setDailyLimitInput\(String\(updated\.dailyLimit\)\)/);
+  assert.match(source, /setUsageSaveState\("saving"\)/);
+  assert.match(source, /setUsageSaveState\("saved"\)/);
+  assert.match(source, /Daily request cap saved\./);
+  assert.match(source, /Could not save the daily request cap\./);
+  assert.match(source, /setUsageSaveState\("error"\)/);
+  assert.match(source, /isCurrentProviderSession\(submittedToken, currentToken\.current\)/);
+  assert.match(source, /This caps request count only\. Token usage, model pricing, and dollar spend are not measured or capped here/);
+});
+
+test("the cap control is disabled until usage is ready and offers recovery after a load error", () => {
+  assert.match(source, /Maximum AI requests per UTC day/);
+  assert.match(source, /disabled=\{busy \|\| visibleUsage\.status !== "ready" \|\| !visibleUsage\.usage\}/);
+  assert.match(source, /visibleUsage\.status === "error" && <button[^>]*onClick=\{\(\) => void load\(\)\}[^>]*>[^<]*<RefreshCw/);
+  assert.match(source, /usageSaveState === "saving" \? "Saving…" : "Save cap"/);
+  assert.match(source, /usageSaveState === "error" \? "alert" : "status"/);
+  assert.match(source, /setUsageSaveState\("idle"\);\s*setUsageSaveMessage\(""\)/);
+});

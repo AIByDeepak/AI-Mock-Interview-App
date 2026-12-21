@@ -42,7 +42,8 @@ export function buildAtsResumeText(input) {
   const values = Object.fromEntries(Object.keys(FIELD_LIMITS).map((key) => [key, cleanField(input[key])]));
   const sections = [values.fullName.toUpperCase()];
   if (values.headline) sections.push(values.headline);
-  if (values.contact) sections.push(values.contact.split("|").map((part) => part.trim()).filter(Boolean).join(" | "));
+  const contact = values.contact.split("|").map((part) => part.trim()).filter(Boolean).join(" | ");
+  if (contact) sections.push(contact);
 
   for (const [label, key] of [
     ["SUMMARY", "summary"],

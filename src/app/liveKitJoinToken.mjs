@@ -1,5 +1,14 @@
 const LIVEKIT_CONFIGURATION_KEYS = Object.freeze(["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"]);
 
+function safeConfigurationNames(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
+  const reported = [payload.missingConfiguration, payload.invalidConfiguration]
+    .filter(Array.isArray)
+    .flat();
+  const detail = typeof payload.detail === "string" ? payload.detail : "";
+  return LIVEKIT_CONFIGURATION_KEYS.filter((key) => reported.includes(key) || detail.includes(key));
+}
+
 async function readJsonObject(response, message) {
   try {
     const payload = await response.json();
@@ -34,44 +43,62 @@ export function liveKitRoomStatusLabel({ connecting, tokenIssued = false, connec
 /** Read sanitized readiness only; never forward arbitrary server fields or credential values. */
 export async function requestLiveKitReadiness({ apiBase, accessToken, signal, fetchImpl = fetch, timeoutMs = 12_000, setTimer = setTimeout, clearTimer = clearTimeout }) {
   if (!accessToken) throw new Error("Sign in to check private voice room configuration.");
+  if (signal?.aborted) throw signal.reason ?? new DOMException("LiveKit status check canceled.", "AbortError");
   const controller = new AbortController();
   let timedOut = false;
-  const forwardAbort = () => controller.abort(signal?.reason);
-  if (signal?.aborted) forwardAbort();
-  else signal?.addEventListener("abort", forwardAbort, { once: true });
-  const timeout = setTimer(() => { timedOut = true; controller.abort(); }, Math.max(1, timeoutMs));
-  let response;
+  let rejectAbort;
+  let rejectTimeout;
+  const canceled = new Promise((_, reject) => { rejectAbort = reject; });
+  const timedOutPromise = new Promise((_, reject) => { rejectTimeout = reject; });
+  const onAbort = () => {
+    const reason = signal?.reason ?? new DOMException("LiveKit status check canceled.", "AbortError");
+    controller.abort(reason);
+    rejectAbort(reason);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const timeout = setTimer(() => {
+    timedOut = true;
+    const error = new Error("LiveKit status check timed out. Check the backend connection and retry.");
+    controller.abort(error);
+    rejectTimeout(error);
+  }, Math.max(1, timeoutMs));
   try {
-    response = await fetchImpl(`${apiBase}/api/voice/sessions/status`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: controller.signal,
-    });
+    return await Promise.race([
+      (async () => {
+        const response = await fetchImpl(`${apiBase}/api/voice/sessions/status`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: controller.signal,
+        });
+        if (response.status === 401) throw new Error("Your sign-in expired. Sign in again to check voice room configuration.");
+        if (response.status !== 200 && response.status !== 503) {
+          throw new Error(`Could not check voice room configuration (HTTP ${response.status}). Retry in a moment.`);
+        }
+        const payload = await readJsonObject(response, "LiveKit status returned an invalid response. Retry the configuration check.");
+        const missingConfiguration = Array.isArray(payload?.missingConfiguration)
+          ? LIVEKIT_CONFIGURATION_KEYS.filter((key) => payload.missingConfiguration.includes(key))
+          : [];
+        const invalidConfiguration = Array.isArray(payload?.invalidConfiguration)
+          ? LIVEKIT_CONFIGURATION_KEYS.filter((key) => payload.invalidConfiguration.includes(key))
+          : [];
+        const configured = response.status === 200 && payload?.configured === true && payload?.status === "ready";
+        return {
+          configured,
+          status: configured ? "ready" : "not_configured",
+          missingConfiguration,
+          invalidConfiguration,
+        };
+      })(),
+      canceled,
+      timedOutPromise,
+    ]);
   } catch (cause) {
     if (timedOut) throw new Error("LiveKit status check timed out. Check the backend connection and retry.");
     throw cause;
   } finally {
     clearTimer(timeout);
-    signal?.removeEventListener("abort", forwardAbort);
+    signal?.removeEventListener("abort", onAbort);
   }
-  if (response.status === 401) throw new Error("Your sign-in expired. Sign in again to check voice room configuration.");
-  if (response.status !== 200 && response.status !== 503) {
-    throw new Error(`Could not check voice room configuration (HTTP ${response.status}). Retry in a moment.`);
-  }
-  const payload = await readJsonObject(response, "LiveKit status returned an invalid response. Retry the configuration check.");
-  const missingConfiguration = Array.isArray(payload?.missingConfiguration)
-    ? LIVEKIT_CONFIGURATION_KEYS.filter((key) => payload.missingConfiguration.includes(key))
-    : [];
-  const invalidConfiguration = Array.isArray(payload?.invalidConfiguration)
-    ? LIVEKIT_CONFIGURATION_KEYS.filter((key) => payload.invalidConfiguration.includes(key))
-    : [];
-  const configured = response.status === 200 && payload?.configured === true && payload?.status === "ready";
-  return {
-    configured,
-    status: configured ? "ready" : "not_configured",
-    missingConfiguration,
-    invalidConfiguration,
-  };
 }
 
 export async function requestLiveKitJoinToken({ apiBase, accessToken, sessionId, signal, fetchImpl = fetch, timeoutMs = 12_000, setTimer = setTimeout, clearTimer = clearTimeout }) {
@@ -91,8 +118,15 @@ export async function requestLiveKitJoinToken({ apiBase, accessToken, sessionId,
     });
     if (!response.ok) {
       if (response.status === 401) throw new Error("Your sign-in expired. Sign in again to start the voice room.");
+      if (response.status === 403) throw new Error("This account is not allowed to join the private voice room.");
       if (response.status === 404) throw new Error("This saved interview session was not found for your account.");
-      if (response.status === 503) throw new Error("LiveKit voice rooms are not configured yet. Ask an administrator to configure LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET.");
+      if (response.status === 503) {
+        let payload = null;
+        try { payload = await readJsonObject(response, ""); } catch { /* The status check below remains an actionable retry path. */ }
+        const names = safeConfigurationNames(payload);
+        if (names.length) throw new Error(`LiveKit backend configuration needs attention: ${names.join(", ")}. Secret values stay on the server. Retry the status check after an administrator updates and redeploys the backend.`);
+        throw new Error("LiveKit is unavailable or its backend configuration changed. Retry the status check; an administrator may need to update the backend environment and redeploy.");
+      }
       throw new Error(`Could not prepare the voice room (HTTP ${response.status}). Retry in a moment.`);
     }
     const payload = await readJsonObject(response, "The voice service returned an invalid join response.");

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Target } from "lucide-react";
 import styles from "./LearningPathStudio.module.css";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningTopicChecklist, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeLearningPlanPayload, normalizeTargetRole, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningPlanSyncStatusForAccount, learningTopicChecklist, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeLearningPlanPayload, normalizeTargetRole, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
 
 type SavedSession = { mode: string; created_at: string };
 
@@ -43,7 +43,8 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   const [storageError, setStorageError] = useState<{ accountId: string; message: string } | null>(null);
   const visibleStorageError = learningPlanStorageErrorForAccount(storageError, accountId);
   const [clockNow, setClockNow] = useState(() => Date.now());
-  const [syncStatus, setSyncStatus] = useState<"loading" | "local" | "pending" | "saving" | "saved">("loading");
+  const [syncStatus, setSyncStatus] = useState<{ accountId: string; status: "loading" | "local" | "pending" | "saving" | "saved" }>({ accountId: "", status: "loading" });
+  const visibleSyncStatus = learningPlanSyncStatusForAccount(syncStatus, accountId);
   const [syncError, setSyncError] = useState<{ accountId: string; phase: "load" | "save"; message: string } | null>(null);
   const visibleSyncError = syncError?.accountId === accountId ? syncError : null;
   const [syncRetry, setSyncRetry] = useState(0);
@@ -54,6 +55,10 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   const hydrationGeneration = useRef(0);
   const saveGeneration = useRef(0);
   const remoteReady = useRef<{ accountId: string; token: string; generation: number; snapshot: string | null } | null>(null);
+
+  const setAccountSyncStatus = useCallback((status: "loading" | "local" | "pending" | "saving" | "saved") => {
+    setSyncStatus({ accountId, status });
+  }, [accountId]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setClockNow(Date.now()), 60_000);
@@ -72,7 +77,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
     let timedOut = false;
     remoteReady.current = null;
     const startStatus = window.setTimeout(() => {
-      if (active && generation === hydrationGeneration.current) { setSyncStatus("loading"); setSyncError(null); }
+      if (active && generation === hydrationGeneration.current) { setAccountSyncStatus("loading"); setSyncError(null); }
     }, 0);
     const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 8_000);
     void fetch(`${API_BASE}/api/learning-plan`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
@@ -93,17 +98,17 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
         } else snapshot = null;
         remoteReady.current = { accountId, token, generation, snapshot };
         setRemoteReadyVersion(generation);
-        setSyncStatus("saved");
+        setAccountSyncStatus("saved");
       })
       .catch((error: unknown) => {
         if (!active || generation !== hydrationGeneration.current || controller.signal.aborted && !timedOut) return;
         remoteReady.current = null;
-        setSyncStatus("local");
+        setAccountSyncStatus("local");
         setSyncError({ accountId, phase: "load", message: timedOut ? "Account sync timed out. Your browser copy is still available." : error instanceof Error ? error.message : "Account sync is unavailable. Your browser copy is still available." });
       })
       .finally(() => window.clearTimeout(timeout));
     return () => { active = false; window.clearTimeout(startStatus); window.clearTimeout(timeout); controller.abort(); };
-  }, [accountId, token, syncRetry]);
+  }, [accountId, token, syncRetry, setAccountSyncStatus]);
 
   useEffect(() => {
     const ready = remoteReady.current;
@@ -116,7 +121,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
     const revisionAtSave = planRevision.current;
     const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 8_000);
     const debounce = window.setTimeout(() => {
-      setSyncStatus("saving");
+      setAccountSyncStatus("saving");
       void fetch(`${API_BASE}/api/learning-plan`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -129,15 +134,15 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
         if (remoteReady.current?.token === token && remoteReady.current.accountId === accountId) remoteReady.current.snapshot = snapshot;
         if (planRevision.current === revisionAtSave && unsyncedAccount.current === accountId) unsyncedAccount.current = "";
         setSyncError(null);
-        setSyncStatus("saved");
+        setAccountSyncStatus("saved");
       }).catch((error: unknown) => {
         if (!active || generation !== saveGeneration.current || controller.signal.aborted && !timedOut) return;
-        setSyncStatus("local");
+        setAccountSyncStatus("local");
         setSyncError({ accountId, phase: "save", message: timedOut ? "Account sync timed out. Changes remain saved in this browser." : error instanceof Error ? error.message : "Could not sync account learning plan. Changes remain saved in this browser." });
       }).finally(() => window.clearTimeout(timeout));
     }, 450);
     return () => { active = false; window.clearTimeout(debounce); window.clearTimeout(timeout); controller.abort(); };
-  }, [accountId, token, planSnapshot, plan, remoteReadyVersion, saveRetry]);
+  }, [accountId, token, planSnapshot, plan, remoteReadyVersion, saveRetry, setAccountSyncStatus]);
 
   const progress = useMemo(() => weeklySessionProgress(sessions, plan.weeklyTarget, clockNow), [sessions, plan.weeklyTarget, clockNow]);
   const dailyProgress = useMemo(() => dailySessionProgress(sessions, plan.dailyTarget, clockNow), [sessions, plan.dailyTarget, clockNow]);
@@ -150,7 +155,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
     let saved = false;
     try { saved = writeLearningPlan(window.localStorage, accountId, updates); } catch { saved = false; }
     setStorageError(saved ? null : { accountId, message: "This browser could not save your learning plan. Your session history is still available." });
-    if (saved) { setSyncError(null); setSyncStatus("pending"); window.dispatchEvent(new Event("interviewos:learning-goal")); }
+    if (saved) { setSyncError(null); setAccountSyncStatus("pending"); window.dispatchEvent(new Event("interviewos:learning-goal")); }
   }
 
   function toggleTopic(topic: string) {
@@ -194,10 +199,10 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
       <div className={styles.progressBlock}><div className={styles.progressText}><strong>{progress.completedCount} / {progress.target}</strong><span>saved practice sessions started this week (UTC)</span></div>
         <div className={styles.track} role="progressbar" aria-label="Weekly practice goal progress" aria-valuemin={0} aria-valuemax={progress.target} aria-valuenow={Math.min(progress.completedCount, progress.target)}><span style={{ width: `${progress.percent}%` }}/></div>
         <p className={styles.goalNote}>{progress.remaining === 0 ? "You reached this week’s session goal." : `${progress.remaining} more ${progress.remaining === 1 ? "session" : "sessions"} to reach your weekly goal.`} Progress comes from saved sessions in your account.</p></div>
-      {syncStatus === "loading" && <p className={styles.goalNote} role="status">Loading your account learning plan…</p>}
-      {syncStatus === "pending" && <p className={styles.goalNote} role="status">Changes saved in this browser and waiting to sync.</p>}
-      {syncStatus === "saving" && <p className={styles.goalNote} role="status">Syncing learning plan…</p>}
-      {syncStatus === "saved" && <p className={styles.goalNote} role="status">Learning plan synced to your account.</p>}
+      {visibleSyncStatus === "loading" && <p className={styles.goalNote} role="status">Loading your account learning plan…</p>}
+      {visibleSyncStatus === "pending" && <p className={styles.goalNote} role="status">Changes saved in this browser and waiting to sync.</p>}
+      {visibleSyncStatus === "saving" && <p className={styles.goalNote} role="status">Syncing learning plan…</p>}
+      {visibleSyncStatus === "saved" && <p className={styles.goalNote} role="status">Learning plan synced to your account.</p>}
       {visibleStorageError && <p className={styles.error} role="alert">{visibleStorageError}</p>}
       {visibleSyncError && <div className={styles.error} role="alert"><p>{visibleSyncError.message}</p><button type="button" onClick={() => visibleSyncError.phase === "load" ? setSyncRetry((retry) => retry + 1) : setSaveRetry((retry) => retry + 1)}>Retry account sync</button></div>}
     </div>

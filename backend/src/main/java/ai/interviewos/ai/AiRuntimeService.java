@@ -130,9 +130,20 @@ public class AiRuntimeService {
             } catch (ResponseStatusException unsupported) {
                 continue;
             }
+            // OpenRouter's public pricing lookup is an outbound network call. Consent, the
+            // primary selection, and the exact priced model must still be current after it
+            // returns; otherwise a revocation/model switch during lookup could authorize a
+            // stale fallback call.
+            AiProviderService.StoredProvider finalCandidate = providers.configuredProviders(ownerId).stream()
+                .filter(configured -> configured.provider().equalsIgnoreCase(candidate.provider()))
+                .findFirst().orElse(null);
+            if (finalCandidate == null || !finalCandidate.allowFallback()) continue;
+            if (candidate.provider().equalsIgnoreCase("openrouter")
+                && !finalCandidate.model().equals(current.model())) continue;
+            requirePrimarySelection(ownerId, primary);
             try {
                 fallbackAttempted = true;
-                return invokeConfigured(ownerId, current, provider, system, prompt, quotaReserved);
+                return invokeConfigured(ownerId, finalCandidate, provider, system, prompt, quotaReserved);
             } catch (AiRequestQuotaService.LimitExceededException exception) {
                 throw exception;
             } catch (ResponseStatusException exception) {

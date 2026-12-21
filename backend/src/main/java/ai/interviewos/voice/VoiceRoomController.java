@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/voice/sessions")
@@ -31,7 +32,17 @@ public class VoiceRoomController {
 
     @PostMapping("/{sessionId}/token")
     public Map<String, Object> createJoinToken(@PathVariable UUID sessionId, @AuthenticationPrincipal Jwt jwt) {
-        UUID ownerId = UUID.fromString(jwt.getSubject());
-        return tokens.issueJoinToken(ownerId, sessionId);
+        return tokens.issueJoinToken(ownerId(jwt), sessionId);
+    }
+
+    private static UUID ownerId(Jwt jwt) {
+        if (jwt == null || jwt.getSubject() == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication is required");
+        }
+        try {
+            return UUID.fromString(jwt.getSubject());
+        } catch (IllegalArgumentException invalidSubject) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication subject is invalid");
+        }
     }
 }

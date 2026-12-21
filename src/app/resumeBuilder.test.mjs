@@ -17,6 +17,17 @@ test("builds a linear ATS-friendly resume from structured fields", () => {
   assert.doesNotMatch(text, /<|>|\u{1F300}/u);
 });
 
+test("ignores delimiter-only contact input instead of inserting empty resume sections", () => {
+  const text = buildAtsResumeText({
+    ...EMPTY_ATS_RESUME,
+    fullName: "Ada Lovelace",
+    contact: " | || ",
+    summary: "Built reliable systems.",
+  });
+  assert.equal(text, "ADA LOVELACE\n\nSUMMARY\nBuilt reliable systems.");
+  assert.doesNotMatch(text, /\n{3,}/);
+});
+
 test("requires a name and at least one resume evidence section", () => {
   assert.match(validateAtsResume(EMPTY_ATS_RESUME), /Add your name/);
   assert.match(validateAtsResume({ ...EMPTY_ATS_RESUME, fullName: "Ada" }), /at least one/);

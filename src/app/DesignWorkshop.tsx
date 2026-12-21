@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, MoveDown, MoveLeft, MoveRight, MoveUp, Plus, Redo2, RotateCcw, Server, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, limitUmlMemberDraft, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
 import { loadDesignBoard, saveDesignBoard, saveLocalDesignBoard } from "./designBoardPersistence.mjs";
 import { rasterizeDesignDiagramSvg, renderDesignDiagramSvg } from "./designDiagramExport.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
@@ -56,6 +56,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedId, setSelectedId] = useState("");
   const [edgeLabel, setEdgeLabel] = useState("request / response");
+  const [umlDraft, setUmlDraft] = useState<{ key: string; value: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [readyIdentity, setReadyIdentity] = useState("");
   const [savedToAccount, setSavedToAccount] = useState(false);
@@ -190,6 +191,11 @@ export default function DesignWorkshop({ token }: { token: string }) {
     if (!selectedId || !ready) return;
     const members = normalizeUmlMembers(value.split("\n"));
     updateDiagram({ ...diagram, nodes: diagram.nodes.map((node) => node.id === selectedId ? { ...node, [field]: members } : node) });
+  }
+
+  function commitClassMemberDraft(field: "attributes" | "methods", value: string) {
+    updateClassMembers(field, value);
+    setUmlDraft(null);
   }
 
   function changeMode(next: DiagramMode) {
@@ -452,7 +458,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
       </div>
       <aside className={styles.inspector} aria-label="Component inspector">
         <div className={styles.inspectorHead}><span className={styles.eyebrow}>INSPECTOR</span><h2>{selected ? "Edit component" : "Connect components"}</h2><p>{selected ? "Move with pointer or arrow keys." : "Select a component to edit or connect it."}</p></div>
-        {selected ? <div className={styles.editFields}><label>Component name<input value={selected.title} onChange={(event) => updateSelected("title",event.target.value)} maxLength={60}/></label><label>Responsibility / detail<textarea value={selected.detail} onChange={(event) => updateSelected("detail",event.target.value)} maxLength={140}/></label>{selected.kind === "class" && <div className={styles.umlMembers} aria-label="UML class members"><b>UML members · one per line · max 12 each</b><label>Attributes<textarea aria-label="UML class attributes" value={(selected.attributes ?? []).join("\n")} maxLength={1_212} placeholder="- status: string\n- createdAt: Instant" onChange={(event) => updateClassMembers("attributes",event.target.value)}/></label><label>Operations<textarea aria-label="UML class operations" value={(selected.methods ?? []).join("\n")} maxLength={1_212} placeholder="+ create(input): Result\n+ cancel(): void" onChange={(event) => updateClassMembers("methods",event.target.value)}/></label></div>}<label>Connection label<input value={edgeLabel} onChange={(event) => setEdgeLabel(event.target.value)} maxLength={60}/></label><label>Connect to<select value="" onChange={(event) => { if(event.target.value) connect(event.target.value); event.target.value=""; }}><option value="">Choose a component</option>{selectedPeers.map((node) => <option key={node.id} value={node.id}>{node.title || "Untitled"}</option>)}</select></label><button onClick={removeSelected} className={styles.remove}><Trash2 size={14}/> Remove selected</button></div> : <p className={styles.tip}>Choose any component on the canvas, then use the inspector to edit its responsibility and add a labeled connection.</p>}
+        {selected ? <div className={styles.editFields}><label>Component name<input value={selected.title} onChange={(event) => updateSelected("title",event.target.value)} maxLength={60}/></label><label>Responsibility / detail<textarea value={selected.detail} onChange={(event) => updateSelected("detail",event.target.value)} maxLength={140}/></label>{selected.kind === "class" && <div className={styles.umlMembers} aria-label="UML class members"><b>UML members · one per line · max 12 each</b><label>Attributes<textarea aria-label="UML class attributes" value={umlDraft?.key === `${selected.id}:attributes` ? umlDraft.value : (selected.attributes ?? []).join("\n")} maxLength={1_211} placeholder="- status: string\n- createdAt: Instant" onChange={(event) => setUmlDraft({ key: `${selected.id}:attributes`, value: limitUmlMemberDraft(event.target.value) })} onBlur={(event) => { if (umlDraft?.key === `${selected.id}:attributes`) commitClassMemberDraft("attributes", event.target.value); }}/></label><label>Operations<textarea aria-label="UML class operations" value={umlDraft?.key === `${selected.id}:methods` ? umlDraft.value : (selected.methods ?? []).join("\n")} maxLength={1_211} placeholder="+ create(input): Result\n+ cancel(): void" onChange={(event) => setUmlDraft({ key: `${selected.id}:methods`, value: limitUmlMemberDraft(event.target.value) })} onBlur={(event) => { if (umlDraft?.key === `${selected.id}:methods`) commitClassMemberDraft("methods", event.target.value); }}/></label></div>}<label>Connection label<input value={edgeLabel} onChange={(event) => setEdgeLabel(event.target.value)} maxLength={60}/></label><label>Connect to<select value="" onChange={(event) => { if(event.target.value) connect(event.target.value); event.target.value=""; }}><option value="">Choose a component</option>{selectedPeers.map((node) => <option key={node.id} value={node.id}>{node.title || "Untitled"}</option>)}</select></label><button onClick={removeSelected} className={styles.remove}><Trash2 size={14}/> Remove selected</button></div> : <p className={styles.tip}>Choose any component on the canvas, then use the inspector to edit its responsibility and add a labeled connection.</p>}
         <section className={styles.reviewPanel} aria-label="AI design review">
           <button type="button" className={styles.reviewButton} disabled={!ready || !token || currentReview.status === "busy" || !diagram.nodes.length} onClick={() => void reviewDesign()}>
             {currentReview.status === "busy" ? "Reviewing diagram…" : currentReview.status === "error" ? "Retry AI review" : "Review this design with AI"}

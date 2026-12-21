@@ -19,6 +19,8 @@ test("analytics derives only saved interview counts and last-seven-day activity"
     inProgress: 1,
     totalPracticeSeconds: 900,
     sessionsWithDuration: 1,
+    averageScore: null,
+    evaluatedSessions: 0,
     historyMayBeTruncated: false,
     modesPracticed: 2,
     recentSevenDays: 2,
@@ -33,8 +35,10 @@ test("analytics ignores malformed history and never invents scores or durations"
   assert.equal(summary.recentSevenDays, 0);
   assert.equal(summary.totalPracticeSeconds, 0);
   assert.equal(summary.sessionsWithDuration, 0);
+  assert.equal(summary.averageScore, null);
+  assert.equal(summary.evaluatedSessions, 0);
   assert.equal("score" in summary, false);
-  assert.equal("averageScore" in summary, false);
+  assert.equal("averageScore" in summary, true);
 });
 
 test("analytics excludes future-dated sessions from totals as well as recent activity", () => {
@@ -45,6 +49,7 @@ test("analytics excludes future-dated sessions from totals as well as recent act
   assert.equal(summary.total, 1);
   assert.equal(summary.completed, 1);
   assert.equal(summary.totalPracticeSeconds, 60);
+  assert.equal(summary.averageScore, null);
   assert.deepEqual(summary.modeBreakdown, [{ mode: "DSA", count: 1 }]);
 });
 
@@ -63,6 +68,17 @@ test("tracked practice time distinguishes missing durations from recorded zero m
   assert.equal(formatTrackedPracticeDuration(0, 1), "0 min");
   assert.equal(formatTrackedPracticeDuration(3_661, 2), "1h 1m");
   assert.equal(formatTrackedPracticeDuration(-1, 2), "Not tracked");
+});
+
+test("score analytics averages only bounded scores from completed evaluated sessions", () => {
+  const summary = summarizeSavedSessions([
+    { mode: "Java", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", evaluation_score: 80 },
+    { mode: "HLD", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", evaluation_score: 91 },
+    { mode: "Coding", status: "IN_PROGRESS", created_at: "2026-12-17T10:00:00.000Z", evaluation_score: 100 },
+    { mode: "Old", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", evaluation_score: 101 },
+  ], NOW);
+  assert.equal(summary.averageScore, 86);
+  assert.equal(summary.evaluatedSessions, 2);
 });
 
 test("analytics flags totals when the API history reaches its 100-session response cap", () => {

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { codingExecutionOutputSections, CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, getCodingRunnerState, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, requestCodingRunnerStatus, serializeCodingDraft, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
+import { readFileSync } from "node:fs";
+import { codingExecutionOutputSections, CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, getCodingRunnerState, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, requestCodingRunnerStatus, serializeCodingDraft, sourceAfterLanguageChange, starterSourceForLanguage, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
+
+const componentSource = readFileSync(new URL("./CodingStudio.tsx", import.meta.url), "utf8");
 
 test("coding request lifecycle aborts superseded requests and ignores stale completion", () => {
   const requests = createCodingRequestLifecycle();
@@ -41,14 +44,14 @@ test("invalid drafts and unsupported languages fall back safely", () => {
 test("draft source is bounded on save and oversized stored source is rejected", () => {
   const tooLong = "x".repeat(MAX_SOURCE_CHARS + 1);
   assert.equal(JSON.parse(serializeCodingDraft("java", tooLong)).source.length, MAX_SOURCE_CHARS);
-  assert.deepEqual(parseCodingDraft(JSON.stringify({ language: "java", source: tooLong })), { language: "java", source: STARTER_SOURCE });
+  assert.deepEqual(parseCodingDraft(JSON.stringify({ language: "java", source: tooLong })), { language: "java", source: starterSourceForLanguage("java") });
 });
 
-test("SQL uses the isolated remote sandbox and remains a supported draft language", () => {
+test("SQL remains a supported editor draft but is not executable through Judge0", () => {
   assert.ok(CODING_LANGUAGES.includes("sql"));
-  assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("sql"));
+  assert.equal(EXECUTABLE_CODING_LANGUAGES.includes("sql"), false);
   assert.deepEqual(parseCodingDraft(serializeCodingDraft("sql", "select 1;")), { language: "sql", source: "select 1;" });
-  assert.equal(validateCodingExecutionInput({ language: "sql", source: "select 1;", stdin: "" }), "");
+  assert.match(validateCodingExecutionInput({ language: "sql", source: "select 1;", stdin: "" }), /supported programming language/);
 });
 
 test("legacy generic C++ drafts restore as explicit C++17 and both standards are selectable", () => {
@@ -57,12 +60,35 @@ test("legacy generic C++ drafts restore as explicit C++17 and both standards are
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("cpp20"));
 });
 
-test("Go and SQL drafts are supported for sandbox execution", () => {
+test("each supported language restores an appropriate untouched starter", () => {
+  assert.match(starterSourceForLanguage("cpp17"), /#include <iostream>[\s\S]*int main\(\)/);
+  assert.match(starterSourceForLanguage("cpp20"), /C\+\+20 solution/);
+  assert.match(starterSourceForLanguage("python"), /def first_unique_character/);
+  assert.match(starterSourceForLanguage("java"), /class Solution/);
+  assert.match(starterSourceForLanguage("go"), /package main/);
+  assert.match(starterSourceForLanguage("sql"), /SELECT 1 AS example/);
+  assert.match(parseCodingDraft('{"language":"cpp20"}').source, /C\+\+20 solution/);
+});
+
+test("language changes replace only the untouched starter and preserve edited code", () => {
+  assert.match(sourceAfterLanguageChange("javascript", "cpp17", STARTER_SOURCE), /#include <iostream>/);
+  assert.match(sourceAfterLanguageChange("cpp17", "cpp20", starterSourceForLanguage("cpp17")), /C\+\+20 solution/);
+  const edited = "function solve() { return 7; }";
+  assert.equal(sourceAfterLanguageChange("javascript", "cpp17", edited), edited);
+});
+
+test("Go is executable while SQL remains an editor-only language until an isolated runner exists", () => {
   const go = parseCodingDraft(serializeCodingDraft("go", "package main"));
   assert.equal(go.language, "go");
   assert.equal(go.source, "package main");
   assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("go"));
-  assert.ok(EXECUTABLE_CODING_LANGUAGES.includes("sql"));
+  assert.equal(CODING_LANGUAGES.includes("sql"), true);
+  assert.equal(EXECUTABLE_CODING_LANGUAGES.includes("sql"), false);
+  assert.match(validateCodingExecutionInput({ language: "sql", source: "select 1", stdin: "" }), /supported programming language/);
+  const sqlState = getCodingRunnerState({ statusReady: true, available: true, languages: ["python", "cpp17"], language: "sql" });
+  assert.equal(sqlState.kind, "unsupported-language");
+  assert.match(sqlState.detail, /separate isolated SQL backend/);
+  assert.match(componentSource, /SQL \(editor only\)/);
 });
 
 test("runner status is language-specific and never claims unavailable execution is ready", () => {

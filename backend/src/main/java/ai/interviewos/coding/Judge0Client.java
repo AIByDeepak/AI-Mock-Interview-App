@@ -30,6 +30,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class Judge0Client {
     private static final int MAX_RESPONSE_BYTES = 256 * 1024;
+    private static final int MAX_SOURCE_BYTES = CodingExecutionService.MAX_SOURCE_CHARS * 4;
+    private static final int MAX_STDIN_BYTES = CodingExecutionService.MAX_STDIN_CHARS * 4;
     private static final ScheduledExecutorService BODY_DEADLINES = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "judge0-response-deadline");
         thread.setDaemon(true);
@@ -51,6 +53,8 @@ public class Judge0Client {
             || wallSeconds < cpuSeconds || wallSeconds > CodingExecutionService.WALL_TIME_LIMIT_SECONDS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Remote execution time limits are outside the allowed range");
         }
+        validateBase64Input(sourceBase64, MAX_SOURCE_BYTES, "Source code");
+        validateBase64Input(stdinBase64, MAX_STDIN_BYTES, "Standard input");
         String url = baseUrl.replaceAll("/+$", "") + "/submissions?base64_encoded=true&wait=true";
         String body = mapper.writeValueAsString(new Submission(languageId, sourceBase64, stdinBase64,
             cpuSeconds, wallSeconds, CodingExecutionService.MEMORY_LIMIT_KB, CodingExecutionService.STACK_LIMIT_KB,
@@ -116,6 +120,21 @@ public class Judge0Client {
 
     private static ResponseStatusException invalidResponse() {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner returned an invalid response");
+    }
+
+    /** Defense in depth for direct callers that bypass CodingExecutionService's character limits. */
+    private static void validateBase64Input(String encoded, int maximumDecodedBytes, String label) {
+        int maximumEncodedCharacters = ((maximumDecodedBytes + 2) / 3) * 4;
+        if (encoded == null || encoded.length() > maximumEncodedCharacters) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " exceeds the remote execution request size limit");
+        }
+        try {
+            if (Base64.getDecoder().decode(encoded).length > maximumDecodedBytes) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " exceeds the remote execution request size limit");
+            }
+        } catch (IllegalArgumentException invalidBase64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " encoding is invalid");
+        }
     }
 
     private static boolean containsMessage(Throwable failure, String expected) {

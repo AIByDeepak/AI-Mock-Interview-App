@@ -57,8 +57,10 @@ public class PrivacyExportService {
                     "granted", consentRows.getFirst().get("granted"),
                     "updatedAt", consentRows.getFirst().get("updated_at"));
             List<Map<String, Object>> sessionRows = jdbc.queryForList(
-                "SELECT id,mode,target_role AS role,difficulty,language,status,created_at,ended_at " +
-                    "FROM interview_session WHERE owner_id=? ORDER BY created_at,id", ownerId);
+                "SELECT s.id,s.mode,s.target_role AS role,s.difficulty,s.language,s.status,s.created_at,s.ended_at, " +
+                    "e.overall_score AS evaluation_score,e.report_json::text AS evaluation_report,e.created_at AS evaluation_created_at " +
+                    "FROM interview_session s LEFT JOIN interview_evaluation e ON e.session_id=s.id AND e.owner_id=s.owner_id " +
+                    "WHERE s.owner_id=? ORDER BY s.created_at,s.id", ownerId);
             List<Map<String, Object>> sessions = new ArrayList<>(sessionRows.size());
             for (Map<String, Object> session : sessionRows) {
                 UUID sessionId = (UUID) session.get("id");

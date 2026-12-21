@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
+import { SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
 
 test("authenticated provider requests return JSON and preserve auth rejection handling", async () => {
   const payload = await requestAuthenticatedJson(async (url, init) => {
@@ -45,7 +46,11 @@ test("provider request external abort cancels a pending fetch promptly", async (
 
 test("a usage 401 rejects the request and notifies the session owner", async () => {
   let rejected = 0;
-  await assert.rejects(requestAuthenticatedJson(async () => new Response("{}", { status: 401 }),
-    "/api/ai/usage", {}, () => { rejected++; }, 1000), /sign-in is no longer accepted/i);
+  let rejectionMessage = "";
+  await assert.rejects(requestAuthenticatedJson(async () => ({
+    status: 401,
+    json: () => new Promise(() => {}),
+  }), "/api/ai/usage", {}, (message) => { rejected++; rejectionMessage = message; }, 1000), /sign-in is no longer accepted/i);
   assert.equal(rejected, 1);
+  assert.equal(rejectionMessage, SESSION_REJECTED_MESSAGE);
 });

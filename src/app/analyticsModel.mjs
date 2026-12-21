@@ -21,12 +21,18 @@ export function summarizeSavedSessions(sessions, now = Date.now()) {
   const completedSessions = entries.filter((session) => String(session.status).toUpperCase() === "COMPLETED");
   const durations = completedSessions.map((session) => session.duration_seconds)
     .filter((seconds) => Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 3 * 60 * 60);
+  const evaluationScores = completedSessions.map((session) => session.evaluation_score)
+    .filter((score) => Number.isSafeInteger(score) && score >= 0 && score <= 100);
   return {
     total: entries.length,
     completed: completedSessions.length,
     inProgress: entries.filter((session) => String(session.status).toUpperCase() === "IN_PROGRESS").length,
     totalPracticeSeconds: durations.reduce((sum, seconds) => sum + seconds, 0),
     sessionsWithDuration: durations.length,
+    averageScore: evaluationScores.length
+      ? Math.round(evaluationScores.reduce((sum, score) => sum + score, 0) / evaluationScores.length)
+      : null,
+    evaluatedSessions: evaluationScores.length,
     historyMayBeTruncated,
     modesPracticed: modes.size,
     recentSevenDays: entries.filter((session) => {

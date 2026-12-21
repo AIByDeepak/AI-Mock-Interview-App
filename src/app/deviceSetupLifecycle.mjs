@@ -95,6 +95,31 @@ export function isUsableCameraStream(stream) {
   return Boolean(stream && stream.active !== false && track?.readyState === "live" && track.enabled !== false);
 }
 
+/** A display capture is usable only while at least one selected display video track is live. */
+export function isUsableDisplayShareStream(stream) {
+  return Boolean(stream && stream.active !== false && (stream.getVideoTracks?.() ?? []).some((track) => track.readyState === "live" && track.enabled !== false));
+}
+
+/** Stop every track from a display-only stream without touching camera or microphone streams. */
+export function stopDisplayShareStream(stream) {
+  stream?.getTracks?.().forEach((track) => track.stop());
+}
+
+/** Dispose a display stream that arrived after cancel, session change, or unmount. */
+export function keepCurrentDisplayShareOrStop(stream, isCurrent) {
+  if (isCurrent()) return true;
+  stopDisplayShareStream(stream);
+  return false;
+}
+
+export function displayShareFailureMessage(error) {
+  if (error?.name === "NotAllowedError" || error?.name === "SecurityError") return "Screen sharing was denied or canceled. Choose a screen or window in the browser picker and retry.";
+  if (error?.name === "AbortError") return "Screen sharing was canceled. Choose a screen or window and try again.";
+  if (error?.name === "NotFoundError") return "No shareable screen or window was found.";
+  if (error?.name === "NotReadableError") return "The selected screen is unavailable. Close other screen-capture apps and retry.";
+  return "Could not start screen sharing. Check browser permissions and try again.";
+}
+
 export async function resumeAudioContextWhileCurrent(context, stream, isCurrent) {
   await context.resume();
   const hasLiveAudioTrack = stream.getAudioTracks().some((track) => track.readyState !== "ended");

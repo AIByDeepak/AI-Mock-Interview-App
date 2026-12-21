@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningPlanStorageKey, learningTopicChecklist, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeLearningPlanPayload, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningPlanStorageKey, learningPlanSyncStatusForAccount, learningTopicChecklist, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeLearningPlanPayload, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 const studioSource = readFileSync(new URL("./LearningPathStudio.tsx", import.meta.url), "utf8");
@@ -161,6 +161,14 @@ test("storage errors are shown only for the account whose save failed", () => {
   assert.equal(learningPlanStorageErrorForAccount(error, "account-a"), error.message);
   assert.equal(learningPlanStorageErrorForAccount(error, "account-b"), "");
   assert.equal(learningPlanStorageErrorForAccount(null, "account-a"), "");
+});
+
+test("sync status is hidden across account changes until the new account hydrates", () => {
+  const previousAccountStatus = { accountId: "account-a", status: "saved" };
+  assert.equal(learningPlanSyncStatusForAccount(previousAccountStatus, "account-a"), "saved");
+  assert.equal(learningPlanSyncStatusForAccount(previousAccountStatus, "account-b"), "loading");
+  assert.equal(learningPlanSyncStatusForAccount({ accountId: "account-b", status: "pending" }, "account-b"), "pending");
+  assert.match(studioSource, /learningPlanSyncStatusForAccount\(syncStatus, accountId\)/);
 });
 
 test("completed topics remain removable when the API mode catalog changes or casing differs", () => {

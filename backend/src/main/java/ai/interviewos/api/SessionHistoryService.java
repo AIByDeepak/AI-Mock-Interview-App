@@ -23,12 +23,13 @@ public class SessionHistoryService {
 
     public HistoryPage list(UUID owner, Instant beforeCreatedAt, UUID beforeId, int requestedLimit) {
         int limit = Math.max(1, Math.min(requestedLimit, MAX_PAGE_SIZE));
-        String select = "SELECT id,mode,target_role AS role,difficulty,language,status,created_at,ended_at," +
-            "CASE WHEN ended_at IS NULL THEN NULL ELSE GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (ended_at-created_at))))::BIGINT END AS duration_seconds " +
-            "FROM interview_session WHERE owner_id=?";
+        String select = "SELECT s.id,s.mode,s.target_role AS role,s.difficulty,s.language,s.status,s.created_at,s.ended_at," +
+            "CASE WHEN s.ended_at IS NULL THEN NULL ELSE GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (s.ended_at-s.created_at))))::BIGINT END AS duration_seconds," +
+            "e.overall_score AS evaluation_score,e.created_at AS evaluation_created_at " +
+            "FROM interview_session s LEFT JOIN interview_evaluation e ON e.session_id=s.id AND e.owner_id=s.owner_id WHERE s.owner_id=?";
         List<Map<String, Object>> rows = beforeCreatedAt == null
-            ? jdbc.queryForList(select + " ORDER BY created_at DESC,id DESC LIMIT ?", owner, limit + 1)
-            : jdbc.queryForList(select + " AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC,id DESC LIMIT ?",
+            ? jdbc.queryForList(select + " ORDER BY s.created_at DESC,s.id DESC LIMIT ?", owner, limit + 1)
+            : jdbc.queryForList(select + " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?)) ORDER BY s.created_at DESC,s.id DESC LIMIT ?",
                 owner, Timestamp.from(beforeCreatedAt), Timestamp.from(beforeCreatedAt), beforeId, limit + 1);
 
         boolean hasMore = rows.size() > limit;

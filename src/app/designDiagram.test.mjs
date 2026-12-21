@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagram, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt, MAX_DIAGRAM_IMPORT_BYTES, MAX_UML_MEMBERS_PER_KIND, NODE_KINDS } from "./designDiagram.mjs";
+import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, limitUmlMemberDraft, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagram, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt, MAX_DIAGRAM_IMPORT_BYTES, MAX_UML_MEMBERS_PER_KIND, NODE_KINDS } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
@@ -40,8 +40,18 @@ test("UML member editor bounds text and component exposes structured editing", (
   const component = readFileSync(new URL("./DesignWorkshop.tsx", import.meta.url), "utf8");
   assert.match(component, /UML class attributes/);
   assert.match(component, /UML class operations/);
-  assert.match(component, /updateClassMembers\("attributes"/);
-  assert.match(component, /updateClassMembers\("methods"/);
+  assert.match(component, /commitClassMemberDraft\("attributes"/);
+  assert.match(component, /commitClassMemberDraft\("methods"/);
+});
+
+test("UML member draft preserves an entered newline until the edit is committed", () => {
+  const draft = limitUmlMemberDraft("id: UUID\n");
+  assert.equal(draft, "id: UUID\n");
+  assert.equal(limitUmlMemberDraft(`${draft}status: string`), "id: UUID\nstatus: string");
+  assert.equal(limitUmlMemberDraft(Array(15).fill("x".repeat(120)).join("\n")).split("\n").length, MAX_UML_MEMBERS_PER_KIND);
+  assert.equal(limitUmlMemberDraft("x".repeat(120)).length, 100);
+  const component = readFileSync(new URL("./DesignWorkshop.tsx", import.meta.url), "utf8");
+  assert.match(component, /onBlur=\{\(event\) => \{ if \(umlDraft\?\.key === `\$\{selected\.id\}:attributes`\)/);
 });
 
 test("invalid export object URLs do not schedule revocation", () => {

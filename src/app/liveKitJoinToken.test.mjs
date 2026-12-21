@@ -91,6 +91,50 @@ test("times out an unresponsive readiness check and clears its timer", async () 
   assert.equal(cleared, true);
 });
 
+test("readiness timeout covers a response whose body never finishes", async () => {
+  let fireTimeout;
+  let bodyStarted = false;
+  let cleared = false;
+  const check = requestLiveKitReadiness({
+    apiBase: "",
+    accessToken: "jwt",
+    timeoutMs: 20,
+    setTimer: (callback) => { fireTimeout = callback; return 8; },
+    clearTimer: (id) => { assert.equal(id, 8); cleared = true; },
+    fetchImpl: async () => ({
+      status: 200,
+      json: () => { bodyStarted = true; return new Promise(() => {}); },
+    }),
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(bodyStarted, true);
+  fireTimeout();
+  await assert.rejects(check, /status check timed out/);
+  assert.equal(cleared, true);
+});
+
+test("caller cancellation settles readiness even when the response body stalls", async () => {
+  const caller = new AbortController();
+  let requestSignal;
+  const check = requestLiveKitReadiness({
+    apiBase: "",
+    accessToken: "jwt",
+    signal: caller.signal,
+    setTimer: () => 9,
+    clearTimer() {},
+    fetchImpl: async (_url, init) => {
+      requestSignal = init.signal;
+      return { status: 200, json: () => new Promise(() => {}) };
+    },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  caller.abort();
+  await assert.rejects(check, (error) => error.name === "AbortError");
+  assert.equal(requestSignal.aborted, true);
+});
+
 test("readiness timeout forwards caller cancellation to the in-flight request", async () => {
   const caller = new AbortController();
   let requestSignal;
@@ -158,7 +202,48 @@ test("shows explicit setup guidance when the server has no LiveKit credentials",
     accessToken: "user-jwt",
     sessionId: "session",
     fetchImpl: async () => ({ ok: false, status: 503 }),
-  }), /LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET/);
+  }), /Retry the status check/);
+});
+
+test("token 503 errors show only whitelisted backend setting names and never echo values", async () => {
+  const secret = "do-not-forward-this-secret";
+  await assert.rejects(requestLiveKitJoinToken({
+    apiBase: "",
+    accessToken: "user-jwt",
+    sessionId: "session",
+    fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({
+      detail: `Correct LIVEKIT_API_KEY; hidden value: ${secret}`,
+      missingConfiguration: ["LIVEKIT_API_SECRET", "ATTACKER_CONTROLLED_NAME"],
+      invalidConfiguration: ["LIVEKIT_URL"],
+      apiSecret: secret,
+    }) }),
+  }), (error) => {
+    assert.match(error.message, /LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET/);
+    assert.doesNotMatch(error.message, /ATTACKER_CONTROLLED_NAME|do-not-forward-this-secret/);
+    return true;
+  });
+});
+
+test("malformed token 503 errors fall back to a safe status-check instruction", async () => {
+  await assert.rejects(requestLiveKitJoinToken({
+    apiBase: "",
+    accessToken: "user-jwt",
+    sessionId: "session",
+    fetchImpl: async () => ({ ok: false, status: 503, json: async () => { throw new Error("raw secret detail"); } }),
+  }), (error) => {
+    assert.match(error.message, /Retry the status check/);
+    assert.doesNotMatch(error.message, /raw secret detail/);
+    return true;
+  });
+});
+
+test("denies a token request for a role that is not permitted to join", async () => {
+  await assert.rejects(requestLiveKitJoinToken({
+    apiBase: "",
+    accessToken: "user-jwt",
+    sessionId: "session",
+    fetchImpl: async () => ({ ok: false, status: 403 }),
+  }), /not allowed to join/);
 });
 
 test("rejects unauthenticated and foreign sessions with recoverable messages", async () => {

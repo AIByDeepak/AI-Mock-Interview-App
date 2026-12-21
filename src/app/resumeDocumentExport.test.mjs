@@ -52,4 +52,12 @@ test("one-page ATS export rejects content that fits only by shrinking body text 
 test("document generation rejects empty and unsupported input without networking", async () => {
   await assert.rejects(createResumeExport("pdf", "  "), /editable resume draft/);
   await assert.rejects(createResumeExport("txt", "draft"), /PDF or DOCX/);
+  await assert.rejects(createResumeExport("txt", ""), /PDF or DOCX/);
+});
+
+test("null optional export settings use the standard PDF layout", async () => {
+  const blob = await createResumeExport("pdf", "Ada Lovelace\nSoftware Engineer", null);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  assert.equal(blob.type, "application/pdf");
+  assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), "%PDF-");
 });

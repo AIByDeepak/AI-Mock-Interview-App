@@ -28,6 +28,7 @@ class AiRequestQuotaServiceTest {
     void reservesWithOwnerScopedAtomicDailyLimit() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         UUID owner = UUID.randomUUID();
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(owner))).thenReturn(List.of(owner));
         when(jdbc.query(anyString(), any(RowMapper.class), eq(owner), eq(12), eq(12))).thenReturn(List.of(1));
         AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 12);
 
@@ -47,6 +48,7 @@ class AiRequestQuotaServiceTest {
     void rejectsAtLimitWith429AndDoesNotReturnCredentials() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         UUID owner = UUID.randomUUID();
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(owner))).thenReturn(List.of(owner));
         when(jdbc.query(anyString(), any(RowMapper.class), eq(owner), eq(1), eq(1))).thenReturn(List.of());
         AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 1);
 
@@ -79,6 +81,7 @@ class AiRequestQuotaServiceTest {
     void accountOverrideLowersEffectiveLimitAndReportsOwnerScopedUsage() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         UUID owner = UUID.randomUUID();
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(owner))).thenReturn(List.of(owner));
         when(jdbc.queryForObject(contains("requests_used"), any(RowMapper.class), eq(owner), eq(10), eq(owner), eq(10)))
             .thenReturn(new AiRequestQuotaService.UsageSnapshot(4, 6));
         AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 10);
@@ -118,6 +121,20 @@ class AiRequestQuotaServiceTest {
         assertEquals(401, assertThrows(ResponseStatusException.class, () -> quota.setDailyLimit(null, 5)).getStatusCode().value());
 
         verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsDeletedAccountBeforeQuotaReservationOrLimitMutation() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        UUID owner = UUID.randomUUID();
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(owner))).thenReturn(List.of());
+        AiRequestQuotaService quota = new AiRequestQuotaService(jdbc, 10);
+
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> quota.reserve(owner)).getStatusCode().value());
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> quota.setDailyLimit(owner, 5)).getStatusCode().value());
+
+        verify(jdbc, never()).query(contains("INSERT INTO user_ai_daily_usage"), any(RowMapper.class), eq(owner), eq(10), eq(10));
+        verify(jdbc, never()).update(contains("INSERT INTO user_ai_request_limit"), eq(owner), eq(5));
     }
 
     @Test

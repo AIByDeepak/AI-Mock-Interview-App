@@ -29,6 +29,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -43,7 +45,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @WebMvcTest(AdminController.class)
 @AutoConfigureMockMvc
-@Import({SecurityConfiguration.class, ApiSecurityErrors.class, AdminControllerAuthorizationTest.MetricsTestConfiguration.class})
+@Import({SecurityConfiguration.class, ApiSecurityErrors.class, AdminControllerAuthorizationTest.MetricsTestConfiguration.class,
+    AdminControllerAuthorizationTest.ActuatorMetricsAuthorizationProbe.class})
 class AdminControllerAuthorizationTest {
     @Autowired MockMvc mvc;
     @Autowired MeterRegistry metrics;
@@ -58,6 +61,13 @@ class AdminControllerAuthorizationTest {
     static class MetricsTestConfiguration {
         @Bean
         MeterRegistry meterRegistry() { return new SimpleMeterRegistry(); }
+    }
+
+    /** Supplies a small test-only handler so authorization can be asserted with a successful admin response. */
+    @RestController
+    static class ActuatorMetricsAuthorizationProbe {
+        @GetMapping("/actuator/metrics")
+        Map<String, Object> metrics() { return Map.of("names", List.of("process.uptime")); }
     }
 
     @Test
@@ -123,6 +133,18 @@ class AdminControllerAuthorizationTest {
         mvc.perform(get("/api/admin/summary").header("Authorization", "Bearer " + adminToken))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.users").value(2));
+    }
+
+    @Test
+    void signedJwtRoleClaimsProtectActuatorMetricsAndAllowAdministratorAccess() throws Exception {
+        mvc.perform(get("/actuator/metrics").header("Authorization", "Bearer " + signedToken("USER")))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(jdbc);
+
+        mvc.perform(get("/actuator/metrics").header("Authorization", "Bearer " + signedToken("ADMIN")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.names[0]").value("process.uptime"));
+        verifyNoInteractions(jdbc);
     }
 
     private String signedToken(String role) {

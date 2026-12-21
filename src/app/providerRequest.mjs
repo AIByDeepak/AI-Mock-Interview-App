@@ -1,4 +1,4 @@
-import { readAuthenticatedJson } from "./authSession.mjs";
+import { readAuthenticatedJson, SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
 
 /** Run an authenticated JSON request with a deadline that also covers body parsing. */
 export async function requestAuthenticatedJson(fetchImpl, url, init, onSessionRejected, timeoutMs = 12_000) {
@@ -25,6 +25,12 @@ export async function requestAuthenticatedJson(fetchImpl, url, init, onSessionRe
   });
   const request = (async () => {
     const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    // Do not wait for a possibly empty or stalled error body before expiring a rejected
+    // provider session. The settings caller needs the same explicit message used elsewhere.
+    if (response.status === 401) {
+      onSessionRejected?.(SESSION_REJECTED_MESSAGE);
+      throw new Error(SESSION_REJECTED_MESSAGE);
+    }
     return readAuthenticatedJson(response, onSessionRejected);
   })();
 

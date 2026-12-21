@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MAX_JOB_DESCRIPTION_CHARS, MAX_RESUME_UPLOAD_BYTES, canLoadCareerContextConsent, canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
+import { MAX_JOB_DESCRIPTION_CHARS, MAX_RESUME_UPLOAD_BYTES, canLoadCareerContextConsent, canShareCareerContext, careerContextBlockReason, createProviderActionReview, providerActionReviewMatches, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
 
 const componentSource = readFileSync(new URL("./ResumeStudio.tsx", import.meta.url), "utf8");
 
@@ -56,6 +56,22 @@ test("analysis response must contain bounded non-empty text", () => {
   assert.throws(() => readResumeAnalysis("x".repeat(20_001)), /20,000 character/);
 });
 
+test("provider confirmation is invalidated when the action-relevant source changes", () => {
+  const inputs = { resumeText: "Original resume", draftText: "Draft", jobDescription: "Original target role" };
+  const jdReview = createProviderActionReview("jd-analysis", inputs);
+  assert.deepEqual(jdReview, { action: "jd-analysis", jobDescription: "Original target role" });
+  assert.equal(providerActionReviewMatches(jdReview, { ...inputs, resumeText: "Unrelated resume change" }), true);
+  assert.equal(providerActionReviewMatches(jdReview, { ...inputs, jobDescription: "Changed target role" }), false);
+
+  const rewriteReview = createProviderActionReview("rewrite", inputs);
+  assert.deepEqual(rewriteReview, { action: "rewrite", resume: "Original resume", jobDescription: "Original target role" });
+  assert.equal(providerActionReviewMatches(rewriteReview, inputs), true);
+  assert.equal(providerActionReviewMatches(rewriteReview, { ...inputs, resumeText: "Changed resume" }), false);
+  assert.equal(providerActionReviewMatches(rewriteReview, { ...inputs, jobDescription: "Changed target role" }), false);
+  assert.equal(providerActionReviewMatches(rewriteReview, { ...inputs, resumeText: "", draftText: "Original resume" }), true);
+  assert.equal(createProviderActionReview("unknown-action", inputs), null);
+});
+
 test("job description upload accepts one supported file within the shared upload bound", () => {
   for (const name of ["role.pdf", "role.DOCX", "role.txt"]) assert.equal(validateJobDescriptionUpload({ name, size: 10 }), "");
   assert.match(validateJobDescriptionUpload({ name: "role.rtf", size: 10 }), /Unsupported/);
@@ -83,10 +99,11 @@ test("resume and JD actions require a separate per-request provider confirmation
   assert.match(componentSource, /onClick=\{\(\) => requestProviderAction\("jd-analysis"\)\}/);
   assert.match(componentSource, /onClick=\{\(\) => requestProviderAction\("resume-analysis"\)\}/);
   assert.match(componentSource, /onClick=\{\(\) => requestProviderAction\("rewrite"\)\}/);
-  assert.match(componentSource, /function requestProviderAction\(action: ProviderAction\) \{ setNotice\(""\); setProviderConfirmAction\(action\); \}/);
-  assert.match(componentSource, /function confirmProviderAction\(\)[\s\S]*?if \(action === "jd-analysis"\) void analyzeJobDescription\(\);[\s\S]*?else if \(action === "resume-analysis"\) void optimizeResume\(\);[\s\S]*?else void rewriteResume\(\);/);
-  assert.match(componentSource, /onClick=\{\(\) => setProviderConfirmAction\(null\)\}/);
-  assert.doesNotMatch(componentSource.match(/onClick=\{\(\) => setProviderConfirmAction\(null\)\}[^>]*\}/)?.[0] ?? "", /fetch\(|analyzeJobDescription|optimizeResume|rewriteResume/);
+  assert.match(componentSource, /function requestProviderAction\(action: ProviderAction\)[\s\S]*?createProviderActionReview\(action, \{ resumeText, draftText, jobDescription \}\)/);
+  assert.match(componentSource, /function confirmProviderAction\(\)[\s\S]*?pending\.token !== token \|\| !providerActionReviewMatches\(pending\.review,[\s\S]*?if \(pending\.action === "jd-analysis"\) void analyzeJobDescription\(\);[\s\S]*?else if \(pending\.action === "resume-analysis"\) void optimizeResume\(\);[\s\S]*?else void rewriteResume\(\);/);
+  assert.match(componentSource, /onClick=\{cancelProviderAction\}/);
+  assert.match(componentSource, /disabled=\{!token \|\| !canAnalyzeWithContext \|\| !providerConfirmationCurrent\}/);
+  assert.match(componentSource, /The account or text changed after this review/);
   assert.match(componentSource, /Provider usage may be metered and could incur charges/);
   assert.match(componentSource, /Your separate versioned career-context consent remains required/);
   assert.match(componentSource, /Retry with provider \(confirmation required\)/);

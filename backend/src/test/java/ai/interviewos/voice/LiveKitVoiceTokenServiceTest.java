@@ -89,16 +89,34 @@ class LiveKitVoiceTokenServiceTest {
             eq(ownerId)
         )).thenReturn(1);
 
-        for (LiveKitVoiceTokenService service : new LiveKitVoiceTokenService[] {
-            service(SERVER_URL, "", API_SECRET),
-            service(SERVER_URL, API_KEY, " "),
-            service("", API_KEY, API_SECRET)
-        }) {
+        Map<LiveKitVoiceTokenService, String> cases = Map.of(
+            service(SERVER_URL, "", API_SECRET), "LIVEKIT_API_KEY",
+            service(SERVER_URL, API_KEY, " "), "LIVEKIT_API_SECRET",
+            service("", API_KEY, API_SECRET), "LIVEKIT_URL"
+        );
+        for (Map.Entry<LiveKitVoiceTokenService, String> entry : cases.entrySet()) {
             ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service.issueJoinToken(ownerId, sessionId));
+                () -> entry.getKey().issueJoinToken(ownerId, sessionId));
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
-            org.junit.jupiter.api.Assertions.assertTrue(error.getReason().contains("Configure LIVEKIT_URL"));
+            org.junit.jupiter.api.Assertions.assertTrue(error.getReason().contains(entry.getValue()));
+            org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains(API_KEY));
+            org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains(API_SECRET));
         }
+    }
+
+    @Test
+    void identifiesAnInvalidLiveKitUrlWithoutEchoingItsValue() {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class), eq(sessionId), eq(ownerId))).thenReturn(1);
+
+        String privateBadUrl = "wss://hidden-secret.example.test?api_key=do-not-echo";
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service(privateBadUrl, API_KEY, API_SECRET).issueJoinToken(ownerId, sessionId));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertTrue(error.getReason().contains("LIVEKIT_URL"));
+        org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains("hidden-secret"));
+        org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains("do-not-echo"));
     }
 
     @Test

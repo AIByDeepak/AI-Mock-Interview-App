@@ -6,11 +6,11 @@ const MIN_READABLE_ONE_PAGE_SCALE = 0.88;
 
 /** @param {"pdf" | "docx"} format @param {string} draft @returns {Promise<Blob>} */
 export async function createResumeExport(format, draft, options = {}) {
+  if (format !== "pdf" && format !== "docx") throw new Error("Choose PDF or DOCX export.");
   const cleanText = sanitizeResumeExportText(draft);
   if (!cleanText) throw new Error("Add an editable resume draft before exporting.");
-  if (format === "pdf") return options.onePage ? createOnePagePdf(cleanText) : createPdf(cleanText);
+  if (format === "pdf") return options?.onePage ? createOnePagePdf(cleanText) : createPdf(cleanText);
   if (format === "docx") return createDocx(cleanText);
-  throw new Error("Choose PDF or DOCX export.");
 }
 
 function createOnePagePdf(text) {
