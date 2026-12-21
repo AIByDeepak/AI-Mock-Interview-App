@@ -1,5 +1,9 @@
 export const MAX_ANALYTICS_SCENE_BARS = 6;
 
+export function shouldAnimateAnalyticsScene({ reducedMotion, documentVisible }) {
+  return reducedMotion !== true && documentVisible === true;
+}
+
 /** Converts only recorded mode counts into bounded geometry metadata. */
 export function prepareAnalyticsBars(modeBreakdown, limit = MAX_ANALYTICS_SCENE_BARS) {
   if (!Array.isArray(modeBreakdown)) return [];

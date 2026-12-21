@@ -9,14 +9,16 @@ import { canLoadCareerContextConsent } from "./resumeStudioModel.mjs";
 import InterviewFullscreenControl from "./InterviewFullscreenControl";
 import InterviewConfigFields from "./InterviewConfigFields";
 import { normalizeInterviewConfiguration } from "./interviewConfiguration.mjs";
-import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, INSIGHT_ANALYSIS_TIMEOUT_MS, readInterviewEvaluation } from "./aiInsightsModel.mjs";
+import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, INSIGHT_ANALYSIS_TIMEOUT_MS, insightAccountView, readInterviewEvaluation } from "./aiInsightsModel.mjs";
 import { moveSearchActiveIndex, normalizeSearchActiveIndex, restoreWorkspaceTriggerFocus, searchWorkspace, summarizePracticeStreak } from "./workspaceUtilityModel.mjs";
-import { createHistoryPaginationGate, createHistoryTranscriptGate, filterHistorySessions, historyPageUrl, historyTranscriptStatus, mergeHistorySessions, readHistoryPage, readHistoryTranscript } from "./historyTranscriptModel.mjs";
+import { createHistoryPaginationGate, createHistoryTranscriptGate, filterHistorySessions, historyAccountView, historyPageUrl, historyTranscriptStatus, mergeHistorySessions, readHistoryPage, readHistoryTranscript } from "./historyTranscriptModel.mjs";
 import historyStyles from "./HistoryStudio.module.css";
 import { SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
 import { buildProfilePreferenceUpdate, mergeAccountInterviewPreference, readDefaultInterviewLanguage, PROFILE_PREFERENCE_TIMEOUT_MS } from "./profileSettingsModel.mjs";
 import { createInterviewStartRequestGate, requireCreatedInterviewSessionId } from "./interviewStartLifecycle.mjs";
+import { requireInterviewRoomResponse } from "./interviewRoomLifecycle.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
+import { isAiConfiguredForToken, readAuthenticatedAiConfigured } from "./accountAiStatus.mjs";
 
 function ModuleLoading() { return <div className="empty-feature" role="status">Loading workspace…</div>; }
 const loadMotionFeatures = () => import("./motionFeatures").then((module) => module.default);
@@ -91,7 +93,7 @@ export default function Home() {
   const [token, setToken] = useState(""); const [authReady, setAuthReady] = useState(false); const [authMode, setAuthMode] = useState<"login"|"register">("login"); const [authEmail, setAuthEmail] = useState(""); const [authPassword, setAuthPassword] = useState(""); const [authBusy, setAuthBusy] = useState(false);
   const [page, setPage] = useState<Page>("Overview"); const [dialog, setDialog] = useState(false); const [mode, setMode] = useState(modes[0]); const [search, setSearch] = useState(""); const [started, setStarted] = useState(false); const [answer, setAnswer] = useState(""); const [round, setRound] = useState(1); const [notice, setNotice] = useState(""); const [navOpen, setNavOpen] = useState(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false); const [quickSearchQuery, setQuickSearchQuery] = useState(""); const [quickSearchActiveIndex, setQuickSearchActiveIndex] = useState(0); const quickSearchInputRef = useRef<HTMLInputElement>(null); const quickSearchTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [apiModes, setApiModes] = useState<string[]>([]); const [apiHealth, setApiHealth] = useState("checking"); const [aiConfigured, setAiConfigured] = useState(false); const [sending, setSending] = useState(false);
+  const [apiModes, setApiModes] = useState<string[]>([]); const [apiHealth, setApiHealth] = useState("checking"); const [aiProviderStatus, setAiProviderStatus] = useState({ ownerToken: "", configured: false }); const aiConfigured = isAiConfiguredForToken(token, aiProviderStatus.ownerToken, aiProviderStatus.configured); const [sending, setSending] = useState(false);
   const [authRole, setAuthRole] = useState("");
   const [aiReply, setAiReply] = useState("");
   const [voiceState, setVoiceState] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
@@ -114,12 +116,14 @@ export default function Home() {
   const [practiceClock, setPracticeClock] = useState<Date | null>(null);
   const [selectedHistory, setSelectedHistory] = useState<SavedSession | null>(null); const [historyTurns, setHistoryTurns] = useState<SessionTurn[]>([]); const [historyLoading, setHistoryLoading] = useState(false); const [historyError, setHistoryError] = useState("");
   const [historyCursor, setHistoryCursor] = useState<{ id: string; createdAt: string } | null>(null); const [historyHasMore, setHistoryHasMore] = useState(false); const [historyPageBusy, setHistoryPageBusy] = useState(false); const [historyPageError, setHistoryPageError] = useState("");
+  const [historyOwnerToken, setHistoryOwnerToken] = useState(""); const [historyPageLoadingToken, setHistoryPageLoadingToken] = useState(""); const [historyPageErrorToken, setHistoryPageErrorToken] = useState(""); const [historyTranscriptLoadingToken, setHistoryTranscriptLoadingToken] = useState(""); const [historyTranscriptErrorToken, setHistoryTranscriptErrorToken] = useState("");
+  const [historySelectedToken, setHistorySelectedToken] = useState(""); const [historyTurnsToken, setHistoryTurnsToken] = useState("");
   const [historyQuery, setHistoryQuery] = useState(""); const [historyStatusFilter, setHistoryStatusFilter] = useState("all");
   const historyRequestGate = useRef(createHistoryTranscriptGate()); const historyRequestAbort = useRef<AbortController | null>(null);
   const historyPageGate = useRef(createHistoryPaginationGate()); const historyPageAbort = useRef<AbortController | null>(null);
   const [resumeText, setResumeText] = useState(""); const [resumeDraftText, setResumeDraftText] = useState(""); const [jobDescription, setJobDescription] = useState(""); const [includeCareerContext, setIncludeCareerContext] = useState(false);
   const [contextConsentReady, setContextConsentReady] = useState(false); const [contextConsentBusy, setContextConsentBusy] = useState(false);
-  const [insight, setInsight] = useState(""); const [insightEvaluation, setInsightEvaluation] = useState<{ overallScore: number; dimensions: Array<{ name: string; score: number; evidence: string; feedback: string }>; cached: boolean } | null>(null); const [insightLoading, setInsightLoading] = useState(false); const [insightSessionId, setInsightSessionId] = useState(""); const [insightResultSessionId, setInsightResultSessionId] = useState(""); const [insightError, setInsightError] = useState(""); const [insightConfirmOpen, setInsightConfirmOpen] = useState(false);
+  const [insight, setInsight] = useState(""); const [insightEvaluation, setInsightEvaluation] = useState<{ overallScore: number; dimensions: Array<{ name: string; score: number; evidence: string; feedback: string }>; cached: boolean } | null>(null); const [insightLoading, setInsightLoading] = useState(false); const [insightSessionId, setInsightSessionId] = useState(""); const [insightResultSessionId, setInsightResultSessionId] = useState(""); const [insightError, setInsightError] = useState(""); const [insightConfirmOpen, setInsightConfirmOpen] = useState(false); const [insightLoadingToken, setInsightLoadingToken] = useState(""); const [insightErrorToken, setInsightErrorToken] = useState(""); const [insightResultToken, setInsightResultToken] = useState(""); const [insightConfirmToken, setInsightConfirmToken] = useState("");
   const insightAnalysisGate = useRef(createInsightAnalysisGate()); const insightAnalysisAbort = useRef<AbortController | null>(null);
   const [insightEligibilityResult, setInsightEligibilityResult] = useState<{ key: string; checked: boolean; eligibleIds: string[]; completedCount: number; failedCount: number }>({ key: "", checked: false, eligibleIds: [], completedCount: 0, failedCount: 0 });
   const [insightEligibilityRetry, setInsightEligibilityRetry] = useState(0);
@@ -133,12 +137,14 @@ export default function Home() {
     && Number.isSafeInteger(session.evaluation_score) && Number(session.evaluation_score) >= 0 && Number(session.evaluation_score) <= 100);
   const insightHasTranscript = Boolean(selectedInsightSessionId && insightEligibility.eligibleIds.includes(selectedInsightSessionId));
   const insightTranscriptLoading = Boolean(token && !insightEligibility.checked);
+  const accountInsight = insightAccountView({ token, selectedSessionId: selectedInsightSessionId, loading: insightLoading, loadingToken: insightLoadingToken, error: insightError, errorToken: insightErrorToken, result: insight, resultToken: insightResultToken, resultSessionId: insightResultSessionId, evaluation: insightEvaluation, confirmOpen: insightConfirmOpen, confirmToken: insightConfirmToken });
   const quickSearchPages = useMemo<Page[]>(() => ["Overview", "Analytics", "Interviews", "Resume Studio", "AI Insights", "Learning Path", "History", "Notifications", "Privacy & Data", "Account Settings", "AI Providers & API Keys", "AI Skills", "Design Workshop", "Coding Studio", "SQL Playground", "Knowledge Coach", ...(authRole === "ADMIN" ? ["Platform Monitoring" as const] : [])], [authRole]);
   const quickSearchResults = useMemo(() => searchWorkspace(quickSearchQuery, quickSearchPages, apiModes.length ? apiModes : modes), [quickSearchQuery, quickSearchPages, apiModes]);
   const activeQuickSearchIndex = normalizeSearchActiveIndex(quickSearchActiveIndex, quickSearchResults.length);
-  const visibleHistorySessions = useMemo(() => filterHistorySessions(savedSessions, { query: historyQuery, status: historyStatusFilter }), [savedSessions, historyQuery, historyStatusFilter]);
+  const accountHistory = historyAccountView({ token, ownerToken: historyOwnerToken, selectedToken: historySelectedToken, turnsToken: historyTurnsToken, sessions: savedSessions, selected: selectedHistory, turns: historyTurns, cursor: historyCursor, hasMore: historyHasMore, pageLoading: historyPageBusy, pageLoadingToken: historyPageLoadingToken, pageError: historyPageError, pageErrorToken: historyPageErrorToken, transcriptLoading: historyLoading, transcriptLoadingToken: historyTranscriptLoadingToken, transcriptError: historyError, transcriptErrorToken: historyTranscriptErrorToken });
+  const visibleHistorySessions = useMemo(() => filterHistorySessions(accountHistory.sessions, { query: historyQuery, status: historyStatusFilter }), [accountHistory.sessions, historyQuery, historyStatusFilter]);
   const practiceStreak = useMemo(() => summarizePracticeStreak(savedSessions, practiceClock), [savedSessions, practiceClock]);
-  const transcriptStatus = historyTranscriptStatus({ selected: Boolean(selectedHistory), loading: historyLoading, error: historyError, turns: historyTurns });
+  const transcriptStatus = historyTranscriptStatus({ selected: Boolean(accountHistory.selected), loading: accountHistory.transcriptLoading, error: accountHistory.transcriptError, turns: accountHistory.turns });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -160,7 +166,7 @@ export default function Home() {
     const timer = window.setInterval(updateClock, 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const gate = insightAnalysisGate.current;
     const abort = insightAnalysisAbort;
     return () => { gate.invalidate(); abort.current?.abort(); abort.current = null; };
@@ -184,15 +190,14 @@ export default function Home() {
       try {
         const [modesResponse, healthResponse] = await Promise.all([fetch(`${API_BASE}/api/modes`), fetch(`${API_BASE}/api/health`)]);
         if (!modesResponse.ok || !healthResponse.ok) throw new Error("API unavailable");
-        const [availableModes, health] = await Promise.all([modesResponse.json(), healthResponse.json()]);
+        const availableModes = await modesResponse.json();
         if (cancelled) return;
         setApiModes(availableModes);
-        setAiConfigured(Boolean(health.aiConfigured));
         if (savedToken) {
           await loadInitialHistoryRef.current(savedToken);
           const [profileResponse, aiStatusResponse] = await Promise.all([
             fetch(`${API_BASE}/api/auth/me`, { headers: { Authorization: `Bearer ${savedToken}` } }),
-            fetch(`${API_BASE}/api/ai/status`, { headers: { Authorization: `Bearer ${savedToken}` } }),
+            fetch(`${API_BASE}/api/ai/status`, { headers: { Authorization: `Bearer ${savedToken}`, Accept: "application/json" }, credentials: "omit", cache: "no-store" }),
           ]);
           if (profileResponse.ok) {
             const profile = await profileResponse.json();
@@ -220,7 +225,13 @@ export default function Home() {
             setDefaultInterviewLanguage("English");
             setInterviewLanguage("English");
           }
-          if (aiStatusResponse.ok && !cancelled) setAiConfigured(Boolean((await aiStatusResponse.json()).configured));
+          if (aiStatusResponse.ok && !cancelled) {
+            const status = await aiStatusResponse.json();
+            const configured = readAuthenticatedAiConfigured(savedToken, window.localStorage.getItem("interviewos-token") ?? "", status);
+            if (!cancelled && configured !== null) setAiProviderStatus({ ownerToken: savedToken, configured });
+          } else if (!cancelled && window.localStorage.getItem("interviewos-token") === savedToken) {
+            setAiProviderStatus({ ownerToken: savedToken, configured: false });
+          }
         } else {
           window.localStorage.removeItem("interviewos-token");
           setToken("");
@@ -242,16 +253,23 @@ export default function Home() {
       try {
         const [modesResponse, healthResponse] = await Promise.all([fetch(`${API_BASE}/api/modes`), fetch(`${API_BASE}/api/health`)]);
         if (!modesResponse.ok || !healthResponse.ok) return;
-        const [availableModes, health] = await Promise.all([modesResponse.json(), healthResponse.json()]);
+        const availableModes = await modesResponse.json();
         if (cancelled) return;
         setApiModes(availableModes);
-        setAiConfigured(Boolean(health.aiConfigured));
+        if (token) {
+          const statusResponse = await fetch(`${API_BASE}/api/ai/status`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, credentials: "omit", cache: "no-store" });
+          if (!cancelled && statusResponse.ok) {
+            const status = await statusResponse.json();
+            const configured = readAuthenticatedAiConfigured(token, window.localStorage.getItem("interviewos-token") ?? "", status);
+            if (!cancelled && configured !== null) setAiProviderStatus({ ownerToken: token, configured });
+          }
+        }
         setApiHealth("connected");
       } catch { /* A scheduled retry keeps the UI usable while a free backend wakes up. */ }
     };
     const retry = window.setInterval(() => { void reconnect(); }, 8000);
     return () => { cancelled = true; window.clearInterval(retry); };
-  }, [apiHealth]);
+  }, [apiHealth, token]);
   useEffect(() => {
     if (!canLoadCareerContextConsent({ token, authRole })) return;
     let cancelled = false;
@@ -289,14 +307,15 @@ export default function Home() {
     historyPageAbort.current?.abort();
     const controller = new AbortController();
     historyPageAbort.current = controller;
+    setHistoryPageLoadingToken(accessToken); setHistoryPageErrorToken(accessToken);
     setHistoryPageBusy(true); setHistoryPageError("");
     try {
       const payload = await requestAuthenticatedJson(fetch, historyPageUrl(API_BASE), { headers: { Authorization: `Bearer ${accessToken}` }, signal: controller.signal }, sessionRejectedFor(accessToken), 12_000) as { items: SavedSession[]; hasMore: boolean; nextCursor: { id: string; createdAt: string } | null };
       const result = readHistoryPage(payload);
       if (!historyPageGate.current.isCurrent(request, accessToken)) return;
-      setSavedSessions(result.items as SavedSession[]); setHistoryCursor(result.nextCursor); setHistoryHasMore(result.hasMore);
+      setSavedSessions(result.items as SavedSession[]); setHistoryCursor(result.nextCursor); setHistoryHasMore(result.hasMore); setHistoryOwnerToken(accessToken);
     } catch (error) {
-      if (!controller.signal.aborted && historyPageGate.current.isCurrent(request, accessToken)) setHistoryPageError(error instanceof Error ? error.message : "Could not load interview history.");
+      if (!controller.signal.aborted && historyPageGate.current.isCurrent(request, accessToken)) { setHistoryPageError(error instanceof Error ? error.message : "Could not load interview history."); setHistoryPageErrorToken(accessToken); }
     } finally {
       if (historyPageGate.current.isCurrent(request, accessToken)) setHistoryPageBusy(false);
     }
@@ -309,22 +328,23 @@ export default function Home() {
     historyPageAbort.current?.abort();
     const controller = new AbortController();
     historyPageAbort.current = controller;
+    setHistoryPageLoadingToken(accessToken); setHistoryPageErrorToken(accessToken);
     setHistoryPageBusy(true); setHistoryPageError("");
     try {
       const payload = await requestAuthenticatedJson(fetch, historyPageUrl(API_BASE, historyCursor), { headers: { Authorization: `Bearer ${accessToken}` }, signal: controller.signal }, sessionRejectedFor(accessToken), 12_000) as { items: SavedSession[]; hasMore: boolean; nextCursor: { id: string; createdAt: string } | null };
       const result = readHistoryPage(payload);
       if (!historyPageGate.current.isCurrent(request, accessToken)) return;
-      setSavedSessions((current) => mergeHistorySessions(current, result.items) as SavedSession[]);
+      setSavedSessions((current) => mergeHistorySessions(current, result.items) as SavedSession[]); setHistoryOwnerToken(accessToken);
       setHistoryCursor(result.nextCursor); setHistoryHasMore(result.hasMore);
     } catch (error) {
-      if (!controller.signal.aborted && historyPageGate.current.isCurrent(request, accessToken)) setHistoryPageError(error instanceof Error ? error.message : "Could not load more history.");
+      if (!controller.signal.aborted && historyPageGate.current.isCurrent(request, accessToken)) { setHistoryPageError(error instanceof Error ? error.message : "Could not load more history."); setHistoryPageErrorToken(accessToken); }
     } finally {
       if (historyPageGate.current.isCurrent(request, accessToken)) setHistoryPageBusy(false);
     }
   }
-  async function authenticate(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setAuthBusy(true); setNotice(""); try { const response = await fetch(`${API_BASE}/api/auth/${authMode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: authEmail, password: authPassword }) }); const payload = await readApiJson<{accessToken:string;user:{email:string;role?:string}}>(response, "Could not authenticate"); window.localStorage.setItem("interviewos-token", payload.accessToken); setToken(payload.accessToken); setAuthEmail(payload.user.email); setAuthRole(String(payload.user.role ?? "").toUpperCase()); const [aiStatus, profileResponse] = await Promise.all([fetch(`${API_BASE}/api/ai/status`, { headers: { Authorization: `Bearer ${payload.accessToken}` } }), fetch(`${API_BASE}/api/auth/me`, { headers: { Authorization: `Bearer ${payload.accessToken}` } })]); await loadInitialHistory(payload.accessToken); if (profileResponse.ok) { const profile = await profileResponse.json(); let language = defaultLanguageForUser(profile.id); try { language = await loadAccountDefaultLanguage(payload.accessToken, profile.id, undefined, sessionRejectedFor(payload.accessToken)); } catch (error) { if (error instanceof Error && error.message === SESSION_REJECTED_MESSAGE) return; setNotice(error instanceof Error ? `Signed in, but the saved interview language could not be loaded: ${error.message}` : "Signed in, but the saved interview language could not be loaded."); } if (window.localStorage.getItem("interviewos-token") === payload.accessToken) { setDefaultInterviewLanguage(language); setInterviewLanguage(language); } } if (aiStatus.ok && window.localStorage.getItem("interviewos-token") === payload.accessToken) setAiConfigured(Boolean((await aiStatus.json()).configured)); } catch (error) { setNotice(error instanceof Error ? error.message : "Could not authenticate"); } finally { setAuthBusy(false); } }
+  async function authenticate(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setAuthBusy(true); setNotice(""); try { const response = await fetch(`${API_BASE}/api/auth/${authMode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: authEmail, password: authPassword }) }); const payload = await readApiJson<{accessToken:string;user:{email:string;role?:string}}>(response, "Could not authenticate"); window.localStorage.setItem("interviewos-token", payload.accessToken); setToken(payload.accessToken); setAuthEmail(payload.user.email); setAuthRole(String(payload.user.role ?? "").toUpperCase()); const [aiStatus, profileResponse] = await Promise.all([fetch(`${API_BASE}/api/ai/status`, { headers: { Authorization: `Bearer ${payload.accessToken}`, Accept: "application/json" }, credentials: "omit", cache: "no-store" }), fetch(`${API_BASE}/api/auth/me`, { headers: { Authorization: `Bearer ${payload.accessToken}` } })]); await loadInitialHistory(payload.accessToken); if (profileResponse.ok) { const profile = await profileResponse.json(); let language = defaultLanguageForUser(profile.id); try { language = await loadAccountDefaultLanguage(payload.accessToken, profile.id, undefined, sessionRejectedFor(payload.accessToken)); } catch (error) { if (error instanceof Error && error.message === SESSION_REJECTED_MESSAGE) return; setNotice(error instanceof Error ? `Signed in, but the saved interview language could not be loaded: ${error.message}` : "Signed in, but the saved interview language could not be loaded."); } if (window.localStorage.getItem("interviewos-token") === payload.accessToken) { setDefaultInterviewLanguage(language); setInterviewLanguage(language); } } if (window.localStorage.getItem("interviewos-token") === payload.accessToken) { if (aiStatus.ok) { const status = await aiStatus.json(); const configured = readAuthenticatedAiConfigured(payload.accessToken, window.localStorage.getItem("interviewos-token") ?? "", status); if (configured !== null) setAiProviderStatus({ ownerToken: payload.accessToken, configured }); } else setAiProviderStatus({ ownerToken: payload.accessToken, configured: false }); } } catch (error) { setNotice(error instanceof Error ? error.message : "Could not authenticate"); } finally { setAuthBusy(false); } }
   async function updateContextConsent(accepted: boolean) { if (!token || !contextConsentReady || contextConsentBusy) return; setContextConsentBusy(true); setNotice(""); if (!accepted) setIncludeCareerContext(false); try { const response = await fetch(`${API_BASE}/api/privacy/context-consent`, { method: accepted ? "POST" : "DELETE", headers: accepted ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` } : { Authorization: `Bearer ${token}` }, ...(accepted ? { body: JSON.stringify({ consentVersion: "resume-jd-context-v1" }) } : {}) }); const consent = await readApiJson<{granted:boolean}>(response, "Could not save your consent choice"); setIncludeCareerContext(Boolean(consent.granted)); setNotice(accepted ? "Consent recorded. Your resume and job description can be shared with your active AI provider for the selected analysis or interview." : "Consent revoked. Resume and job description context will no longer be sent to AI."); } catch (error) { if (accepted) setIncludeCareerContext(false); setNotice(error instanceof Error ? error.message : "Could not save your consent choice."); } finally { setContextConsentBusy(false); } }
-  const logout = useCallback(() => { insightAnalysisGate.current.invalidate(); insightAnalysisAbort.current?.abort(); insightAnalysisAbort.current = null; setInsight(""); setInsightEvaluation(null); setInsightError(""); setInsightConfirmOpen(false); setInsightResultSessionId(""); setInsightLoading(false); historyRequestGate.current.invalidate(); historyRequestAbort.current?.abort(); historyRequestAbort.current = null; setSelectedHistory(null); setHistoryTurns([]); setHistoryLoading(false); setHistoryError(""); historyPageGate.current.invalidate(); historyPageAbort.current?.abort(); historyPageAbort.current = null; setHistoryCursor(null); setHistoryHasMore(false); setHistoryPageBusy(false); setHistoryPageError(""); window.localStorage.removeItem("interviewos-token"); setToken(""); setAuthRole(""); setDefaultInterviewLanguage("English"); setInterviewLanguage("English"); setSavedSessions([]); setStarted(false); setNotice(""); setAiReply(""); setResumeText(""); setResumeDraftText(""); setJobDescription(""); setIncludeCareerContext(false); setContextConsentReady(false); }, []);
+  const logout = useCallback(() => { insightAnalysisGate.current.invalidate(); insightAnalysisAbort.current?.abort(); insightAnalysisAbort.current = null; setInsight(""); setInsightEvaluation(null); setInsightError(""); setInsightConfirmOpen(false); setInsightResultSessionId(""); setInsightLoading(false); historyRequestGate.current.invalidate(); historyRequestAbort.current?.abort(); historyRequestAbort.current = null; setSelectedHistory(null); setHistoryTurns([]); setHistoryLoading(false); setHistoryError(""); historyPageGate.current.invalidate(); historyPageAbort.current?.abort(); historyPageAbort.current = null; setHistoryCursor(null); setHistoryHasMore(false); setHistoryPageBusy(false); setHistoryPageError(""); setHistoryOwnerToken(""); setHistorySelectedToken(""); setHistoryTurnsToken(""); setAiProviderStatus({ ownerToken: "", configured: false }); window.localStorage.removeItem("interviewos-token"); setToken(""); setAuthRole(""); setDefaultInterviewLanguage("English"); setInterviewLanguage("English"); setSavedSessions([]); setStarted(false); setNotice(""); setAiReply(""); setResumeText(""); setResumeDraftText(""); setJobDescription(""); setIncludeCareerContext(false); setContextConsentReady(false); }, []);
   const handleSessionRejected = useCallback((message: string) => { logout(); setNotice(message || SESSION_REJECTED_MESSAGE); }, [logout]);
   sessionRejectedHandlerRef.current = handleSessionRejected;
   const sessionRejectedFor = (requestToken: string) => () => {
@@ -337,9 +357,10 @@ export default function Home() {
     setVoiceState("thinking");
     try {
       const requestToken = token;
-      const firstQuestion = await requestAuthenticatedJson(fetch, `${API_BASE}/api/interview/start`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ sessionId: id, mode: selected, ...config, language, ...(includeCareerContext ? { resumeContext: resumeText, jobDescription } : {}) }), ...(signal ? { signal } : {}) }, sessionRejectedFor(requestToken), 75_000) as { response: string };
+      const firstQuestionPayload = await requestAuthenticatedJson(fetch, `${API_BASE}/api/interview/start`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ sessionId: id, mode: selected, ...config, language, ...(includeCareerContext ? { resumeContext: resumeText, jobDescription } : {}) }), ...(signal ? { signal } : {}) }, sessionRejectedFor(requestToken), 75_000);
       if (signal?.aborted) return;
-      setNotice(firstQuestion.response); setAiReply(firstQuestion.response);
+      const firstQuestion = requireInterviewRoomResponse(firstQuestionPayload, "opening");
+      setNotice(firstQuestion); setAiReply(firstQuestion);
     } finally {
       if (!signal?.aborted) setVoiceState("idle");
     }
@@ -440,9 +461,10 @@ export default function Home() {
     setSending(true); setNotice("");
     try {
       await requestAuthenticatedJson(fetch, `${API_BASE}/api/sessions/${submittedSessionId}/turns`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ speaker: "candidate", content: candidateAnswer }) }, onRejected, 12_000);
-      const payload = await requestAuthenticatedJson(fetch, `${API_BASE}/api/interview/turn`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ mode, role: interviewRole, experience: interviewExperience, difficulty: interviewDifficulty, language: interviewLanguage, answer: candidateAnswer, sessionId: submittedSessionId, ...(includeCareerContext ? { resumeContext: resumeText, jobDescription } : {}) }) }, onRejected, 75_000) as { response: string };
-      await requestAuthenticatedJson(fetch, `${API_BASE}/api/sessions/${submittedSessionId}/turns`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ speaker: "interviewer", content: payload.response }) }, onRejected, 12_000);
-      setNotice(payload.response); setAiReply(payload.response); setRound((value) => value + 1); setAnswer(""); return payload.response;
+      const payload = await requestAuthenticatedJson(fetch, `${API_BASE}/api/interview/turn`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ mode, role: interviewRole, experience: interviewExperience, difficulty: interviewDifficulty, language: interviewLanguage, answer: candidateAnswer, sessionId: submittedSessionId, ...(includeCareerContext ? { resumeContext: resumeText, jobDescription } : {}) }) }, onRejected, 75_000);
+      const followUp = requireInterviewRoomResponse(payload, "follow-up");
+      await requestAuthenticatedJson(fetch, `${API_BASE}/api/sessions/${submittedSessionId}/turns`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ speaker: "interviewer", content: followUp }) }, onRejected, 12_000);
+      setNotice(followUp); setAiReply(followUp); setRound((value) => value + 1); setAnswer(""); return followUp;
     } catch (error) { setNotice(error instanceof Error ? error.message : "Interview service unavailable"); throw error; }
     finally { setSending(false); }
   }
@@ -459,25 +481,29 @@ export default function Home() {
     finally { setSending(false); }
   }
   async function openHistory(session: SavedSession) {
-    const request = historyRequestGate.current.begin();
+    const request = historyRequestGate.current.begin(token);
     historyRequestAbort.current?.abort();
     const controller = new AbortController();
     historyRequestAbort.current = controller;
     setSelectedHistory(session);
+    setHistorySelectedToken(token);
     setHistoryTurns([]);
+    setHistoryTurnsToken(token);
     setHistoryError("");
+    setHistoryTranscriptLoadingToken(token); setHistoryTranscriptErrorToken(token);
     setHistoryLoading(true);
     try {
       const payload = await requestAuthenticatedJson(fetch, `${API_BASE}/api/sessions/${session.id}/turns`, { headers: authHeaders(), signal: controller.signal }, sessionRejectedFor(token), 12_000);
       const turns = readHistoryTranscript(payload) as SessionTurn[];
-      if (historyRequestGate.current.isCurrent(request)) setHistoryTurns(turns);
+      if (historyRequestGate.current.isCurrent(request, token)) { setHistoryTurns(turns); setHistoryTurnsToken(token); }
     } catch (error) {
-      if (historyRequestGate.current.isCurrent(request)) {
+      if (historyRequestGate.current.isCurrent(request, token)) {
         const message = error instanceof Error ? error.message : "Could not load this transcript.";
         setHistoryError(message === "Request failed (404)" ? "This interview transcript is unavailable or no longer belongs to your account." : message);
+        setHistoryTranscriptErrorToken(token);
       }
     } finally {
-      if (historyRequestGate.current.isCurrent(request)) setHistoryLoading(false);
+      if (historyRequestGate.current.isCurrent(request, token)) setHistoryLoading(false);
       if (historyRequestAbort.current === controller) historyRequestAbort.current = null;
     }
   }
@@ -486,6 +512,7 @@ export default function Home() {
     insightAnalysisAbort.current?.abort();
     insightAnalysisAbort.current = null;
     setInsightLoading(false);
+    setInsightLoadingToken(""); setInsightErrorToken(token); setInsightResultToken(""); setInsightConfirmToken("");
     setInsightSessionId(sessionId);
     setInsight("");
     setInsightEvaluation(null);
@@ -495,33 +522,34 @@ export default function Home() {
     setNotice("");
   }
   async function analyzeInsight() {
-    if (!token || !selectedInsightSessionId || !insightHasTranscript) { setInsightError("Choose a completed interview with a saved transcript before requesting an analysis."); return; }
-    const request = insightAnalysisGate.current.begin();
+    if (!token || !selectedInsightSessionId || !insightHasTranscript) { setInsightError("Choose a completed interview with a saved transcript before requesting an analysis."); setInsightErrorToken(token); return; }
+    const request = insightAnalysisGate.current.begin(token);
     insightAnalysisAbort.current?.abort();
     const controller = new AbortController();
     insightAnalysisAbort.current = controller;
-    setInsightLoading(true); setInsightError(""); setInsight(""); setInsightEvaluation(null); setNotice("");
+    setInsightLoading(true); setInsightLoadingToken(token); setInsightError(""); setInsightErrorToken(token); setInsight(""); setInsightEvaluation(null); setInsightResultToken(""); setNotice("");
     try {
       const payload = await requestAuthenticatedJson(fetch, `${API_BASE}/api/insights/analyze`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ sessionId: selectedInsightSessionId }), signal: controller.signal }, sessionRejectedFor(token), INSIGHT_ANALYSIS_TIMEOUT_MS) as { analysis: string };
       const evaluation = readInterviewEvaluation(payload);
-      if (insightAnalysisGate.current.isCurrent(request)) {
+      if (insightAnalysisGate.current.isCurrent(request, token)) {
         setInsight(evaluation.analysis);
         setInsightEvaluation(evaluation);
         setInsightResultSessionId(selectedInsightSessionId);
+        setInsightResultToken(token);
         setSavedSessions((current) => current.map((session) => session.id === selectedInsightSessionId
           ? { ...session, evaluation_score: evaluation.overallScore }
           : session));
       }
-    } catch (error) { if (insightAnalysisGate.current.isCurrent(request)) setInsightError(error instanceof Error ? error.message : "Interview insights are unavailable. Retry the analysis."); }
-    finally { if (insightAnalysisGate.current.isCurrent(request)) setInsightLoading(false); if (insightAnalysisAbort.current === controller) insightAnalysisAbort.current = null; }
+    } catch (error) { if (insightAnalysisGate.current.isCurrent(request, token)) { setInsightError(error instanceof Error ? error.message : "Interview insights are unavailable. Retry the analysis."); setInsightErrorToken(token); } }
+    finally { if (insightAnalysisGate.current.isCurrent(request, token)) setInsightLoading(false); if (insightAnalysisAbort.current === controller) insightAnalysisAbort.current = null; }
   }
   function requestInsightAnalysis() {
-    if (!token) { setInsightError("Sign in to request an analysis."); return; }
-    if (!selectedInsightSessionId || !insightHasTranscript || insightLoading) return;
+    if (!token) { setInsightError("Sign in to request an analysis."); setInsightErrorToken(""); return; }
+    if (!selectedInsightSessionId || !insightHasTranscript || accountInsight.loading) return;
     if (savedSessions.some((session) => session.id === selectedInsightSessionId && Number.isSafeInteger(session.evaluation_score))) { void analyzeInsight(); return; }
-    setInsightError(""); setInsightConfirmOpen(true);
+    setInsightError(""); setInsightErrorToken(token); setInsightConfirmOpen(true); setInsightConfirmToken(token);
   }
-  function confirmInsightAnalysis() { setInsightConfirmOpen(false); void analyzeInsight(); }
+  function confirmInsightAnalysis() { setInsightConfirmOpen(false); if (!token || insightConfirmToken !== token) return; void analyzeInsight(); }
   function closeQuickSearch() {
     setQuickSearchOpen(false);
     restoreWorkspaceTriggerFocus(quickSearchTriggerRef.current);
@@ -554,9 +582,9 @@ export default function Home() {
       {page==="Interviews"&&<><div className="page-title"><div className="eyebrow">PRACTICE MARKETPLACE</div><h1>Find your next challenge.</h1><p>Choose from 30 focused interview formats.</p></div><div className="mode-search"><Search size={17}/><input placeholder="Search interview modes" value={search} onChange={e=>setSearch(e.target.value)}/><span>{visibleModes.length} modes</span></div><div className="mode-grid">{visibleModes.map((m,i)=><button key={m} className="mode-card" onClick={()=>openInterviewSetup(m)}><span className={`mode-number n${i%4}`}>{String(i+1).padStart(2,"0")}</span><b>{m}</b><span>Practice with AI interviewer <ArrowRight size={14}/></span></button>)}</div></>}
       {page==="Notifications"&&<NotificationStudio key={token} token={token}/> }
       {page==="Analytics"&&<><div className="page-title"><div className="eyebrow">YOUR PRACTICE · REAL SAVED ACTIVITY</div><h1>Practice analytics</h1><p>Counts and duration are calculated from the interview sessions in your signed-in account.</p></div><AnalyticsStudio sessions={savedSessions}/></>}
-      {page==="History"&&<div className="history-layout"><section className="history-list"><div className="page-title"><div className="eyebrow">YOUR PRACTICE</div><h1>Interview history</h1><p>{savedSessions.length} session record{savedSessions.length===1?"":"s"} loaded{historyHasMore?" · older sessions are available below":" · end of saved history"}.</p></div><div className={historyStyles.filters}><label className="mode-search"><Search size={15}/><input aria-label="Filter history by mode or role" type="search" placeholder="Filter by mode or role" value={historyQuery} onChange={(event)=>setHistoryQuery(event.target.value)}/><span>{visibleHistorySessions.length} shown</span></label><label className={historyStyles.statusFilter}>Status<select aria-label="Filter history by status" value={historyStatusFilter} onChange={(event)=>setHistoryStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="COMPLETED">Completed</option><option value="IN_PROGRESS">In progress</option><option value="ABANDONED">Abandoned</option></select></label></div>{visibleHistorySessions.length ? visibleHistorySessions.map(session=><button key={session.id} className={`history-card ${selectedHistory?.id===session.id?"selected":""}`} aria-current={selectedHistory?.id===session.id?"true":undefined} onClick={()=>{setPage("History");void openHistory(session)}} disabled={historyLoading&&selectedHistory?.id===session.id}><span className="history-mode">{session.mode}</span><strong>{session.role}</strong><span>{session.status.replaceAll("_"," ")} · {new Date(session.created_at).toLocaleString()}</span><span className="history-open">{historyLoading&&selectedHistory?.id===session.id?"Loading transcript…":"Open transcript"} <ArrowRight size={14}/></span></button>) : <div className="history-empty" role="status">{savedSessions.length ? "No saved sessions match these filters." : "No saved practice yet. Start a session and your saved answers will appear here."}</div>}{historyPageError&&<div className="history-empty" role="alert"><p>{historyPageError}</p><button type="button" className="button-secondary" onClick={()=>historyCursor?void loadMoreHistory():token&&void loadInitialHistory(token)}>Retry history</button></div>}{historyHasMore&&<button type="button" className="button-secondary" onClick={()=>void loadMoreHistory()} disabled={historyPageBusy} aria-busy={historyPageBusy}>{historyPageBusy?"Loading older sessions…":"Load more sessions"}</button>}{historyPageBusy&&!savedSessions.length&&<p className="history-empty" role="status">Loading interview history…</p>}</section><section className="transcript-panel" aria-live="polite"><div className="transcript-heading"><span className="eyebrow">SESSION TRANSCRIPT</span><h2>{selectedHistory ? selectedHistory.mode : "Choose a saved interview"}</h2><p>{selectedHistory ? selectedHistory.role : "Select a session to review the saved conversation."}</p></div>{transcriptStatus==="loading"&&<p className="history-empty" role="status">Loading transcript…</p>}{transcriptStatus==="error"&&<div className="history-empty" role="alert"><p>{historyError}</p><button type="button" className="button-secondary" onClick={()=>selectedHistory&&void openHistory(selectedHistory)}>Retry transcript</button></div>}{transcriptStatus==="empty"&&<p className="history-empty" role="status">No transcript turns were saved for this interview.</p>}{transcriptStatus==="unselected"&&<p className="history-empty" role="status">Choose a saved interview to load its transcript.</p>}{transcriptStatus==="ready"&&<div className="transcript-list">{historyTurns.map(turn=><article key={turn.id} className={`transcript-bubble ${turn.speaker}`}><strong>{turn.speaker==="candidate"?"You":"Interviewer"}</strong><p>{turn.content}</p><time>{new Date(turn.created_at).toLocaleString()}</time></article>)}</div>}</section></div>}
+      {page==="History"&&<div className="history-layout"><section className="history-list"><div className="page-title"><div className="eyebrow">YOUR PRACTICE</div><h1>Interview history</h1><p>{accountHistory.sessions.length} session record{accountHistory.sessions.length===1?"":"s"} loaded{accountHistory.hasMore?" · older sessions are available below":" · end of saved history"}.</p></div><div className={historyStyles.filters}><label className="mode-search"><Search size={15}/><input aria-label="Filter history by mode or role" type="search" placeholder="Filter by mode or role" value={historyQuery} onChange={(event)=>setHistoryQuery(event.target.value)}/><span>{visibleHistorySessions.length} shown</span></label><label className={historyStyles.statusFilter}>Status<select aria-label="Filter history by status" value={historyStatusFilter} onChange={(event)=>setHistoryStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="COMPLETED">Completed</option><option value="IN_PROGRESS">In progress</option><option value="ABANDONED">Abandoned</option></select></label></div>{visibleHistorySessions.length ? visibleHistorySessions.map(session=><button key={session.id} className={`history-card ${accountHistory.selected?.id===session.id?"selected":""}`} aria-current={accountHistory.selected?.id===session.id?"true":undefined} onClick={()=>{setPage("History");void openHistory(session)}} disabled={accountHistory.transcriptLoading&&accountHistory.selected?.id===session.id}><span className="history-mode">{session.mode}</span><strong>{session.role}</strong><span>{session.status.replaceAll("_"," ")} · {new Date(session.created_at).toLocaleString()}</span><span className="history-open">{accountHistory.transcriptLoading&&accountHistory.selected?.id===session.id?"Loading transcript…":"Open transcript"} <ArrowRight size={14}/></span></button>) : <div className="history-empty" role="status">{accountHistory.sessions.length ? "No saved sessions match these filters." : "No saved practice yet. Start a session and your saved answers will appear here."}</div>}{accountHistory.pageError&&<div className="history-empty" role="alert"><p>{accountHistory.pageError}</p><button type="button" className="button-secondary" onClick={()=>accountHistory.cursor?void loadMoreHistory():token&&void loadInitialHistory(token)}>Retry history</button></div>}{accountHistory.hasMore&&<button type="button" className="button-secondary" onClick={()=>void loadMoreHistory()} disabled={accountHistory.pageLoading} aria-busy={accountHistory.pageLoading}>{accountHistory.pageLoading?"Loading older sessions…":"Load more sessions"}</button>}{accountHistory.pageLoading&&!accountHistory.sessions.length&&<p className="history-empty" role="status">Loading interview history…</p>}</section><section className="transcript-panel" aria-live="polite"><div className="transcript-heading"><span className="eyebrow">SESSION TRANSCRIPT</span><h2>{accountHistory.selected ? accountHistory.selected.mode : "Choose a saved interview"}</h2><p>{accountHistory.selected ? accountHistory.selected.role : "Select a session to review the saved conversation."}</p></div>{transcriptStatus==="loading"&&<p className="history-empty" role="status">Loading transcript…</p>}{transcriptStatus==="error"&&<div className="history-empty" role="alert"><p>{accountHistory.transcriptError}</p><button type="button" className="button-secondary" onClick={()=>accountHistory.selected&&void openHistory(accountHistory.selected)}>Retry transcript</button></div>}{transcriptStatus==="empty"&&<p className="history-empty" role="status">No transcript turns were saved for this interview.</p>}{transcriptStatus==="unselected"&&<p className="history-empty" role="status">Choose a saved interview to load its transcript.</p>}{transcriptStatus==="ready"&&<div className="transcript-list">{accountHistory.turns.map(turn=><article key={turn.id} className={`transcript-bubble ${turn.speaker}`}><strong>{turn.speaker==="candidate"?"You":"Interviewer"}</strong><p>{turn.content}</p><time>{new Date(turn.created_at).toLocaleString()}</time></article>)}</div>}</section></div>}
       {page==="Resume Studio"&&<ResumeStudio token={token} resumeText={resumeText} onResumeTextChange={setResumeText} draftText={resumeDraftText} onDraftTextChange={setResumeDraftText} jobDescription={jobDescription} onJobDescriptionChange={setJobDescription} includeCareerContext={includeCareerContext} contextConsentReady={contextConsentReady} contextConsentBusy={contextConsentBusy} onConsentChange={updateContextConsent} notice={notice} setNotice={setNotice} onSessionRejected={handleSessionRejected}/>}
-      {page==="AI Providers & API Keys"&&<AiProviderSettings token={token} onConfigured={setAiConfigured} onSessionRejected={handleSessionRejected}/>}
+      {page==="AI Providers & API Keys"&&<AiProviderSettings token={token} onConfigured={(configured) => setAiProviderStatus({ ownerToken: token, configured })} onSessionRejected={handleSessionRejected}/>}
       {page==="AI Skills"&&<SkillStudio token={token}/>}{page==="Knowledge Coach"&&<KnowledgeStudio token={token}/>}
       {page==="Coding Studio"&&<CodingStudio token={token}/>}{page==="SQL Playground"&&<SqlPlayground token={token} onSessionRejected={setNotice}/>}
       {page==="Account Settings"&&<AccountSettingsStudio token={token} onDefaultLanguageChange={(language)=>{setDefaultInterviewLanguage(language);if(!started)setInterviewLanguage(language)}} onSessionRejected={handleSessionRejected}/>}
@@ -571,28 +599,28 @@ export default function Home() {
           <option value="" disabled>Select an eligible interview</option>
           {savedSessions.filter((session) => insightEligibility.eligibleIds.includes(session.id)).map((session) => <option key={session.id} value={session.id}>{session.mode} · {session.role} · {new Date(session.created_at).toLocaleDateString()}{Number.isSafeInteger(session.evaluation_score) ? ` · score ${session.evaluation_score}/100` : ""}</option>)}
         </select></label>
-        <button className="button-primary" onClick={requestInsightAnalysis} disabled={insightLoading || insightTranscriptLoading || !insightHasTranscript}>
-          {insightLoading ? "Reviewing transcript…" : insightError ? "Retry analysis" : selectedInsightHasSavedEvaluation ? "Open saved evaluation" : "Analyze selected interview"}<ArrowRight size={15}/>
+        <button className="button-primary" onClick={requestInsightAnalysis} disabled={accountInsight.loading || insightTranscriptLoading || !insightHasTranscript}>
+          {accountInsight.loading ? "Reviewing transcript…" : accountInsight.error ? "Retry analysis" : selectedInsightHasSavedEvaluation ? "Open saved evaluation" : "Analyze selected interview"}<ArrowRight size={15}/>
         </button>
-        {insightLoading && <p className="inline-notice" role="status">Evaluation is loading. It will stop if you change account or interview.</p>}
-        {insightError && <p className="inline-notice" role="alert">{insightError}</p>}
+        {accountInsight.loading && <p className="inline-notice" role="status">Evaluation is loading. It will stop if you change account or interview.</p>}
+        {accountInsight.error && <p className="inline-notice" role="alert">{accountInsight.error}</p>}
         {insightTranscriptLoading && <p className="inline-notice" role="status">Checking completed interview transcripts…</p>}
         {insightEligibility.checked && insightEligibility.completedCount === 0 && <p className="inline-notice">Complete an interview to create a saved transcript. Only completed interviews with candidate answers can be evaluated.</p>}
         {insightEligibility.checked && insightEligibility.completedCount > 0 && !insightEligibility.eligibleIds.length && !insightEligibility.failedCount && <p className="inline-notice">No completed interview has a saved transcript yet. Finish an interview with at least one answer, then recheck.</p>}
         {insightEligibility.checked && insightEligibility.failedCount > 0 && <p className="inline-notice" role="alert">Could not verify {insightEligibility.failedCount} completed interview transcript{insightEligibility.failedCount === 1 ? "" : "s"}. Try again to refresh eligibility.<button className="button-secondary" type="button" onClick={() => setInsightEligibilityRetry((count) => count + 1)}>Recheck transcripts</button></p>}
         {notice && <p className="inline-notice" role="status">{notice}</p>}
-        {insight && insightResultSessionId === selectedInsightSessionId && <section className="resume-result">
+        {accountInsight.result && <section className="resume-result">
           <span className="eyebrow">YOUR PRACTICE REPORT</span>
-          {insightEvaluation && <div className="insight-score-card" aria-label={`Provider-assessed practice score ${insightEvaluation.overallScore} out of 100`}><strong>{insightEvaluation.overallScore}<small>/100</small></strong><span>{insightEvaluation.cached ? "Saved provider-assessed score · reused without another AI request" : "Provider-assessed practice score · not a hiring decision"}</span></div>}
-          {insightEvaluation?.dimensions.map((dimension) => <article className="insight-dimension" key={dimension.name}><strong>{dimension.name.replaceAll("_", " ")} · {dimension.score}/5</strong><blockquote>“{dimension.evidence}”</blockquote><p>{dimension.feedback}</p></article>)}
-          <pre>{insight}</pre><small>Scores are coaching estimates tied to exact saved answer excerpts. They are not a hiring decision.</small>
+          {accountInsight.evaluation && <div className="insight-score-card" aria-label={`Provider-assessed practice score ${accountInsight.evaluation.overallScore} out of 100`}><strong>{accountInsight.evaluation.overallScore}<small>/100</small></strong><span>{accountInsight.evaluation.cached ? "Saved provider-assessed score · reused without another AI request" : "Provider-assessed practice score · not a hiring decision"}</span></div>}
+          {accountInsight.evaluation?.dimensions.map((dimension: { name: string; score: number; evidence: string; feedback: string }) => <article className="insight-dimension" key={dimension.name}><strong>{dimension.name.replaceAll("_", " ")} · {dimension.score}/5</strong><blockquote>“{dimension.evidence}”</blockquote><p>{dimension.feedback}</p></article>)}
+          <pre>{accountInsight.result}</pre><small>Scores are coaching estimates tied to exact saved answer excerpts. They are not a hiring decision.</small>
         </section>}
-        {insightConfirmOpen && <div className="modal-overlay" role="presentation"><section className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="insight-confirm-title" aria-describedby="insight-confirm-description">
+        {accountInsight.confirmOpen && <div className="modal-overlay" role="presentation"><section className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="insight-confirm-title" aria-describedby="insight-confirm-description">
           <h2 id="insight-confirm-title">Confirm AI transcript evaluation</h2><p id="insight-confirm-description">This first evaluation sends the selected transcript to your active AI provider. Provider usage may be metered and could incur charges under your provider agreement. A validated report is saved to your account so reopening it does not send another request. No request will be sent until you choose Continue.</p>
           <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setInsightConfirmOpen(false)}>Cancel</button><button type="button" className="button-primary" onClick={confirmInsightAnalysis} disabled={!token || !insightHasTranscript}>Continue to evaluation</button></div>
         </section></div>}
       </div>}
-      {page==="Learning Path"&&<div className="empty-feature"><div className="empty-icon"><Target size={22}/></div><div className="eyebrow">PRACTICE PLAN · BASED ON YOUR HISTORY</div><h1>Small steps. Real momentum.</h1><p>Set an account-specific weekly goal and choose less-practiced modes based on your saved sessions.</p><LearningPathStudio token={token} modes={apiModes.length?apiModes:modes} sessions={savedSessions} onStartPractice={(selectedMode)=>{openInterviewSetup(selectedMode)}}/></div>}
+      {page==="Learning Path"&&<div className="empty-feature"><div className="empty-icon"><Target size={22}/></div><div className="eyebrow">PRACTICE PLAN · BASED ON YOUR HISTORY</div><h1>Small steps. Real momentum.</h1><p>Set an account-specific weekly goal and choose less-practiced modes based on your saved sessions.</p><LearningPathStudio token={token} ownerToken={historyOwnerToken} modes={apiModes.length?apiModes:modes} sessions={savedSessions} onStartPractice={(selectedMode)=>{openInterviewSetup(selectedMode)}}/></div>}
       </m.section>}</AnimatePresence>
       <footer className="footer"><span>© 2026 InterviewOS AI</span><span><span className="footer-dot"/> {apiHealth === "connected" ? (aiConfigured ? "Backend connected · provider active, inference unverified" : "Backend connected · no active AI provider selected") : "Backend unavailable"}</span><span>Made for your next chapter <Sparkles size={12}/></span></footer>
     </main>

@@ -41,6 +41,15 @@ test("analytics ignores malformed history and never invents scores or durations"
   assert.equal("averageScore" in summary, true);
 });
 
+test("practice chart labels normalize surrounding whitespace and do not split one mode", () => {
+  const summary = summarizeSavedSessions([
+    { mode: " Java ", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z" },
+    { mode: "Java", status: "IN_PROGRESS", created_at: "2026-12-18T09:00:00.000Z" },
+  ], NOW);
+  assert.equal(summary.modesPracticed, 1);
+  assert.deepEqual(summary.modeBreakdown, [{ mode: "Java", count: 2 }]);
+});
+
 test("analytics excludes future-dated sessions from totals as well as recent activity", () => {
   const summary = summarizeSavedSessions([
     { mode: "DSA", status: "COMPLETED", created_at: "2026-12-18T09:00:00.000Z", duration_seconds: 60 },
@@ -66,6 +75,9 @@ test("duration analytics includes only bounded completed sessions with server du
 test("tracked practice time distinguishes missing durations from recorded zero minutes", () => {
   assert.equal(formatTrackedPracticeDuration(0, 0), "Not tracked");
   assert.equal(formatTrackedPracticeDuration(0, 1), "0 min");
+  assert.equal(formatTrackedPracticeDuration(1, 1), "<1 min");
+  assert.equal(formatTrackedPracticeDuration(59, 1), "<1 min");
+  assert.equal(formatTrackedPracticeDuration(60, 1), "1 min");
   assert.equal(formatTrackedPracticeDuration(3_661, 2), "1h 1m");
   assert.equal(formatTrackedPracticeDuration(-1, 2), "Not tracked");
 });
@@ -79,6 +91,20 @@ test("score analytics averages only bounded scores from completed evaluated sess
   ], NOW);
   assert.equal(summary.averageScore, 86);
   assert.equal(summary.evaluatedSessions, 2);
+});
+
+test("duplicate saved session IDs count once and prefer the latest persisted evaluation", () => {
+  const summary = summarizeSavedSessions([
+    { id: "session-1", mode: "Java", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", duration_seconds: 120 },
+    { id: "session-2", mode: "HLD", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", evaluation_score: 80 },
+    { id: "session-1", mode: "Java", status: "COMPLETED", created_at: "2026-12-17T10:00:00.000Z", duration_seconds: 120, evaluation_score: 92 },
+  ], NOW);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.completed, 2);
+  assert.equal(summary.totalPracticeSeconds, 120);
+  assert.equal(summary.averageScore, 86);
+  assert.equal(summary.evaluatedSessions, 2);
+  assert.deepEqual(summary.modeBreakdown, [{ mode: "HLD", count: 1 }, { mode: "Java", count: 1 }]);
 });
 
 test("analytics flags totals when the API history reaches its 100-session response cap", () => {

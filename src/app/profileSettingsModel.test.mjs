@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildProfilePreferenceUpdate, createProfileLoadGate, DEFAULT_INTERVIEW_LANGUAGE, mergeAccountInterviewPreference, parseAccountProfile, parseProfilePreferences, PROFILE_LOAD_TIMEOUT_MS, PROFILE_PREFERENCE_TIMEOUT_MS, profileLoadError, profileLoadTimeoutError, profilePreferenceStorageKey, readDefaultInterviewLanguage, saveDefaultInterviewLanguage } from "./profileSettingsModel.mjs";
+import { accountScopedPreference, buildProfilePreferenceUpdate, createProfileLoadGate, DEFAULT_INTERVIEW_LANGUAGE, mergeAccountInterviewPreference, parseAccountProfile, parseProfilePreferences, PROFILE_LOAD_TIMEOUT_MS, PROFILE_PREFERENCE_TIMEOUT_MS, profileLoadError, profileLoadTimeoutError, profilePreferenceStorageKey, readDefaultInterviewLanguage, saveDefaultInterviewLanguage } from "./profileSettingsModel.mjs";
 
 const componentSource = readFileSync(new URL("./AccountSettingsStudio.tsx", import.meta.url), "utf8");
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
@@ -46,6 +46,16 @@ test("account preferences accept only the server's canonical language allowlist"
   assert.throws(() => parseProfilePreferences({ defaultInterviewLanguage: "French" }), /invalid/);
   assert.throws(() => parseProfilePreferences({}), /invalid/);
   assert.throws(() => buildProfilePreferenceUpdate("en"), /supported interview language/);
+});
+
+test("profile preference values are hidden unless loaded for the active account token", () => {
+  assert.equal(accountScopedPreference({ token: "token-a", ownerToken: "token-a", language: "Hindi" }), "Hindi");
+  assert.equal(accountScopedPreference({ token: "token-b", ownerToken: "token-a", language: "Hindi" }), "English");
+  assert.equal(accountScopedPreference({ token: "token-b", ownerToken: "token-b", language: "French" }), "English");
+  assert.equal(accountScopedPreference({ token: "", ownerToken: "token-a", language: "Hindi" }), "English");
+  assert.match(componentSource, /accountScopedPreference\(\{ token, ownerToken: preferenceOwnerToken, language: defaultLanguage \}\)/);
+  assert.match(componentSource, /setPreferenceOwnerToken\(token\)/);
+  assert.match(componentSource, /value=\{visibleLanguage\}/);
 });
 
 test("saved account language wins while an unsaved account retains its previous device preference", () => {
@@ -105,6 +115,9 @@ test("language interaction only saves supported account-local preferences and ha
   assert.match(componentSource, /Loading the saved account preference/);
   assert.match(componentSource, /Saving language preference/);
   assert.match(componentSource, /Retry saved preference/);
+  assert.match(componentSource, /setRetryLanguage\(language\)/);
+  assert.match(componentSource, /onClick=\{\(\) => void updateLanguage\(retryLanguage\)\}/);
+  assert.match(componentSource, /Retry saving language/);
   assert.match(componentSource, /role="status"/);
   assert.match(componentSource, /role="alert"/);
   assert.match(componentSource, /stored with your account/);
@@ -126,7 +139,7 @@ test("preference load failure retains the device fallback without overwriting ap
   const store = storage();
   saveDefaultInterviewLanguage(store, "user-a", "Hindi");
   assert.equal(readDefaultInterviewLanguage(store, "user-a"), "Hindi");
-  assert.match(componentSource, /setDefaultLanguage\(readDefaultInterviewLanguage\(window\.localStorage, account\.id\)\)/);
+  assert.match(componentSource, /fallbackLanguage = readDefaultInterviewLanguage\(window\.localStorage, account\.id\)/);
   const preferenceFailure = componentSource.slice(componentSource.indexOf('} catch (cause) {'), componentSource.indexOf('} catch (cause) {', componentSource.indexOf('} catch (cause) {') + 1));
   assert.doesNotMatch(preferenceFailure, /languageChangeRef\.current\("English"\)/);
 });

@@ -13,6 +13,8 @@ test("quick search ranks page and mode matches without returning unrelated items
   assert.deepEqual(searchWorkspace("", ["Overview"], ["Java Interview"]), []);
   assert.deepEqual(searchWorkspace("zzz", ["Overview"], ["Java Interview"]), []);
   assert.equal(searchWorkspace("a", ["Analytics", "Admin", "Archive"], [], 2).length, 2);
+  const oversizedCatalog = Array.from({ length: 15 }, (_, index) => `Mode ${index}`);
+  assert.equal(searchWorkspace("mode", [], oversizedCatalog, 100).length, 10, "quick search keeps its bounded result cap even when a caller asks for more");
 });
 
 test("recent activity uses only well-formed saved sessions and caps the visible list", () => {
@@ -56,13 +58,19 @@ test("sidebar streak is derived from saved sessions rather than a placeholder nu
 });
 
 test("quick search keyboard selection clamps and wraps across current result bounds", () => {
-  assert.equal(normalizeSearchActiveIndex(-1, 3), 0);
+  assert.equal(normalizeSearchActiveIndex(-1, 3), -1);
   assert.equal(normalizeSearchActiveIndex(9, 3), 2);
   assert.equal(normalizeSearchActiveIndex(0, 0), -1);
   assert.equal(moveSearchActiveIndex(0, 3, "previous"), 2);
   assert.equal(moveSearchActiveIndex(2, 3, "next"), 0);
   assert.equal(moveSearchActiveIndex(1, 3, "none"), 1);
   assert.equal(moveSearchActiveIndex(0, 0, "next"), -1);
+});
+
+test("quick search starts from the first visible result after an empty result set fills", () => {
+  assert.equal(moveSearchActiveIndex(-1, 0, "next"), -1);
+  assert.equal(moveSearchActiveIndex(-1, 3, "next"), 0, "ArrowDown selects the first result rather than skipping it");
+  assert.equal(moveSearchActiveIndex(-1, 3, "previous"), 2, "ArrowUp starts at the last result when none is active");
 });
 
 test("closing a topbar dialog restores focus only to a still-mounted trigger", () => {

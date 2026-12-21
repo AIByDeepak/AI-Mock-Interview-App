@@ -81,6 +81,24 @@ class LiveKitVoiceTokenServiceTest {
     }
 
     @Test
+    void foreignSessionDoesNotRevealWhetherLiveKitIsConfigured() {
+        when(jdbc.queryForObject(
+            eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),
+            eq(Integer.class),
+            eq(sessionId),
+            eq(ownerId)
+        )).thenReturn(0);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service("", "", "").issueJoinToken(ownerId, sessionId));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains("LIVEKIT_URL"));
+        org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains("LIVEKIT_API_KEY"));
+        org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains("LIVEKIT_API_SECRET"));
+    }
+
+    @Test
     void missingLiveKitApiKeyOrSecretFailsClosedWith503() {
         when(jdbc.queryForObject(
             eq("SELECT COUNT(*) FROM interview_session WHERE id=? AND owner_id=?"),

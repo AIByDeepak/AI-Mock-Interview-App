@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, MAX_NOTIFICATION_ITEMS, notificationError, notificationUnreadLabel, notificationViewState, readNotificationFeed, readNotificationReadAllResult, readNotificationReadResult } from "./notificationModel.mjs";
+import { applyNotificationRead, applyNotificationReadAll, canStartNotificationMutation, createNotificationRequestGate, MAX_NOTIFICATION_ITEMS, notificationAccountView, notificationError, notificationUnreadLabel, notificationViewState, readNotificationFeed, readNotificationReadAllResult, readNotificationReadResult } from "./notificationModel.mjs";
 
 const componentSource = readFileSync(new URL("./NotificationStudio.tsx", import.meta.url), "utf8");
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
@@ -50,7 +50,16 @@ test("loading, empty, ready and retryable error states are distinct", () => {
   assert.match(componentSource, /role="alert"/);
   assert.match(componentSource, /Refresh/);
   assert.match(componentSource, /No notifications yet/);
-  assert.match(componentSource, /disabled=\{loading \|\| markingAll \|\| Boolean\(busyId\)\}/);
+  assert.match(componentSource, /disabled=\{accountLoading \|\| markingAll \|\| Boolean\(busyId\)\}/);
+});
+
+test("read actions stay disabled during a feed refresh so they cannot strand loading state", () => {
+  assert.equal(canStartNotificationMutation({ token: "user-token", loading: false, busyId: "", markingAll: false }), true);
+  assert.equal(canStartNotificationMutation({ token: "user-token", loading: true, busyId: "", markingAll: false }), false);
+  assert.equal(canStartNotificationMutation({ token: "user-token", loading: false, busyId: "n1", markingAll: false }), false);
+  assert.equal(canStartNotificationMutation({ token: "", loading: false, busyId: "", markingAll: false }), false);
+  assert.match(componentSource, /disabled=\{accountLoading \|\| markingAll \|\| busyId !== ""\}/);
+  assert.match(componentSource, /disabled=\{!accountHasLoaded \|\| visibleUnreadCount === 0 \|\| accountLoading \|\| markingAll/);
 });
 
 test("unread count does not appear as zero before the first successful feed response", () => {
@@ -58,7 +67,47 @@ test("unread count does not appear as zero before the first successful feed resp
   assert.equal(notificationUnreadLabel({ hasLoaded: false, loading: false, error: "offline", unreadCount: 0 }), "Unread count unavailable");
   assert.equal(notificationUnreadLabel({ hasLoaded: true, loading: false, error: "", unreadCount: 0 }), "0 unread");
   assert.equal(notificationUnreadLabel({ hasLoaded: true, loading: true, error: "", unreadCount: 7 }), "7 unread");
-  assert.match(componentSource, /notificationUnreadLabel\(\{ hasLoaded, loading, error, unreadCount \}\)/);
+  assert.match(componentSource, /notificationUnreadLabel\(\{ hasLoaded: accountHasLoaded, loading: accountLoading, error: accountError, unreadCount: visibleUnreadCount \}\)/);
+});
+
+test("an account switch never exposes the previous account feed while the new feed loads or fails", () => {
+  const previousItems = [{ id: "private-a", title: "Account A update", read_at: null }];
+  const switching = notificationAccountView({
+    token: "token-b", loadedToken: "token-a", items: previousItems, unreadCount: 7,
+    loading: true, error: "",
+  });
+  assert.deepEqual(switching.items, []);
+  assert.equal(switching.unreadCount, 0);
+  assert.equal(switching.hasLoaded, false);
+  assert.equal(switching.loading, true);
+  assert.equal(notificationUnreadLabel(switching), "Loading unread count");
+
+  const beforeFetchStarts = notificationAccountView({
+    token: "token-b", loadedToken: "token-a", items: previousItems, unreadCount: 7,
+    loading: false, error: "",
+  });
+  assert.deepEqual(beforeFetchStarts.items, []);
+  assert.equal(beforeFetchStarts.unreadCount, 0);
+
+  const failed = notificationAccountView({
+    token: "token-b", loadedToken: "token-a", items: previousItems, unreadCount: 7,
+    loading: false, error: "network unavailable",
+  });
+  assert.deepEqual(failed.items, []);
+  assert.equal(failed.unreadCount, 0);
+  assert.equal(failed.loading, false);
+  assert.match(failed.error, /could not be loaded/i);
+
+  const loaded = notificationAccountView({
+    token: "token-b", loadedToken: "token-b", items: [{ id: "private-b" }], unreadCount: 2,
+    loading: false, error: "",
+  });
+  assert.equal(loaded.items[0].id, "private-b");
+  assert.equal(loaded.unreadCount, 2);
+  assert.equal(loaded.hasLoaded, true);
+  assert.match(componentSource, /loadedToken, items, unreadCount, loading, error/);
+  assert.match(componentSource, /setLoadedToken\(token\)/);
+  assert.match(componentSource, /visibleItems\.map/);
 });
 
 test("stale notification requests cannot update a different signed-in account", () => {

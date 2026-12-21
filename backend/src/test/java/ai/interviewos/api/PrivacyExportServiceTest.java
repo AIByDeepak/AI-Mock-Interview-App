@@ -48,6 +48,8 @@ class PrivacyExportServiceTest {
                 "granted", true, "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
         when(jdbc.queryForList(contains("FROM user_ats_resume_draft WHERE owner_id=?"), eq(owner)))
             .thenReturn(List.of(Map.of("draft_json", Map.of("fullName", "Ada"), "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
+        when(jdbc.queryForList(contains("FROM user_profile_preferences WHERE owner_id=?"), eq(owner)))
+            .thenReturn(List.of(Map.of("default_interview_language", "Hinglish", "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
         when(jdbc.queryForList(contains("FROM interview_session s LEFT JOIN interview_evaluation"), eq(owner)))
             .thenReturn(List.of(Map.of("id", sessionId, "mode", "Java Interview", "role", "Engineer")));
         when(jdbc.queryForList(contains("WHERE t.session_id=? AND s.owner_id=?"), eq(sessionId), eq(owner)))
@@ -62,11 +64,14 @@ class PrivacyExportServiceTest {
         assertTrue(json.contains("\"granted\":true"));
         assertTrue(json.contains("atsResumeDraft"));
         assertTrue(json.contains("Ada"));
+        assertTrue(json.contains("profilePreferences"));
+        assertTrue(json.contains("Hinglish"));
         assertFalse(json.contains("encrypted_api_key"));
         assertFalse(json.contains("secret"));
         verify(jdbc).queryForMap(contains("WHERE id=?"), eq(owner));
         verify(jdbc).queryForList(contains("s.owner_id=? ORDER BY s.created_at,s.id"), eq(owner));
         verify(jdbc).queryForList(contains("s.owner_id=?"), eq(sessionId), eq(owner));
+        verify(jdbc).queryForList(contains("FROM user_profile_preferences WHERE owner_id=?"), eq(owner));
     }
 
     @Test
@@ -79,6 +84,7 @@ class PrivacyExportServiceTest {
         when(jdbc.queryForList(contains("SELECT provider,model,active"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM user_ats_resume_draft WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM user_profile_preferences WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM interview_session s LEFT JOIN interview_evaluation"), eq(owner))).thenReturn(List.of());
 
         String json = new String(exports.export(owner), java.nio.charset.StandardCharsets.UTF_8);

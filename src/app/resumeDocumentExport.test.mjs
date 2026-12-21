@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createResumeExport } from "./resumeDocumentExport.mjs";
+import { calculateOnePageLayout, createResumeExport } from "./resumeDocumentExport.mjs";
+
+function createPdfLayoutMock() {
+  let fontSize = 10;
+  return {
+    setFont() {},
+    setFontSize(value) { fontSize = value; },
+    splitTextToSize(value, width) {
+      const maxChars = Math.max(1, Math.floor(width / (fontSize * 0.55)));
+      const lines = [];
+      for (let offset = 0; offset < value.length; offset += maxChars) lines.push(value.slice(offset, offset + maxChars));
+      return lines.length ? lines : [""];
+    },
+  };
+}
 
 test("generates a PDF Blob locally from the edited draft", async () => {
   const file = await createResumeExport("pdf", "Ada Lovelace\n\nEXPERIENCE\n- Built an analytical engine");
@@ -47,6 +61,23 @@ test("one-page ATS PDF export rejects drafts that cannot fit legibly", async () 
 test("one-page ATS export rejects content that fits only by shrinking body text below 8pt", async () => {
   const draft = `Ada Lovelace\n\nEXPERIENCE\n${"Built reliable systems and collaborated across teams. ".repeat(200)}`;
   await assert.rejects(createResumeExport("pdf", draft, { onePage: true }), /too long for a readable one-page PDF/);
+});
+
+test("one-page layout keeps long wrapped text and blank paragraphs within the page budget", () => {
+  const text = `Ada Lovelace\n${"\n".repeat(40)}EXPERIENCE\n${"Evidence-based system design and delivery. ".repeat(30)}`;
+  const fit = calculateOnePageLayout(text, createPdfLayoutMock(), { pageWidth: 595.28, pageHeight: 841.89 });
+  assert.ok(fit.layout.some((entry) => entry.lines.length > 1), "long body text should be wrapped");
+  assert.ok(fit.layout.filter((entry) => entry.item.kind === "blank").length >= 40);
+  assert.ok(fit.usedHeight <= 841.89 - fit.margin * 2);
+  assert.ok(fit.scale >= 0.88, "the accepted layout must stay above the minimum readable scale");
+});
+
+test("one-page layout rejects an oversized unbroken token instead of clipping or shrinking too far", () => {
+  const text = `Ada Lovelace\n\nEXPERIENCE\n${"X".repeat(10_000)}`;
+  assert.throws(
+    () => calculateOnePageLayout(text, createPdfLayoutMock(), { pageWidth: 595.28, pageHeight: 841.89 }),
+    /too long for a readable one-page PDF/,
+  );
 });
 
 test("document generation rejects empty and unsupported input without networking", async () => {

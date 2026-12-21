@@ -3,7 +3,10 @@ export function isCompletedInsightSession(session) {
     && String(session.status ?? "").trim().toUpperCase() === "COMPLETED";
 }
 export function hasNonEmptyTranscript(turns) {
-  return Array.isArray(turns) && turns.some((turn) => typeof turn?.content === "string" && turn.content.trim().length > 0);
+  // The evaluation endpoint requires candidate evidence; interviewer-only
+  // transcripts are not a usable scorecard input.
+  return Array.isArray(turns) && turns.some((turn) => turn?.speaker === "candidate"
+    && typeof turn.content === "string" && turn.content.trim().length > 0);
 }
 
 export function readInsightAnalysis(payload) {
@@ -46,10 +49,24 @@ export function createInsightEligibilityKey(token, sessions, retry = 0) {
 
 export function createInsightAnalysisGate() {
   let generation = 0;
+  let accountKey;
   return {
-    begin() { generation += 1; return generation; },
-    invalidate() { generation += 1; },
-    isCurrent(request) { return request === generation; },
+    begin(nextAccountKey) { accountKey = nextAccountKey; generation += 1; return generation; },
+    invalidate() { generation += 1; accountKey = undefined; },
+    isCurrent(request, currentAccountKey = accountKey) { return request === generation && currentAccountKey === accountKey; },
+  };
+}
+
+/** Prevent an evaluation, error or consent dialog from crossing account/session boundaries. */
+export function insightAccountView({ token, selectedSessionId, loading, loadingToken, error, errorToken,
+  result, resultToken, resultSessionId, evaluation, confirmOpen, confirmToken }) {
+  const resultMatches = Boolean(token) && token === resultToken && resultSessionId === selectedSessionId;
+  return {
+    loading: Boolean(token) && token === loadingToken && Boolean(loading),
+    error: errorToken ? (token === errorToken ? error : "") : error,
+    result: resultMatches ? result : "",
+    evaluation: resultMatches ? evaluation : null,
+    confirmOpen: Boolean(token) && token === confirmToken && Boolean(confirmOpen),
   };
 }
 

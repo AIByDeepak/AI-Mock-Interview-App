@@ -1,6 +1,32 @@
 /** Maximum time to wait for a browser device permission request. */
 export const DEVICE_MEDIA_REQUEST_TIMEOUT_MS = 30_000;
 
+/** Refresh optional device labels without keeping a successful media request busy. */
+export function refreshDeviceInventoryInBackground(refreshDevices) {
+  try {
+    void Promise.resolve(refreshDevices()).catch(() => undefined);
+  } catch {
+    // Inventory refresh is advisory; a failure must not turn an acquired stream into a failed setup.
+  }
+}
+
+/** Request supported browser voice processing as ideal constraints, preserving basic capture as fallback. */
+export function microphoneCaptureConstraints(mediaDevices, deviceId = "") {
+  let supported = {};
+  try {
+    const capabilities = mediaDevices?.getSupportedConstraints?.();
+    if (capabilities && typeof capabilities === "object") supported = capabilities;
+  } catch {
+    // Older or restricted implementations still get a plain audio capture request.
+  }
+  const audio = {};
+  if (typeof deviceId === "string" && deviceId.trim()) audio.deviceId = { exact: deviceId.trim() };
+  for (const capability of ["echoCancellation", "noiseSuppression", "autoGainControl"]) {
+    if (supported[capability] === true) audio[capability] = { ideal: true };
+  }
+  return { audio: Object.keys(audio).length ? audio : true, video: false };
+}
+
 function stopLateMediaStream(stream) {
   try { stream?.getTracks?.().forEach((track) => { try { track.stop(); } catch { /* Ignore a track already stopping. */ } }); } catch { /* Ignore malformed or already released streams. */ }
 }
@@ -82,6 +108,11 @@ export function createDeviceRequestGeneration() {
       return true;
     },
   };
+}
+
+/** Keep a live microphone meter valid after the permission-request generation finishes. */
+export function isOwnedMicrophoneResource({ isMounted, stream, currentStream, context, currentContext }) {
+  return Boolean(isMounted && stream && stream === currentStream && context && context === currentContext);
 }
 
 /** Return true only when a known active device is absent from a fresh enumeration. */

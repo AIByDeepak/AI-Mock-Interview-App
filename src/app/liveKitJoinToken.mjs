@@ -19,6 +19,52 @@ async function readJsonObject(response, message) {
   }
 }
 
+function readJwtJson(segment) {
+  if (typeof segment !== "string" || !/^[A-Za-z0-9_-]+$/.test(segment)) return null;
+  try {
+    const base64 = segment.replaceAll("-", "+").replaceAll("_", "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const bytes = Uint8Array.from(globalThis.atob(padded), (character) => character.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    return payload && typeof payload === "object" && !Array.isArray(payload) ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+function expectedRoomForSession(sessionId) {
+  const normalized = typeof sessionId === "string" ? sessionId.trim().toLowerCase() : "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(normalized)) return "";
+  return `interviewos-${normalized.replaceAll("-", "")}`;
+}
+
+function authenticatedOwnerId(accessToken) {
+  if (typeof accessToken !== "string") return "";
+  const parts = accessToken.split(".");
+  const claims = parts.length === 3 ? readJwtJson(parts[1]) : null;
+  const subject = typeof claims?.sub === "string" ? claims.sub.toLowerCase() : "";
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(subject) ? subject : "";
+}
+
+// This checks the JWT envelope and account/room grants before passing it to the SDK.
+// Cryptographic signature verification remains with LiveKit; the signing secret is server-only.
+function validSignedRoomToken(token, { roomName, participantIdentity, expiresInSeconds, nowSeconds }) {
+  if (typeof token !== "string") return false;
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[2] || !/^[A-Za-z0-9_-]+$/.test(parts[2])) return false;
+  const header = readJwtJson(parts[0]);
+  const claims = readJwtJson(parts[1]);
+  if (!header || !claims || header.alg !== "HS256" || (header.typ !== undefined && header.typ !== "JWT")) return false;
+  if (typeof claims.iss !== "string" || !claims.iss.trim()) return false;
+  if (claims.sub !== participantIdentity) return false;
+  if (!claims.video || typeof claims.video !== "object" || Array.isArray(claims.video)
+    || claims.video.roomJoin !== true || claims.video.room !== roomName) return false;
+  if (!Number.isSafeInteger(claims.exp) || claims.exp <= nowSeconds - 60
+    || claims.exp > nowSeconds + expiresInSeconds + 60) return false;
+  if (claims.nbf !== undefined && (!Number.isSafeInteger(claims.nbf) || claims.nbf > nowSeconds + 60)) return false;
+  return true;
+}
+
 /** Derive actionable controls from transport state so reconnect never offers a no-op join. */
 export function liveKitConnectionControls({ connecting, tokenIssued = false, connected, reconnecting, retryable = false, ready, accessToken, sessionId }) {
   return {
@@ -101,9 +147,13 @@ export async function requestLiveKitReadiness({ apiBase, accessToken, signal, fe
   }
 }
 
-export async function requestLiveKitJoinToken({ apiBase, accessToken, sessionId, signal, fetchImpl = fetch, timeoutMs = 12_000, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export async function requestLiveKitJoinToken({ apiBase, accessToken, sessionId, signal, fetchImpl = fetch, timeoutMs = 12_000, setTimer = setTimeout, clearTimer = clearTimeout, nowSeconds = Math.floor(Date.now() / 1000) }) {
   if (!accessToken) throw new Error("Sign in to start a private voice room.");
   if (!sessionId) throw new Error("Start a saved interview session before joining a voice room.");
+  const ownerId = authenticatedOwnerId(accessToken);
+  if (!ownerId) throw new Error("Your sign-in token is invalid. Sign in again before joining a voice room.");
+  const expectedRoomName = expectedRoomForSession(sessionId);
+  if (!expectedRoomName) throw new Error("The saved interview session identifier is invalid. Start a new interview before joining a voice room.");
   const controller = new AbortController();
   let timedOut = false;
   const forwardAbort = () => controller.abort(signal?.reason);
@@ -136,8 +186,9 @@ export async function requestLiveKitJoinToken({ apiBase, accessToken, sessionId,
     const localDevelopmentSocket = serverUrl?.protocol === "ws:" && ["localhost", "127.0.0.1", "[::1]"].includes(serverUrl.hostname);
     if (!serverUrl || (!secureWebSocket && !localDevelopmentSocket) || !serverUrl.hostname || serverUrl.username || serverUrl.password
       || typeof payload.participantToken !== "string" || !payload.participantToken.trim()
-      || typeof payload.roomName !== "string" || !payload.roomName.trim()
-      || !Number.isFinite(payload.expiresInSeconds) || payload.expiresInSeconds < 1 || payload.expiresInSeconds > 600) {
+      || payload.roomName !== expectedRoomName
+      || !Number.isSafeInteger(payload.expiresInSeconds) || payload.expiresInSeconds < 1 || payload.expiresInSeconds > 600
+      || !validSignedRoomToken(payload.participantToken, { roomName: expectedRoomName, participantIdentity: `candidate-${ownerId}`, expiresInSeconds: payload.expiresInSeconds, nowSeconds })) {
       throw new Error("The voice service returned an invalid join response.");
     }
     // Forward only the browser-required, short-lived join fields. Never pass through

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Settings2, UserRound } from "lucide-react";
-import { createProfileLoadGate, parseAccountProfile, parseProfilePreferences, PROFILE_LOAD_TIMEOUT_MS, PROFILE_PREFERENCE_TIMEOUT_MS, profileLoadTimeoutError, buildProfilePreferenceUpdate, readDefaultInterviewLanguage } from "./profileSettingsModel.mjs";
+import { accountScopedPreference, createProfileLoadGate, parseAccountProfile, parseProfilePreferences, PROFILE_LOAD_TIMEOUT_MS, PROFILE_PREFERENCE_TIMEOUT_MS, profileLoadTimeoutError, buildProfilePreferenceUpdate, readDefaultInterviewLanguage } from "./profileSettingsModel.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
 import { VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
@@ -15,10 +15,12 @@ type PreferenceStatus = "loading" | "ready" | "saving" | "error";
 export default function AccountSettingsStudio({ token, onDefaultLanguageChange, onSessionRejected = () => {} }: { token: string; onDefaultLanguageChange: (language: string) => void; onSessionRejected?: (message: string) => void }) {
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [defaultLanguage, setDefaultLanguage] = useState("English");
+  const [preferenceOwnerToken, setPreferenceOwnerToken] = useState("");
   const [loading, setLoading] = useState(false);
   const [preferenceStatus, setPreferenceStatus] = useState<PreferenceStatus>("loading");
   const [error, setError] = useState("");
   const [preferenceError, setPreferenceError] = useState("");
+  const [retryLanguage, setRetryLanguage] = useState("");
   const [message, setMessage] = useState("");
   const requestGate = useRef(createProfileLoadGate());
   const preferenceSaveGate = useRef(createProfileLoadGate());
@@ -52,6 +54,7 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
     setError("");
     setPreferenceStatus("loading");
     setPreferenceError("");
+    setRetryLanguage("");
     setMessage("");
     setProfile(null);
     try {
@@ -76,6 +79,7 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
         const preferences = parseProfilePreferences(preferenceValue);
         if (!requestGate.current.isCurrent(requestId)) return;
         setDefaultLanguage(preferences.defaultInterviewLanguage);
+        setPreferenceOwnerToken(token);
         languageChangeRef.current(preferences.defaultInterviewLanguage);
         setPreferenceStatus("ready");
         setPreferenceError("");
@@ -84,8 +88,11 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
         const fallback = cause instanceof TypeError
           ? "Could not reach the saved interview preference. Check your connection and retry."
           : cause instanceof Error ? cause.message : "Could not load the saved interview preference. Retry account settings.";
-        try { setDefaultLanguage(readDefaultInterviewLanguage(window.localStorage, account.id)); }
-        catch { setDefaultLanguage("English"); }
+        let fallbackLanguage = "English";
+        try { fallbackLanguage = readDefaultInterviewLanguage(window.localStorage, account.id); }
+        catch { fallbackLanguage = "English"; }
+        setDefaultLanguage(fallbackLanguage);
+        setPreferenceOwnerToken(token);
         setPreferenceStatus("error");
         setPreferenceError(fallback);
       }
@@ -133,6 +140,9 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
     preferenceSave.current?.abort();
     const controller = new AbortController();
     preferenceSave.current = controller;
+    setDefaultLanguage(language);
+    setPreferenceOwnerToken(token);
+    setRetryLanguage("");
     setPreferenceStatus("saving");
     setPreferenceError("");
     setMessage("");
@@ -148,11 +158,14 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
       const preferences = parseProfilePreferences(result);
       if (!preferenceSaveGate.current.isCurrent(requestId) || currentProfile.token !== token) return;
       setDefaultLanguage(preferences.defaultInterviewLanguage);
+      setPreferenceOwnerToken(token);
+      setRetryLanguage("");
       languageChangeRef.current(preferences.defaultInterviewLanguage);
       setPreferenceStatus("ready");
       setMessage("Default interview language saved to your account.");
     } catch (cause) {
       if (!controller.signal.aborted && preferenceSaveGate.current.isCurrent(requestId)) {
+        setRetryLanguage(language);
         setPreferenceStatus("error");
         setPreferenceError(cause instanceof TypeError
           ? "Could not save the language preference. Check your connection and retry."
@@ -164,6 +177,7 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
   }
 
   const visibleProfile = profile?.token === token ? profile : null;
+  const visibleLanguage = accountScopedPreference({ token, ownerToken: preferenceOwnerToken, language: defaultLanguage });
   const preferenceBusy = preferenceStatus === "loading" || preferenceStatus === "saving";
   return <section className={styles.root} aria-labelledby="account-settings-title">
     <header className={styles.heading}>
@@ -185,13 +199,13 @@ export default function AccountSettingsStudio({ token, onDefaultLanguageChange, 
       <section className={styles.card} aria-labelledby="account-preferences-heading">
         <h2 id="account-preferences-heading">Interview preference</h2>
         <label className={styles.preference}>Default interview language
-          <select value={defaultLanguage} disabled={!visibleProfile || loading || preferenceBusy} onChange={(event) => void updateLanguage(event.target.value)}>
+          <select value={visibleLanguage} disabled={!visibleProfile || loading || preferenceBusy} onChange={(event) => void updateLanguage(event.target.value)}>
             {VOICE_LANGUAGE_OPTIONS.map((option) => <option key={option.language} value={option.language}>{option.label}</option>)}
           </select>
         </label>
         {preferenceStatus === "loading" && <p className={styles.status} role="status">Loading the saved account preference…</p>}
         {preferenceStatus === "saving" && <p className={styles.status} role="status">Saving language preference…</p>}
-        {preferenceStatus === "error" && <div className={styles.error} role="alert"><p>{preferenceError}</p>{visibleProfile && <button type="button" className={styles.retry} onClick={() => void loadProfile()} disabled={loading}>Retry saved preference</button>}</div>}
+        {preferenceStatus === "error" && <div className={styles.error} role="alert"><p>{preferenceError}</p>{visibleProfile && (retryLanguage ? <button type="button" className={styles.retry} onClick={() => void updateLanguage(retryLanguage)} disabled={loading}>Retry saving language</button> : <button type="button" className={styles.retry} onClick={() => void loadProfile()} disabled={loading}>Retry saved preference</button>)}</div>}
         {message && preferenceStatus === "ready" && <p className={styles.status} role="status">{message}</p>}
         <p className={styles.note}>This preference is stored with your account and applies to future interviews. Changing it does not change an in-progress interview.</p>
       </section>

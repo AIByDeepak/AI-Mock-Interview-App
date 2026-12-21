@@ -13,9 +13,9 @@ The backend starts without AI credentials. In that mode, authenticated database-
 
 ## Public preview
 
-[Open InterviewOS AI](https://interviewos-ai-382.netlify.app). The Netlify production URL serves the frontend. Registration, sign-in, interview persistence, and AI generation remain disabled until the public Spring Boot API is deployed and `NEXT_PUBLIC_API_URL` is configured. The site displays this state rather than depending on localhost.
+[Open InterviewOS AI](https://interviewos-ai-382.netlify.app). Netlify serves the frontend and the public Spring Boot API is hosted at `https://interviewos-api-04a6.onrender.com`. Authentication and account-owned interview persistence are available. AI generation requires a working provider configured for the signed-in account in **AI Providers & API Keys**; a healthy API or a stored credential alone does not prove inference works. No provider key belongs in the frontend environment or repository.
 
-Netlify site: `interviewos-ai-382`. The optional Render backend and Postgres Blueprint is in `render.yaml`; authentication can start without an AI key, while AI generation remains unavailable until a cloud provider key is stored as a server-side secret. The Render free tier is suitable only for a temporary demo, not production persistence: free web services sleep when idle and free Postgres expires after 30 days.
+Netlify site: `interviewos-ai-382`. The Render and Postgres Blueprint is in `render.yaml`. The backend's public health check reports platform/API and database status; its `aiConfigured` value describes server-level configuration and does not report a user's BYOK state. The free Render instance can sleep: the latest observed cold health request took about 174 seconds after one 20-second timeout, while a warm request took about 0.54 seconds. These are health response timings, not full page or AI latency measurements. Render's free Postgres is temporary and expires after 30 days, so do not use this tier for durable production data.
 
 ## AI provider configuration
 

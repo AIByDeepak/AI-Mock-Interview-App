@@ -36,3 +36,14 @@ test("job description parse is an authenticated import, separate from consented 
   assert.match(source, /Review or edit the extracted text\. It is not sent to AI until you consent and request analysis\./);
   assert.match(source, /accept="\.pdf,\.docx,\.txt/);
 });
+
+test("consent loss aborts pending AI analysis and rewrite requests but leaves document parsing separate", () => {
+  const cancel = source.match(/function cancelPendingProviderRequests\(\) \{([\s\S]*?)\n  \}/);
+  assert.ok(cancel, "there should be one provider-request cancellation path");
+  for (const gate of ["resumeAnalysisGate", "jdAnalysisGate", "rewriteGate"]) assert.match(cancel[1], new RegExp(`${gate}\\.current\\.invalidate\\(\\)`));
+  for (const controller of ["resumeAnalysisAbort", "jdAnalysisAbort", "rewriteAbort"]) assert.match(cancel[1], new RegExp(`${controller}\\.current\\?\\.abort\\(\\)`));
+  assert.doesNotMatch(cancel[1], /resumeImportAbort|jobDescriptionImportAbort/);
+  assert.match(source, /if \(canAnalyzeWithContext\) return;\s*cancelPendingProviderRequests\(\)/);
+  assert.match(source, /function handleConsentChange\(accepted: boolean\)[\s\S]*?if \(!accepted\) \{\s*cancelPendingProviderRequests\(\);\s*setResumeLoading\(false\);\s*setJdLoading\(false\);\s*setRewriteLoading\(false\);\s*setProviderConfirmation\(null\);\s*setProviderRetryAction\(null\);/);
+  assert.match(source, /onChange=\{event => handleConsentChange\(event\.target\.checked\)\}/);
+});

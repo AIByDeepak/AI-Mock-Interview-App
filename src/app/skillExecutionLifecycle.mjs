@@ -26,3 +26,12 @@ export function createSkillExecutionLifecycle() {
     },
   };
 }
+
+/** Keep in-flight state and generated content private to the account that ran it. */
+export function skillAccountExecutionView({ token, loading, loadingToken, result, resultToken, error = "", errorToken = "" }) {
+  return {
+    loading: Boolean(token) && token === loadingToken && Boolean(loading),
+    result: token && token === resultToken ? result : "",
+    error: !errorToken || token === errorToken ? error : "",
+  };
+}

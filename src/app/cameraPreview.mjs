@@ -17,13 +17,24 @@ export function attachCameraPreview(video, stream, report, options = {}) {
   let watchdog = null;
   let frameCallback = null;
   let freshPlaybackObserved = false;
+  let hasReportedStatus = false;
+  let lastReportedStatus = "";
   const track = stream?.getVideoTracks?.()[0] ?? null;
   const cleanupFns = [];
   const listen = (target, name, fn) => {
     target?.addEventListener?.(name, fn);
     cleanupFns.push(() => target?.removeEventListener?.(name, fn));
   };
-  const notify = (message) => { if (!disposed) { report(message); onReady(message === ""); } };
+  const notify = (message) => {
+    // A frame callback can run for every rendered frame. Only publish actual
+    // readiness transitions so camera frames do not repeatedly overwrite a
+    // separate device error/status owned by the component.
+    if (disposed || (hasReportedStatus && lastReportedStatus === message)) return;
+    hasReportedStatus = true;
+    lastReportedStatus = message;
+    report(message);
+    onReady(message === "");
+  };
   const cancelWatchdog = () => { if (watchdog !== null) clearTimer(watchdog); watchdog = null; };
   const stopFrameLoop = () => {
     if (frameCallback !== null && typeof video.cancelVideoFrameCallback === "function") video.cancelVideoFrameCallback(frameCallback);

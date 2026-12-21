@@ -1,15 +1,32 @@
 "use client";
 
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import type { Group } from "three";
-import { prepareAnalyticsBars } from "./analyticsSceneModel.mjs";
+import { prepareAnalyticsBars, shouldAnimateAnalyticsScene } from "./analyticsSceneModel.mjs";
 import styles from "./AnalyticsScene.module.css";
 
 type ModeCount = { mode: string; count: number };
 type Bar = ReturnType<typeof prepareAnalyticsBars>[number];
 
 const COLORS = ["#7c6cf1", "#5596e8", "#47b99c", "#e6a257", "#d87595", "#7285cf"];
+
+function subscribeReducedMotion(onChange: () => void) {
+  const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+  if (query.addEventListener) query.addEventListener("change", onChange);
+  else query.addListener(onChange);
+  return () => {
+    if (query.removeEventListener) query.removeEventListener("change", onChange);
+    else query.removeListener(onChange);
+  };
+}
+
+function getReducedMotion() { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
+function subscribeDocumentVisibility(onChange: () => void) {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+function getDocumentVisibility() { return document.visibilityState !== "hidden"; }
 
 function PracticeBar({ bar, index, total, animate }: { bar: Bar; index: number; total: number; animate: boolean }) {
   const group = useRef<Group>(null);
@@ -48,15 +65,9 @@ class CanvasErrorBoundary extends Component<{ fallback: ReactNode; children: Rea
 
 export default function AnalyticsScene({ modeBreakdown }: { modeBreakdown: ModeCount[] }) {
   const bars = useMemo(() => prepareAnalyticsBars(modeBreakdown), [modeBreakdown]);
-  const [reducedMotion, setReducedMotion] = useState(true);
-
-  useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReducedMotion(preference.matches);
-    update();
-    preference.addEventListener?.("change", update);
-    return () => preference.removeEventListener?.("change", update);
-  }, []);
+  const reducedMotion = useSyncExternalStore(subscribeReducedMotion, getReducedMotion, () => true);
+  const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, getDocumentVisibility, () => true);
+  const animate = shouldAnimateAnalyticsScene({ reducedMotion, documentVisible });
 
   if (!bars.length) return null;
   const fallback = <CssFallback bars={bars}/>;
@@ -65,12 +76,12 @@ export default function AnalyticsScene({ modeBreakdown }: { modeBreakdown: ModeC
     <div className={styles.heading}><span>3D PRACTICE LANDSCAPE</span><small>{reducedMotion ? "Still view" : "Subtle motion"} · saved session counts</small></div>
     <div className={styles.stage}>
       <CanvasErrorBoundary fallback={fallback}>
-        <Canvas aria-hidden="true" fallback={fallback} frameloop={reducedMotion ? "demand" : "always"}
+        <Canvas aria-hidden="true" fallback={fallback} frameloop={animate ? "always" : "demand"}
           dpr={[1, 1.25]} camera={{ position: [0, 2.1, 7], fov: 42 }} gl={{ alpha: true, antialias: false, powerPreference: "low-power" }}>
           <ambientLight intensity={1.35}/>
           <directionalLight position={[-2, 5, 5]} intensity={2.1}/>
           <group>
-            {bars.map((bar, index) => <PracticeBar key={bar.mode} bar={bar} index={index} total={bars.length} animate={!reducedMotion}/>) }
+            {bars.map((bar, index) => <PracticeBar key={bar.mode} bar={bar} index={index} total={bars.length} animate={animate}/>) }
           </group>
         </Canvas>
       </CanvasErrorBoundary>

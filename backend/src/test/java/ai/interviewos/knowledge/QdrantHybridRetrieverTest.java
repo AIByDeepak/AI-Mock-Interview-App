@@ -12,6 +12,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.util.concurrent.atomic.AtomicInteger;
+
 class QdrantHybridRetrieverTest {
     @Test
     void embedsQueryAndRequestsBoundedQdrantSearchReturningSourceIds() {
@@ -45,6 +49,52 @@ class QdrantHybridRetrieverTest {
         QdrantHybridRetriever missingQdrant = retriever(RestClient.builder(), "", "", "",
             "https://embed.example", "configured-test-token", "test-embedding-model");
         assertThat(missingQdrant.readiness()).isEqualTo(new QdrantHybridRetriever.Readiness(false, "qdrant_not_configured"));
+    }
+
+    @Test
+    void refusesToSendEmbeddingOrQdrantCredentialsToRemotePlainHttpEndpoints() {
+        QdrantHybridRetriever insecureEmbedding = retriever(RestClient.builder(), "https://qdrant.example", "items", "",
+            "http://embedding.example/v1", "secret-test-key", "test-embedding-model");
+        assertThat(insecureEmbedding.readiness()).isEqualTo(new QdrantHybridRetriever.Readiness(false, "embedding_not_configured"));
+
+        QdrantHybridRetriever insecureQdrant = retriever(RestClient.builder(), "http://qdrant.example", "items", "secret-test-key",
+            "https://embed.example/v1", "embedding-test-key", "test-embedding-model");
+        assertThat(insecureQdrant.readiness()).isEqualTo(new QdrantHybridRetriever.Readiness(false, "qdrant_not_configured"));
+
+        QdrantHybridRetriever localDevelopment = retriever(RestClient.builder(), "http://127.0.0.1:6333", "items", "",
+            "http://localhost:8081/v1", "local-test-key", "test-embedding-model");
+        assertThat(localDevelopment.readiness()).isEqualTo(new QdrantHybridRetriever.Readiness(true, "ready"));
+    }
+
+    @Test
+    void doesNotForwardEmbeddingCredentialsOrQueryAcrossRedirects() throws Exception {
+        HttpServer redirectTarget = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger redirectedRequests = new AtomicInteger();
+        redirectTarget.createContext("/steal", exchange -> {
+            redirectedRequests.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        redirectTarget.start();
+
+        HttpServer embeddingEndpoint = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        embeddingEndpoint.createContext("/v1/embeddings", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + redirectTarget.getAddress().getPort() + "/steal");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        embeddingEndpoint.start();
+        try {
+            QdrantHybridRetriever retriever = new QdrantHybridRetriever(RestClient.builder(), "https://qdrant.example", "items", "qdrant-secret",
+                "http://localhost:" + embeddingEndpoint.getAddress().getPort() + "/v1", "embedding-secret", "test-model");
+
+            assertThatThrownBy(() -> retriever.searchIds("private interview query", 1)).isInstanceOf(RuntimeException.class);
+            assertThat(redirectedRequests).hasValue(0);
+        } finally {
+            embeddingEndpoint.stop(0);
+            redirectTarget.stop(0);
+        }
     }
 
     @Test

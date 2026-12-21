@@ -1,9 +1,28 @@
 export function createHistoryTranscriptGate() {
   let generation = 0;
+  let accountKey;
   return {
-    begin() { generation += 1; return generation; },
-    invalidate() { generation += 1; },
-    isCurrent(request) { return request === generation; },
+    begin(nextAccountKey) { accountKey = nextAccountKey; generation += 1; return generation; },
+    invalidate() { generation += 1; accountKey = undefined; },
+    isCurrent(request, currentAccountKey = accountKey) { return request === generation && currentAccountKey === accountKey; },
+  };
+}
+
+/** Hide session and transcript state unless it was loaded for the active account. */
+export function historyAccountView({ token, ownerToken, selectedToken, turnsToken, sessions, selected, turns, cursor, hasMore,
+  pageLoading, pageLoadingToken, pageError, pageErrorToken, transcriptLoading, transcriptLoadingToken,
+  transcriptError, transcriptErrorToken }) {
+  const ownsData = Boolean(token) && token === ownerToken;
+  return {
+    sessions: ownsData && Array.isArray(sessions) ? sessions : [],
+    selected: Boolean(token) && token === selectedToken ? selected : null,
+    turns: Boolean(token) && token === turnsToken && Array.isArray(turns) ? turns : [],
+    cursor: ownsData ? cursor : null,
+    hasMore: ownsData && Boolean(hasMore),
+    pageLoading: Boolean(token) && token === pageLoadingToken && Boolean(pageLoading),
+    pageError: token && token === pageErrorToken ? pageError : "",
+    transcriptLoading: Boolean(token) && token === transcriptLoadingToken && Boolean(transcriptLoading),
+    transcriptError: token && token === transcriptErrorToken ? transcriptError : "",
   };
 }
 

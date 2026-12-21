@@ -6,6 +6,18 @@ export function knowledgeAnswerTimeoutError() {
   return "The knowledge search took too long. Check your connection and retry the question.";
 }
 
+export function knowledgeConfirmationMatchesOwner(confirmationToken, currentToken) {
+  return typeof confirmationToken === "string" && confirmationToken.length > 0 && confirmationToken === currentToken;
+}
+
+/** Require confirmation for the exact account, question, and retrieval mode being submitted. */
+export function knowledgeConfirmationMatchesRequest(confirmation, current) {
+  return knowledgeConfirmationMatchesOwner(confirmation?.ownerToken, current?.ownerToken)
+    && typeof confirmation.question === "string"
+    && confirmation.question.trim() === (typeof current.question === "string" ? current.question.trim() : "")
+    && confirmation.agenticMode === (current.agenticMode === true);
+}
+
 export function knowledgeAnswerStatusIsRetryable(status) {
   return status === 408 || status === 429 || (Number.isInteger(status) && status >= 500 && status <= 599);
 }

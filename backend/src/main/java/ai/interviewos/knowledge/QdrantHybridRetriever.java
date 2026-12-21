@@ -1,6 +1,8 @@
 package ai.interviewos.knowledge;
 
 import java.time.Duration;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -35,9 +37,17 @@ public class QdrantHybridRetriever {
         @Value("${knowledge.embedding.url:}") String embeddingUrl,
         @Value("${knowledge.embedding.api-key:}") String embeddingApiKey,
         @Value("${knowledge.embedding.model:}") String embeddingModel) {
-        SimpleClientHttpRequestFactory timeouts = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory timeouts = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         timeouts.setConnectTimeout((int) Duration.ofSeconds(2).toMillis());
         timeouts.setReadTimeout((int) Duration.ofSeconds(4).toMillis());
+        // These requests carry server credentials and user queries. Never follow a
+        // redirect from a configured service to a different host.
         this.http = builder.clone().requestFactory(timeouts).build();
         this.qdrantUrl = trimSlash(qdrantUrl);
         this.collection = collection == null ? "" : collection.trim();
@@ -122,8 +132,11 @@ public class QdrantHybridRetriever {
         if (value == null || value.isBlank()) return false;
         try {
             java.net.URI uri = java.net.URI.create(value);
-            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
-                && uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null;
+            String host = uri.getHost();
+            boolean loopbackHttp = "http".equalsIgnoreCase(uri.getScheme()) && host != null
+                && (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("::1"));
+            return host != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
+                && ("https".equalsIgnoreCase(uri.getScheme()) || loopbackHttp);
         } catch (IllegalArgumentException invalid) {
             return false;
         }

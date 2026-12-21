@@ -23,3 +23,13 @@ test("oversized diagram files are rejected before their contents are read", () =
   assert.ok(sizeCheck >= 0, "import should check the browser-provided file size");
   assert.ok(contentRead > sizeCheck, "size validation must precede allocating the file contents");
 });
+
+test("account and mode board loading hides the previous diagram from the rendered canvas", () => {
+  assert.match(source, /const visibleDiagram = designDiagramForDisplay\(diagram, ready\)/);
+  assert.match(source, /const selected = visibleDiagram\.nodes\.find/);
+  const rendered = source.slice(source.indexOf("return <div className={styles.page}>"));
+  assert.match(rendered, /visibleDiagram\.edges\.map/);
+  assert.match(rendered, /visibleDiagram\.nodes\.map/);
+  assert.doesNotMatch(rendered, /diagram\.(?:nodes|edges)\.map/);
+  assert.match(rendered, /Loading your private board/);
+});

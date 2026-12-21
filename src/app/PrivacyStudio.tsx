@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, ShieldCheck } from "lucide-react";
-import { createPrivacyExportRequestGate, fetchPrivacyExport } from "./privacyExportModel.mjs";
+import { createPrivacyExportRequestGate, fetchPrivacyExport, privacyExportFeedbackBelongsTo } from "./privacyExportModel.mjs";
 import styles from "./PrivacyStudio.module.css";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
@@ -11,6 +11,7 @@ export default function PrivacyStudio({ token, onSessionRejected = () => undefin
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [feedbackToken, setFeedbackToken] = useState("");
   const request = useRef<AbortController | null>(null);
   const requestGate = useRef(createPrivacyExportRequestGate());
   const mounted = useRef(false);
@@ -41,6 +42,7 @@ export default function PrivacyStudio({ token, onSessionRejected = () => undefin
     const requestToken = token;
     const requestId = requestGate.current.begin(requestToken);
     request.current = controller;
+    setFeedbackToken(requestToken);
     setBusy(true);
     setError("");
     setMessage("");
@@ -71,6 +73,8 @@ export default function PrivacyStudio({ token, onSessionRejected = () => undefin
     }
   }
 
+  const feedbackVisible = privacyExportFeedbackBelongsTo(feedbackToken, token);
+
   return <main className={styles.root}>
     <section className={styles.card} aria-labelledby="privacy-title">
       <div className={styles.icon}><ShieldCheck size={20} aria-hidden="true"/></div>
@@ -88,8 +92,8 @@ export default function PrivacyStudio({ token, onSessionRejected = () => undefin
       </div>
       <p className={styles.privacyNote}>Provider credentials and resume or job description text are excluded. Your transcript may contain private information; keep the downloaded file somewhere secure.</p>
       {!token && <p className={styles.hint} role="status">Sign in to download your account data.</p>}
-      {error && <p className={styles.error} role="alert">{error}</p>}
-      {message && <p className={styles.success} role="status">{message}</p>}
+      {feedbackVisible && error && <p className={styles.error} role="alert">{error}</p>}
+      {feedbackVisible && message && <p className={styles.success} role="status">{message}</p>}
       <button className={styles.download} type="button" onClick={() => void downloadExport()} disabled={!token || busy}>
         <Download size={16} aria-hidden="true"/>{busy ? "Preparing export…" : "Download my data"}
       </button>

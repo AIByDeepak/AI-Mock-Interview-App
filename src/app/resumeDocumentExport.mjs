@@ -15,9 +15,30 @@ export async function createResumeExport(format, draft, options = {}) {
 
 function createOnePagePdf(text) {
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
-  const margin = 28;
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
+  const fit = calculateOnePageLayout(text, pdf, { pageWidth, pageHeight });
+  const { margin, layout, usedHeight } = fit;
+  let y = margin + Math.max(0, (pageHeight - margin * 2 - usedHeight) / 2);
+  for (const entry of layout) {
+    if (entry.item.kind === "blank") {
+      y += entry.height;
+      continue;
+    }
+    const bullet = entry.item.kind === "bullet";
+    pdf.setFont("helvetica", entry.item.kind === "name" || entry.item.kind === "section" ? "bold" : "normal");
+    pdf.setFontSize(entry.fontSize);
+    pdf.text(entry.lines, margin + (bullet ? 10 : 0), y, { baseline: "top" });
+    y += entry.height + entry.after;
+  }
+  return pdf.output("blob");
+}
+
+/** Calculate the bounded, readable one-page layout independently of browser downloads. */
+export function calculateOnePageLayout(text, pdf, { pageWidth, pageHeight, margin = 28 } = {}) {
+  if (!pdf || !Number.isFinite(pageWidth) || !Number.isFinite(pageHeight) || pageWidth <= margin * 2 || pageHeight <= margin * 2) {
+    throw new Error("The one-page PDF layout dimensions are invalid.");
+  }
   const maxWidth = pageWidth - margin * 2;
   let scale = 1;
   let layout = [];
@@ -53,20 +74,7 @@ function createOnePagePdf(text) {
   if (usedHeight > pageHeight - margin * 2) {
     throw new Error("This draft is too long for a readable one-page PDF. Shorten the draft or use the standard PDF export.");
   }
-
-  let y = margin + Math.max(0, (pageHeight - margin * 2 - usedHeight) / 2);
-  for (const entry of layout) {
-    if (entry.item.kind === "blank") {
-      y += entry.height;
-      continue;
-    }
-    const bullet = entry.item.kind === "bullet";
-    pdf.setFont("helvetica", entry.item.kind === "name" || entry.item.kind === "section" ? "bold" : "normal");
-    pdf.setFontSize(entry.fontSize);
-    pdf.text(entry.lines, margin + (bullet ? 10 : 0), y, { baseline: "top" });
-    y += entry.height + entry.after;
-  }
-  return pdf.output("blob");
+  return { layout, usedHeight, margin, scale };
 }
 
 function createPdf(text) {

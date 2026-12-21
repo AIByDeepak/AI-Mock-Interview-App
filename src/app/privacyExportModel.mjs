@@ -1,6 +1,10 @@
 export const MAX_PRIVACY_EXPORT_BYTES = 16 * 1024 * 1024;
 export const PRIVACY_EXPORT_TIMEOUT_MS = 30_000;
 
+export function privacyExportFeedbackBelongsTo(ownerToken, currentToken) {
+  return Boolean(ownerToken && currentToken && ownerToken === currentToken);
+}
+
 /** Keeps account exports scoped to the token/account that started the request. */
 export function createPrivacyExportRequestGate() {
   let generation = 0;
@@ -81,7 +85,9 @@ export async function fetchPrivacyExport({ fetchImpl = fetch, url, token, signal
   try {
     const work = (async () => {
       const response = await fetchImpl(url, { method: "GET", headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, credentials: "omit", cache: "no-store", signal: controller.signal });
-      if (response.status === 401) onSessionRejected();
+      // An aborted previous-account request may still settle if a fetch adapter
+      // ignores cancellation. Its late 401 must not sign out the current owner.
+      if (response.status === 401 && !controller.signal.aborted && !signal?.aborted) onSessionRejected();
       return readPrivacyExport(response);
     })();
     return await Promise.race([work, timeout, cancellation]);

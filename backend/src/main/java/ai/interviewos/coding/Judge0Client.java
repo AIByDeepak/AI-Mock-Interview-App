@@ -218,8 +218,8 @@ public class Judge0Client {
         if (value == null || value.isBlank()) return "";
         try {
             return new String(Base64.getDecoder().decode(value), java.nio.charset.StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException ignored) {
-            return "";
+        } catch (IllegalArgumentException invalidEncoding) {
+            throw invalidResponse();
         }
     }
 

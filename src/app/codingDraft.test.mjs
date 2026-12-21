@@ -31,6 +31,12 @@ test("coding request lifecycle invalidation aborts pending work for edits, reset
   }
 });
 
+test("editing code or stdin clears an error from the previous draft before showing new save errors", () => {
+  assert.match(componentSource, /function updateSource\(value: string\) \{\s*cancelPendingRun\(\);\s*setError\(""\);/);
+  assert.match(componentSource, /function updateStdin\(value: string\) \{\s*cancelPendingRun\(\);\s*setError\(""\);/);
+  assert.match(componentSource, /if \(!writeCodingDraft\(window\.localStorage, token, serializeCodingDraft\(language, next\)\)\) setError\(/);
+});
+
 test("coding drafts preserve supported languages and source text", () => {
   const saved = serializeCodingDraft("python", "def solve():\n    return 42");
   assert.deepEqual(parseCodingDraft(saved), { language: "python", source: "def solve():\n    return 42" });
@@ -63,7 +69,8 @@ test("legacy generic C++ drafts restore as explicit C++17 and both standards are
 test("each supported language restores an appropriate untouched starter", () => {
   assert.match(starterSourceForLanguage("cpp17"), /#include <iostream>[\s\S]*int main\(\)/);
   assert.match(starterSourceForLanguage("cpp20"), /C\+\+20 solution/);
-  assert.match(starterSourceForLanguage("python"), /def first_unique_character/);
+  assert.match(starterSourceForLanguage("python"), /from typing import Optional[\s\S]*def first_unique_character\(value: str\) -> Optional\[str\]/);
+  assert.doesNotMatch(starterSourceForLanguage("python"), /\b(?:str|None)\s*\|\s*(?:str|None)\b/, "starter should parse on Python 3.8 as well as newer runtimes");
   assert.match(starterSourceForLanguage("java"), /class Solution/);
   assert.match(starterSourceForLanguage("go"), /package main/);
   assert.match(starterSourceForLanguage("sql"), /SELECT 1 AS example/);
@@ -94,7 +101,12 @@ test("Go is executable while SQL remains an editor-only language until an isolat
 test("runner status is language-specific and never claims unavailable execution is ready", () => {
   assert.equal(getCodingRunnerState({ statusReady: false }).kind, "checking");
   assert.equal(getCodingRunnerState({ statusReady: true, statusError: "Backend did not respond." }).kind, "error");
-  assert.equal(getCodingRunnerState({ statusReady: true, available: false, languages: [], language: "cpp17" }).kind, "unavailable");
+  const unavailable = getCodingRunnerState({ statusReady: true, available: false, languages: [], language: "cpp17" });
+  assert.equal(unavailable.kind, "unavailable");
+  assert.match(unavailable.detail, /JUDGE0_BASE_URL/);
+  assert.match(unavailable.detail, /JUDGE0_API_KEY/);
+  assert.match(unavailable.detail, /server-side/);
+  assert.match(unavailable.detail, /source code is sent only after you select Run/);
   const missingLanguage = getCodingRunnerState({ statusReady: true, available: true, languages: ["python", "cpp20"], language: "cpp17" });
   assert.equal(missingLanguage.kind, "unsupported-language");
   assert.match(missingLanguage.detail, /cpp17/);

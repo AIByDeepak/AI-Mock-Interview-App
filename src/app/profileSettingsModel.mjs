@@ -47,6 +47,13 @@ export function buildProfilePreferenceUpdate(language) {
   return { defaultInterviewLanguage: language };
 }
 
+/** Only expose a preference value to the token that loaded or saved it. */
+export function accountScopedPreference({ token, ownerToken, language }) {
+  return token && token === ownerToken && allowedLanguages.has(language)
+    ? language
+    : DEFAULT_INTERVIEW_LANGUAGE;
+}
+
 export function profileLoadError(status) {
   if (status === 401) return "Your sign-in has expired. Sign in again to view account settings.";
   if (status === 403) return "This account is not allowed to view these settings.";

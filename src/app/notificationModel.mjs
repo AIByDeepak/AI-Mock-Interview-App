@@ -75,3 +75,19 @@ export function notificationUnreadLabel({ hasLoaded, loading, error, unreadCount
   const count = Number.isSafeInteger(unreadCount) && unreadCount >= 0 ? unreadCount : 0;
   return `${count} unread`;
 }
+
+/** Prevent briefly showing a prior account's cached feed while a new token loads or fails. */
+export function notificationAccountView({ token, loadedToken, items, unreadCount, loading, error }) {
+  const matches = Boolean(token) && token === loadedToken;
+  return {
+    items: matches && Array.isArray(items) ? items : [],
+    unreadCount: matches && Number.isSafeInteger(unreadCount) && unreadCount >= 0 ? unreadCount : 0,
+    hasLoaded: matches,
+    loading: Boolean(loading),
+    error: matches || !error ? error : "Notifications for this account could not be loaded.",
+  };
+}
+
+export function canStartNotificationMutation({ token, loading, busyId, markingAll }) {
+  return Boolean(token) && !loading && !busyId && !markingAll;
+}

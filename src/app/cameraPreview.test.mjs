@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { attachCameraPreview, createMediaDeviceEnumerationGuard } from "./cameraPreview.mjs";
+
+const deviceSetupSource = readFileSync(new URL("./InterviewDeviceSetup.tsx", import.meta.url), "utf8");
 
 function fakeEventTarget() {
   const listeners = new Map();
@@ -53,6 +56,13 @@ test("device enumeration guard rejects stale overlapping scans and invalidates o
   assert.equal(guard.isCurrent(second), false);
   const afterTeardown = guard.begin();
   assert.equal(guard.isCurrent(afterTeardown), true);
+});
+
+test("reveals the candidate video as soon as the live camera stream is acquired", () => {
+  assert.match(deviceSetupSource, /onCameraStateChange\(cameraOn\)/);
+  assert.doesNotMatch(deviceSetupSource, /onCameraStateChange\(cameraOn\s*&&\s*cameraPreviewReady\)/);
+  assert.match(deviceSetupSource, /aria-pressed=\{cameraOn\s*&&\s*cameraPreviewReady\}/);
+  assert.match(deviceSetupSource, /attachCameraPreview\(video, stream/);
 });
 
 test("attaches muted inline preview and clears only its own stream on cleanup", () => {
@@ -169,6 +179,23 @@ test("reports preview ready only after a real frame and clears readiness when mu
   track.muted = true;
   track.emit("mute");
   assert.deepEqual(readiness, [true, false]);
+  cleanup();
+});
+
+test("publishes preview readiness once instead of clearing shared device notices on every frame", () => {
+  const { video, stream } = fixture({ frameApi: true, readyState: 2 });
+  const messages = [];
+  const readiness = [];
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message), {
+    onReady: (ready) => readiness.push(ready),
+  });
+
+  video.produceFrame();
+  video.produceFrame();
+  video.produceFrame();
+
+  assert.deepEqual(messages, [""]);
+  assert.deepEqual(readiness, [true]);
   cleanup();
 });
 

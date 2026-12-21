@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { providerUsageBelongsTo, providerUsageView, PROVIDER_USAGE_TIMEOUT_MS } from "./providerSettingsUsage.mjs";
+import { parseProviderUsage, providerUsageBelongsTo, providerUsageView, PROVIDER_SETTINGS_TIMEOUT_MS, PROVIDER_WAKE_HINT_DELAY_MS } from "./providerSettingsUsage.mjs";
 
 const source = readFileSync(new URL("./AiProviderSettings.tsx", import.meta.url), "utf8");
 
@@ -13,10 +13,14 @@ test("usage values and errors are visible only for the token that loaded them", 
 });
 
 test("daily usage has an explicit deadline, authenticated rejection handling, and retry", () => {
-  assert.equal(PROVIDER_USAGE_TIMEOUT_MS, 12_000);
-  assert.match(source, /request\("\/api\/ai\/usage", \{ signal: generation\.signal \}, PROVIDER_USAGE_TIMEOUT_MS\)/);
+  assert.equal(PROVIDER_SETTINGS_TIMEOUT_MS, 190_000);
+  assert.equal(PROVIDER_WAKE_HINT_DELAY_MS, 8_000);
+  assert.match(source, /request\("\/api\/ai\/usage", \{ signal: generation\.signal \}, PROVIDER_SETTINGS_TIMEOUT_MS\)/);
+  assert.match(source, /request\("\/api\/ai\/providers", \{ signal: generation\.signal \}, PROVIDER_SETTINGS_TIMEOUT_MS\)/);
   assert.match(source, /isCurrentProviderSession\(token, currentToken\.current\)\) onSessionRejected\(message\)/);
   assert.match(source, /Retry usage/);
+  assert.match(source, /Waiting for the API to wake from inactivity/);
+  assert.match(source, /The free backend may take a few minutes to start/);
   assert.match(source, /providerUsageView\(\{ ownerToken: usageOwnerToken, currentToken: token/);
   assert.match(source, /Credential storage, model discovery, and inference are separate checks/);
   assert.match(source, /inference has not been tested/i);
@@ -44,4 +48,18 @@ test("the cap control is disabled until usage is ready and offers recovery after
   assert.match(source, /usageSaveState === "saving" \? "Saving…" : "Save cap"/);
   assert.match(source, /usageSaveState === "error" \? "alert" : "status"/);
   assert.match(source, /setUsageSaveState\("idle"\);\s*setUsageSaveMessage\(""\)/);
+});
+
+test("quota save responses must contain internally consistent bounded counts", () => {
+  assert.deepEqual(parseProviderUsage({ dailyLimit: 5, serverMax: 10, requestsUsed: 4, requestsRemaining: 1 }), {
+    dailyLimit: 5, serverMax: 10, requestsUsed: 4, requestsRemaining: 1,
+  });
+  for (const value of [
+    null,
+    { dailyLimit: 11, serverMax: 10, requestsUsed: 0, requestsRemaining: 11 },
+    { dailyLimit: 5, serverMax: 10, requestsUsed: -1, requestsRemaining: 6 },
+    { dailyLimit: 5, serverMax: 10, requestsUsed: 4, requestsRemaining: 6 },
+    { dailyLimit: 5, serverMax: 0, requestsUsed: 0, requestsRemaining: 5 },
+  ]) assert.throws(() => parseProviderUsage(value), /response was invalid/);
+  assert.match(source, /parseProviderUsage\(await request\("\/api\/ai\/usage\/limit"/);
 });

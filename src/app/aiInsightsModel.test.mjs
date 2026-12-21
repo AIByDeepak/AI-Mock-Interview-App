@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, INSIGHT_ANALYSIS_TIMEOUT_MS, isCompletedInsightSession, readInsightAnalysis, readInterviewEvaluation } from "./aiInsightsModel.mjs";
+import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, INSIGHT_ANALYSIS_TIMEOUT_MS, insightAccountView, isCompletedInsightSession, readInsightAnalysis, readInterviewEvaluation } from "./aiInsightsModel.mjs";
 import { readFileSync } from "node:fs";
 
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
@@ -15,8 +15,9 @@ test("only completed sessions qualify as analysis candidates", () => {
 
 test("empty and whitespace-only turns do not make an interview eligible", () => {
   assert.equal(hasNonEmptyTranscript([]), false);
-  assert.equal(hasNonEmptyTranscript([{ content: "  " }, { content: null }]), false);
-  assert.equal(hasNonEmptyTranscript([{ content: " actual answer " }]), true);
+  assert.equal(hasNonEmptyTranscript([{ speaker: "candidate", content: "  " }, { speaker: "candidate", content: null }]), false);
+  assert.equal(hasNonEmptyTranscript([{ speaker: "interviewer", content: "Question only" }]), false);
+  assert.equal(hasNonEmptyTranscript([{ speaker: "candidate", content: " actual answer " }]), true);
 });
 
 test("insight reports must be non-empty bounded text before rendering", () => {
@@ -57,27 +58,50 @@ test("eligibility request keys change with account, session list, or retry", () 
 
 test("insight analysis latest-request gate invalidates an older selection", () => {
   const gate = createInsightAnalysisGate();
-  const first = gate.begin();
-  const second = gate.begin();
-  assert.equal(gate.isCurrent(first), false);
-  assert.equal(gate.isCurrent(second), true);
+  const first = gate.begin("token-a");
+  const second = gate.begin("token-b");
+  assert.equal(gate.isCurrent(first, "token-a"), false);
+  assert.equal(gate.isCurrent(second, "token-a"), false);
+  assert.equal(gate.isCurrent(second, "token-b"), true);
   gate.invalidate();
-  assert.equal(gate.isCurrent(second), false);
+  assert.equal(gate.isCurrent(second, "token-b"), false);
+});
+
+test("AI insights results, failures, loading and consent stay scoped to account and session", () => {
+  const evaluation = { overallScore: 88 };
+  const previousAccount = insightAccountView({
+    token: "token-b", selectedSessionId: "session-b", loading: true, loadingToken: "token-a",
+    error: "Account A provider error", errorToken: "token-a", result: "Private report", resultToken: "token-a",
+    resultSessionId: "session-a", evaluation, confirmOpen: true, confirmToken: "token-a",
+  });
+  assert.deepEqual(previousAccount, { loading: false, error: "", result: "", evaluation: null, confirmOpen: false });
+  assert.equal(insightAccountView({ token: "", selectedSessionId: "", loading: false, loadingToken: "", error: "Sign in first", errorToken: "", result: "", resultToken: "", resultSessionId: "", evaluation: null, confirmOpen: false, confirmToken: "" }).error, "Sign in first");
+  const selectedAnotherSession = insightAccountView({
+    token: "token-a", selectedSessionId: "session-b", loading: false, loadingToken: "",
+    error: "", errorToken: "token-a", result: "Private report", resultToken: "token-a",
+    resultSessionId: "session-a", evaluation, confirmOpen: false, confirmToken: "",
+  });
+  assert.equal(selectedAnotherSession.result, "");
+  assert.equal(selectedAnotherSession.evaluation, null);
+  assert.match(pageSource, /insightAccountView\(\{ token, selectedSessionId: selectedInsightSessionId/);
+  assert.match(pageSource, /insightAnalysisGate\.current\.begin\(token\)/);
+  assert.match(pageSource, /useLayoutEffect\(\(\) => \{[\s\S]*?const gate = insightAnalysisGate\.current;[\s\S]*?\}, \[token\]\)/);
+  assert.match(pageSource, /confirmInsightAnalysis\(\) \{ setInsightConfirmOpen\(false\); if \(!token \|\| insightConfirmToken !== token\) return;/);
 });
 
 test("analysis aborts on selection change and guards stale result, error, and loading updates", () => {
   assert.match(pageSource, /requestAuthenticatedJson\(fetch, `\$\{API_BASE\}\/api\/insights\/analyze`, \{[\s\S]*?sessionId: selectedInsightSessionId[\s\S]*?signal: controller\.signal[\s\S]*?sessionRejectedFor\(token\), INSIGHT_ANALYSIS_TIMEOUT_MS\)/);
-  assert.match(pageSource, /const evaluation = readInterviewEvaluation\(payload\);[\s\S]*?if \(insightAnalysisGate\.current\.isCurrent\(request\)\) \{[\s\S]*?setInsight\(evaluation\.analysis\);/);
+  assert.match(pageSource, /const evaluation = readInterviewEvaluation\(payload\);[\s\S]*?if \(insightAnalysisGate\.current\.isCurrent\(request, token\)\) \{[\s\S]*?setInsight\(evaluation\.analysis\);/);
   assert.match(pageSource, /setSavedSessions\(\(current\) => current\.map\(\(session\) => session\.id === selectedInsightSessionId[\s\S]*?evaluation_score: evaluation\.overallScore/);
-  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setInsightError/);
-  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setInsightLoading\(false\)/);
+  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request, token\)\) \{ setInsightError/);
+  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request, token\)\) setInsightLoading\(false\)/);
   assert.match(pageSource, /function selectInsightSession\(sessionId: string\)[\s\S]*?insightAnalysisAbort\.current\?\.abort\(\)/);
 });
 
 test("each manual insight request requires explicit provider-usage confirmation", () => {
   assert.equal(INSIGHT_ANALYSIS_TIMEOUT_MS, 75_000);
   assert.match(pageSource, /function requestInsightAnalysis\(\)[\s\S]*?setInsightConfirmOpen\(true\)/);
-  assert.match(pageSource, /function confirmInsightAnalysis\(\) \{ setInsightConfirmOpen\(false\); void analyzeInsight\(\); \}/);
+  assert.match(pageSource, /function confirmInsightAnalysis\(\) \{ setInsightConfirmOpen\(false\); if \(!token \|\| insightConfirmToken !== token\) return; void analyzeInsight\(\); \}/);
   assert.match(pageSource, /This first evaluation sends the selected transcript to your active AI provider/);
   assert.match(pageSource, /Provider usage may be metered and could incur charges/);
   assert.match(pageSource, /onClick=\{requestInsightAnalysis\}/);
@@ -98,7 +122,7 @@ test("checks only completed sessions and uses authenticated transcript requests"
     token: "owner-jwt",
     fetchImpl: async (url, options) => {
       requests.push({ url, options });
-      return Response.json(url.endsWith("/one/turns") ? [{ content: "answer" }] : [{ content: " " }]);
+      return Response.json(url.endsWith("/one/turns") ? [{ speaker: "candidate", content: "answer" }] : [{ speaker: "candidate", content: " " }]);
     },
   });
 
@@ -114,7 +138,7 @@ test("eligibility ordering follows the saved-session order despite parallel resp
     apiBase: "", token: "jwt",
     fetchImpl: async (url) => {
       if (url.includes("first")) await new Promise((resolve) => setTimeout(resolve, 5));
-      return Response.json([{ content: "answer" }]);
+      return Response.json([{ speaker: "candidate", content: "answer" }]);
     },
   });
   assert.deepEqual(result.eligibleIds, ["first", "second"]);

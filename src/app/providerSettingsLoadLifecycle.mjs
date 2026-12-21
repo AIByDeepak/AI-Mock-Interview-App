@@ -25,3 +25,18 @@ export function createProviderSettingsLoadLifecycle() {
     },
   };
 }
+
+/**
+ * Apply provider configuration and usage responses as soon as each one settles.
+ * A slow quota response must not hide the provider list or its actionable state.
+ */
+export function observeProviderSettingsLoads({ providersPromise, usagePromise, isCurrent, onProviders, onUsage }) {
+  const observe = (promise, callback) => Promise.resolve(promise).then(
+    (value) => { if (isCurrent()) callback({ status: "fulfilled", value }); },
+    (reason) => { if (isCurrent()) callback({ status: "rejected", reason }); },
+  );
+  return Promise.all([
+    observe(providersPromise, onProviders),
+    observe(usagePromise, onUsage),
+  ]);
+}

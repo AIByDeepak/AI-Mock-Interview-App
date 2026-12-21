@@ -9,7 +9,16 @@ export function sanitizeResumeExportText(value) {
   if (typeof value !== "string") throw new Error("Resume draft must be text.");
   if (value.length > MAX_RESUME_EXPORT_CHARS) throw new Error("Resume draft exceeds the 30000 character export limit.");
   const normalized = value.normalize("NFC").replace(/\r\n?/g, "\n");
-  return normalized.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+  // DOCX is XML-backed: lone UTF-16 surrogates and U+FFFE/U+FFFF are invalid
+  // XML characters. Keep valid supplementary characters such as emoji intact.
+  let xmlSafe = "";
+  for (const character of normalized) {
+    const codePoint = character.codePointAt(0);
+    xmlSafe += (codePoint >= 0xD800 && codePoint <= 0xDFFF || codePoint === 0xFFFE || codePoint === 0xFFFF)
+      ? " "
+      : character;
+  }
+  return xmlSafe.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
     .split("\n").map(line => line.replace(/[ \t]+$/g, "")).join("\n").trim();
 }
 

@@ -143,7 +143,7 @@ public class AiRuntimeService {
             requirePrimarySelection(ownerId, primary);
             try {
                 fallbackAttempted = true;
-                return invokeConfigured(ownerId, finalCandidate, provider, system, prompt, quotaReserved);
+                return invokeConfigured(ownerId, finalCandidate, provider, system, prompt, quotaReserved, primary);
             } catch (AiRequestQuotaService.LimitExceededException exception) {
                 throw exception;
             } catch (ResponseStatusException exception) {
@@ -178,6 +178,12 @@ public class AiRuntimeService {
     private String invokeConfigured(UUID ownerId, AiProviderService.StoredProvider stored,
                                     AiProviderService.Provider provider, String system, String prompt,
                                     boolean[] quotaReserved) {
+        return invokeConfigured(ownerId, stored, provider, system, prompt, quotaReserved, null);
+    }
+
+    private String invokeConfigured(UUID ownerId, AiProviderService.StoredProvider stored,
+                                    AiProviderService.Provider provider, String system, String prompt,
+                                    boolean[] quotaReserved, AiProviderService.StoredProvider expectedPrimary) {
         return circuitBreaker.execute(AiProviderCircuitBreaker.accountKey(ownerId, provider.id()), () -> {
             if (!quotaReserved[0]) {
                 quota.reserve(ownerId);
@@ -191,8 +197,36 @@ public class AiRuntimeService {
                 // Mark it sanitized and non-fallback so a damaged key cannot route elsewhere.
                 throw AiProviderErrors.credentialIntegrityFailure();
             }
+            if (expectedPrimary != null) {
+                // Revalidate after credential decryption, immediately before dispatch. A fallback
+                // opt-out, credential rotation, model change, or primary switch during decryption
+                // must not authorize this request with the earlier snapshot.
+                requirePrimarySelection(ownerId, expectedPrimary);
+                requireCurrentFallback(ownerId, stored);
+                if (provider.id().equalsIgnoreCase("openrouter")
+                    && !providers.isVerifiedZeroPriceOpenRouterModel(stored.model())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "The fallback model is no longer verified as zero-price. Retry after checking model pricing.");
+                }
+                // Pricing metadata lookup can itself take time. Recheck both account selections
+                // after it, so the prompt is not sent using consent revoked during that lookup.
+                requirePrimarySelection(ownerId, expectedPrimary);
+                requireCurrentFallback(ownerId, stored);
+            }
             return providerInvoker.generate(provider, key, stored.model(), system, prompt);
         });
+    }
+
+    private void requireCurrentFallback(UUID ownerId, AiProviderService.StoredProvider expected) {
+        AiProviderService.StoredProvider current = providers.configuredProviders(ownerId).stream()
+            .filter(configured -> configured.provider().equalsIgnoreCase(expected.provider()))
+            .findFirst().orElse(null);
+        if (current == null || !current.allowFallback()
+            || !current.model().equals(expected.model())
+            || !java.util.Objects.equals(current.encryptedApiKey(), expected.encryptedApiKey())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Fallback consent or provider settings changed before dispatch. Retry with the current selection.");
+        }
     }
 
     private static int fallbackRank(String provider) {

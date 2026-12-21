@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldResumeHandsFreeAfterSpeech, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { beginVoiceTurn, browserSpeechInputFallback, canApplyRecognitionResult, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, handsFreeRecognitionRestartDelay, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferHandsFreeSpeechRecovery, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldResumeHandsFreeAfterSpeech, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 const componentSource = readFileSync(new URL("./InterviewVoiceControls.tsx", import.meta.url), "utf8");
 
@@ -81,6 +81,35 @@ test("hands-free recognition resumes only after required AI follow-up playback c
   assert.match(componentSource, /return speechOutput\.current\.speak\(text, \{/);
   assert.match(componentSource, /continueHandsFreeAfterSpeech\(interviewerReply, playbackStatus \?\? "unavailable"\)/);
   assert.match(componentSource, /The AI follow-up was not played to completion[\s\S]*?listening is paused/);
+});
+
+test("hands-free capture allows an AI playback tail to clear before reopening recognition", () => {
+  assert.equal(handsFreeRecognitionRestartDelay({ speechPlaybackEnded: true }), 650);
+  assert.equal(handsFreeRecognitionRestartDelay({ speechPlaybackEnded: false }), 150);
+  assert.match(componentSource, /scheduleHandsFreeListening\(handsFreeRecognitionRestartDelay\(\{ speechPlaybackEnded: status === "ended" && speakRepliesRef\.current \}\)\)/);
+  assert.match(componentSource, /speechPlaybackEnded: Boolean\(speakRepliesRef\.current && text\.trim\(\) && lastCompletedSpokenReply\.current === text\)/);
+});
+
+test("failed or expected-canceled AI speech leaves hands-free paused with a visible retry", async () => {
+  for (const status of ["error", "timeout", "cancelled", "unavailable"]) {
+    assert.equal(shouldOfferHandsFreeSpeechRecovery({ status, speakReplies: true }), true);
+    assert.equal(shouldResumeHandsFreeAfterSpeech({ status, autoConversation: true, speakReplies: true }), false);
+  }
+  assert.equal(shouldOfferHandsFreeSpeechRecovery({ status: "ended", speakReplies: true }), false);
+  assert.equal(shouldOfferHandsFreeSpeechRecovery({ status: "cancelled", speakReplies: false }), false);
+  assert.match(componentSource, /shouldOfferHandsFreeSpeechRecovery\(\{ status, speakReplies: speakRepliesRef\.current \}\)/);
+  assert.match(componentSource, /setSpeechRetryForReply\(text\)/);
+
+  let utterance;
+  const output = createSpeechOutputController({
+    speechSynthesis: { speak(value) { utterance = value; }, cancel() {} },
+    createUtterance: (text) => ({ text }),
+  });
+  const pending = output.speak("Can you explain the tradeoff?");
+  utterance.onerror({ error: "canceled" });
+  const playback = await pending;
+  assert.deepEqual(playback, { status: "error" });
+  assert.equal(shouldOfferHandsFreeSpeechRecovery({ status: playback.status, speakReplies: true }), true);
 });
 
 test("a manual voice capture stops for a new spoken AI reply without interrupting hands-free or cloud turns", () => {
@@ -241,6 +270,8 @@ test("push-to-talk interruption clears the pending auto reply so later replies a
 });
 
 test("hands-free recognition starts after AI speech completes and auto-submits only final speech after silence", () => {
+  assert.match(componentSource, /canApplyRecognitionResult\(\{ componentMounted: componentMounted\.current, isCurrentRecognizer: recognition\.current === instance, isStoppingRecognizer: stoppingRecognition\.current === instance \}\)/);
+  assert.match(componentSource, /instance\.onresult = \(event\) => \{\s*if \(!canApplyRecognitionResult/);
   assert.match(componentSource, /collectNewFinalSpeechSegments\(event\.results, seenFinalIndexes\)/);
   assert.match(componentSource, /shouldAutoSubmitRecognizedTranscript\(autoConversationRef\.current, pushToTalkRef\.current\.isActive\(\)\)/);
   assert.match(componentSource, /silenceSubmitter\.current\?\.add\(transcript\)/);
@@ -250,6 +281,14 @@ test("hands-free recognition starts after AI speech completes and auto-submits o
   assert.match(componentSource, /onVoiceSubmit\?: \(transcript: string\) => Promise<string \| void>/);
   assert.match(componentSource, /if \(enabled\) \{[\s\S]*?releaseSpeechRecognition\(current, "abort"\)[\s\S]*?continueHandsFreeAfterOpening\(openingReply\)/);
   assert.match(componentSource, /disabled=\{!onVoiceSubmit \|\| \(!autoConversation && !canSpeak\)/);
+});
+
+test("late recognition results are discarded after stop, replacement, or component cleanup", () => {
+  assert.equal(canApplyRecognitionResult({ componentMounted: true, isCurrentRecognizer: true }), true);
+  assert.equal(canApplyRecognitionResult({ componentMounted: true, isCurrentRecognizer: false, isStoppingRecognizer: true }), true, "intentional manual stop may receive the browser's final result flush");
+  assert.equal(canApplyRecognitionResult({ componentMounted: true, isCurrentRecognizer: false }), false);
+  assert.equal(canApplyRecognitionResult({ componentMounted: false, isCurrentRecognizer: true }), false);
+  assert.equal(canApplyRecognitionResult({ componentMounted: false, isCurrentRecognizer: false, isStoppingRecognizer: true }), false, "unmount rejects a pending result");
 });
 
 test("opening speech canceled by enabling hands-free is replayed before recognition resumes", () => {
@@ -312,13 +351,42 @@ test("manual stop preserves final result delivery until onend, then removes hand
     onend: () => events.push("ended"),
     stop: () => events.push("stop"),
   };
-  assert.equal(stopSpeechRecognitionAndCollectFinalResult(recognition), true);
+  assert.equal(stopSpeechRecognitionAndCollectFinalResult(recognition, () => events.push("cleanup")), true);
   assert.deepEqual(events, ["stop"]);
   assert.equal(typeof recognition.onresult, "function");
   recognition.onresult({});
   recognition.onend({});
-  assert.deepEqual(events, ["stop", "final-result", "ended"]);
+  assert.deepEqual(events, ["stop", "final-result", "ended", "cleanup"]);
   assert.deepEqual([recognition.onresult, recognition.onerror, recognition.onend], [null, null, null]);
+});
+
+test("manual stop applies the browser's final result before releasing the stopped-recognizer allowance", () => {
+  let currentRecognizer = null;
+  let stoppingRecognizer = null;
+  let transcript = "";
+  const instance = {
+    onresult: null,
+    onstart: null,
+    onerror: null,
+    onend: null,
+    stop() {
+      this.onresult?.({ results: [{ isFinal: true, 0: { transcript: "final words" } }] });
+      this.onend?.();
+    },
+  };
+  instance.onresult = (event) => {
+    if (!canApplyRecognitionResult({ componentMounted: true, isCurrentRecognizer: currentRecognizer === instance, isStoppingRecognizer: stoppingRecognizer === instance })) return;
+    transcript = collectNewFinalSpeechSegments(event.results).join(" ");
+  };
+  instance.onend = () => {};
+  currentRecognizer = instance;
+  currentRecognizer = null;
+  stoppingRecognizer = instance;
+  stopSpeechRecognitionAndCollectFinalResult(instance, () => { stoppingRecognizer = null; });
+
+  assert.equal(transcript, "final words");
+  assert.equal(stoppingRecognizer, null);
+  assert.equal(instance.onresult, null);
 });
 
 test("intentional speech cancellation is distinct from playback failure", () => {

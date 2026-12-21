@@ -4,18 +4,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Wifi } from "lucide-react";
 import { providerCredentialLabel, providerInferenceClass, providerInferenceLabel } from "./providerStatusModel.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
-import { createProviderSettingsLoadLifecycle } from "./providerSettingsLoadLifecycle.mjs";
+import { createProviderSettingsLoadLifecycle, observeProviderSettingsLoads } from "./providerSettingsLoadLifecycle.mjs";
 import { isCurrentProviderOperation, isCurrentProviderSession } from "./providerSession.mjs";
-import { providerUsageView, PROVIDER_USAGE_TIMEOUT_MS } from "./providerSettingsUsage.mjs";
+import { parseProviderUsage, providerUsageView, PROVIDER_SETTINGS_TIMEOUT_MS, PROVIDER_WAKE_HINT_DELAY_MS } from "./providerSettingsUsage.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type Provider = { id: string; name: string; model: string; configured: boolean; active: boolean; family: string; allowFallback: boolean; credentialState: "missing" | "saved"; selectionState: "inactive" | "active"; inferenceState: "untested" | "verified" | "unavailable" | "rate_limited" | "billing_blocked"; inferenceVerified: boolean; inferenceTestedModel: string; inferenceTestedAt: string; circuitState: "closed" | "open" | "half_open" };
 type Usage = { dailyLimit: number; serverMax: number; requestsUsed: number; requestsRemaining: number };
+type SettingsLoadResult<T> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: unknown };
 
 export default function AiProviderSettings({ token, onConfigured, onSessionRejected }: { token: string; onConfigured: (configured: boolean) => void; onSessionRejected: (message: string) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [usageStatus, setUsageStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [usageWakeHint, setUsageWakeHint] = useState(false);
   const [usageError, setUsageError] = useState("");
   const [usageOwnerToken, setUsageOwnerToken] = useState("");
   const [dailyLimitInput, setDailyLimitInput] = useState("");
@@ -46,36 +48,42 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   const load = useCallback(async () => {
     const generation = loadLifecycle.begin();
     setUsageStatus("loading");
+    setUsageWakeHint(false);
     setUsageError("");
-    const [providersResult, usageResult] = await Promise.allSettled([
-      request("/api/ai/providers", { signal: generation.signal }) as Promise<Provider[]>,
-      request("/api/ai/usage", { signal: generation.signal }, PROVIDER_USAGE_TIMEOUT_MS) as Promise<Usage>,
-    ]);
-    if (!loadLifecycle.isCurrent(generation.generation)) return;
-    if (providersResult.status === "fulfilled") {
-      const items = providersResult.value;
-      setProviders(items);
-      const selectedProvider = items.find((provider) => provider.id === selected);
-      setModel(selectedProvider?.configured ? selectedProvider.model : "");
-      onConfigured(items.some((item) => item.active));
-      setError("");
-    } else {
-      setProviders([]);
-      onConfigured(false);
-      setError(providersResult.reason instanceof Error ? providersResult.reason.message : "Could not load provider settings.");
-    }
-    if (usageResult.status === "fulfilled") {
-      setUsage(usageResult.value);
-      setUsageOwnerToken(token);
-      setDailyLimitInput(String(usageResult.value.dailyLimit));
-      setUsageStatus("ready");
-    } else {
-      setUsage(null);
-      setUsageOwnerToken(token);
-      setDailyLimitInput("");
-      setUsageStatus("error");
-      setUsageError(usageResult.reason instanceof Error ? usageResult.reason.message : "Could not load daily request usage.");
-    }
+    await observeProviderSettingsLoads({
+      providersPromise: request("/api/ai/providers", { signal: generation.signal }, PROVIDER_SETTINGS_TIMEOUT_MS) as Promise<Provider[]>,
+      usagePromise: request("/api/ai/usage", { signal: generation.signal }, PROVIDER_SETTINGS_TIMEOUT_MS) as Promise<Usage>,
+      isCurrent: () => loadLifecycle.isCurrent(generation.generation),
+      onProviders: (result: SettingsLoadResult<Provider[]>) => {
+        if (result.status === "fulfilled") {
+          const items = result.value as Provider[];
+          setProviders(items);
+          const selectedProvider = items.find((provider) => provider.id === selected);
+          setModel(selectedProvider?.configured ? selectedProvider.model : "");
+          onConfigured(items.some((item) => item.active));
+          setError("");
+        } else {
+          setProviders([]);
+          onConfigured(false);
+          setError(result.reason instanceof Error ? result.reason.message : "Could not load provider settings.");
+        }
+      },
+      onUsage: (result: SettingsLoadResult<Usage>) => {
+        if (result.status === "fulfilled") {
+          const currentUsage = result.value as Usage;
+          setUsage(currentUsage);
+          setUsageOwnerToken(token);
+          setDailyLimitInput(String(currentUsage.dailyLimit));
+          setUsageStatus("ready");
+        } else {
+          setUsage(null);
+          setUsageOwnerToken(token);
+          setDailyLimitInput("");
+          setUsageStatus("error");
+          setUsageError(result.reason instanceof Error ? result.reason.message : "Could not load daily request usage.");
+        }
+      },
+    });
     loadLifecycle.finish(generation.generation);
   }, [loadLifecycle, onConfigured, request, selected, token]);
 
@@ -93,6 +101,7 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
       setUsage(null);
       setUsageOwnerToken("");
       setUsageStatus("loading");
+      setUsageWakeHint(false);
       setDailyLimitInput("");
       setUsageSaveState("idle");
       setUsageSaveMessage("");
@@ -106,6 +115,12 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
     }, 0);
     return () => window.clearTimeout(timer);
   }, [onConfigured, token]);
+
+  useEffect(() => {
+    if (usageStatus !== "loading") return;
+    const timer = window.setTimeout(() => setUsageWakeHint(true), PROVIDER_WAKE_HINT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [usageStatus, token]);
 
   const current = providers.find((provider) => provider.id === selected);
   const visibleUsage = providerUsageView({ ownerToken: usageOwnerToken, currentToken: token, status: usageStatus, usage, error: usageError });
@@ -194,9 +209,9 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
     setUsageSaveState("saving"); setUsageSaveMessage("");
     setBusy(true); setError(""); setNotice("");
     try {
-      const updated = await request("/api/ai/usage/limit", {
+      const updated = parseProviderUsage(await request("/api/ai/usage/limit", {
         method: "PUT", body: JSON.stringify({ dailyLimit: requestedLimit }),
-      }) as Usage;
+      }));
       if (!isCurrentProviderSession(submittedToken, currentToken.current)) return;
       setUsage(updated); setDailyLimitInput(String(updated.dailyLimit));
       setUsageSaveState("saved");
@@ -221,7 +236,7 @@ export default function AiProviderSettings({ token, onConfigured, onSessionRejec
   return <div className="provider-settings">
     <div className="page-title"><div className="eyebrow">AI CONTROL CENTER</div><h1>AI providers &amp; API keys</h1><p>Connect your own provider credentials. Keys are encrypted by the backend and never sent back to this page.</p></div>
     <div className="provider-security-note"><ShieldCheck size={19}/><span><b>Encrypted per account</b><small>Your credential is encrypted at rest, scoped to your user account, and only shown once when you enter it. Provider traffic is sent from the InterviewOS backend.</small></span></div>
-    <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p aria-live="polite">{visibleUsage.status === "loading" ? "Loading today's request usage…" : visibleUsage.status === "error" ? `Usage unavailable: ${visibleUsage.error}` : visibleUsage.usage ? `${visibleUsage.usage.requestsUsed} requests used · ${visibleUsage.usage.requestsRemaining} remaining today (UTC)` : "Daily usage is unavailable."}</p>{visibleUsage.status === "error" && <button type="button" className="provider-secondary" onClick={() => void load()} disabled={busy}><RefreshCw size={14}/> Retry usage</button>}</div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={visibleUsage.usage?.serverMax ?? 100} step={1} value={visibleUsage.usage ? dailyLimitInput : ""} onChange={(event) => { setDailyLimitInput(event.target.value); setUsageSaveState("idle"); setUsageSaveMessage(""); }} disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage}>{usageSaveState === "saving" ? "Saving…" : "Save cap"}</button></form>{usageSaveState !== "idle" && <p className={usageSaveState === "error" ? "provider-error" : "provider-success"} role={usageSaveState === "error" ? "alert" : "status"} aria-live="polite">{usageSaveState === "saving" ? "Saving daily request cap…" : usageSaveState === "saved" ? "Daily request cap saved." : usageSaveMessage}</p>}<small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
+    <section className="provider-quota-card" aria-labelledby="provider-quota-title"><div><div className="eyebrow">REQUEST GUARDRAIL</div><h2 id="provider-quota-title">Daily AI request cap</h2><p aria-live="polite">{visibleUsage.status === "loading" ? usageWakeHint ? "Waiting for the API to wake from inactivity…" : "Loading today's request usage…" : visibleUsage.status === "error" ? `Usage unavailable: ${visibleUsage.error}` : visibleUsage.usage ? `${visibleUsage.usage.requestsUsed} requests used · ${visibleUsage.usage.requestsRemaining} remaining today (UTC)` : "Daily usage is unavailable."}</p>{visibleUsage.status === "loading" && usageWakeHint && <small>The free backend may take a few minutes to start. This request is bounded and will show a retry option if the service does not respond.</small>}{visibleUsage.status === "error" && <button type="button" className="provider-secondary" onClick={() => void load()} disabled={busy}><RefreshCw size={14}/> Retry usage</button>}</div><form onSubmit={(event) => void saveDailyLimit(event)}><label>Maximum requests per UTC day<input aria-label="Maximum AI requests per UTC day" type="number" min={1} max={visibleUsage.usage?.serverMax ?? 100} step={1} value={visibleUsage.usage ? dailyLimitInput : ""} onChange={(event) => { setDailyLimitInput(event.target.value); setUsageSaveState("idle"); setUsageSaveMessage(""); }} disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage} required/></label><button type="submit" className="provider-secondary" disabled={busy || visibleUsage.status !== "ready" || !visibleUsage.usage}>{usageSaveState === "saving" ? "Saving…" : "Save cap"}</button></form>{usageSaveState !== "idle" && <p className={usageSaveState === "error" ? "provider-error" : "provider-success"} role={usageSaveState === "error" ? "alert" : "status"} aria-live="polite">{usageSaveState === "saving" ? "Saving daily request cap…" : usageSaveState === "saved" ? "Daily request cap saved." : usageSaveMessage}</p>}<small>This caps request count only. Token usage, model pricing, and dollar spend are not measured or capped here; check your provider’s billing controls.</small></section>
     <div className="provider-layout">
       <div className="provider-list">{providers.map((provider) => <button type="button" key={provider.id} className={`provider-choice ${selected === provider.id ? "selected" : ""}`} onClick={() => { setSelected(provider.id); setModel(provider.configured ? provider.model : ""); setModels([]); setApiKey(""); setShowApiKey(false); setNotice(""); setError(""); setBusy(false); }}><span className="provider-logo">{provider.name.slice(0, 1)}</span><span className="provider-choice-text"><b>{provider.name}</b><small>{provider.model}</small></span><span className="provider-state-stack"><span className={`provider-state-chip ${provider.configured ? "connected" : "missing"}`}>{providerCredentialLabel(provider)}</span><span className={`provider-state-chip ${providerInferenceClass(provider)}`}>Inference · {providerInferenceLabel(provider)}</span></span></button>)}</div>
       <section className="provider-card">

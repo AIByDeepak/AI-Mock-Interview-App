@@ -81,6 +81,7 @@ export default function CodingStudio({ token }: { token: string }) {
 
   function updateSource(value: string) {
     cancelPendingRun();
+    setError("");
     setReview(""); setExecution(null);
     setSourceExceededLimit(value.length > MAX_SOURCE_CHARS);
     setSourceStorageKey(storageNamespace);
@@ -91,6 +92,7 @@ export default function CodingStudio({ token }: { token: string }) {
 
   function updateStdin(value: string) {
     cancelPendingRun();
+    setError("");
     setExecution(null);
     setStdinExceededLimit(value.length > MAX_STDIN_CHARS);
     setStdinStorageKey(storageNamespace);

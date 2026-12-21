@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Target } from "lucide-react";
 import styles from "./LearningPathStudio.module.css";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningPlanSyncStatusForAccount, learningTopicChecklist, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeLearningPlanPayload, normalizeTargetRole, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanRequestFailure, learningPlanStorageErrorForAccount, learningPlanSyncStatusForAccount, learningSessionsForAccount, learningTopicChecklist, limitTargetRoleDraft, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_WEEKLY_TARGET, MIN_DAILY_TARGET, MIN_WEEKLY_TARGET, normalizeLearningPlanPayload, practiceModePreferenceMatch, readLearningPlan, readLearningPlanSnapshot, recommendPracticeModes, weeklySessionProgress, writeLearningPlan } from "./learningPathModel.mjs";
 
 type SavedSession = { mode: string; created_at: string };
 
@@ -24,13 +24,15 @@ function readPlanSnapshot(accountId: string) {
   catch { return DEFAULT_PLAN_SNAPSHOT; }
 }
 
-export default function LearningPathStudio({ token, modes, sessions, onStartPractice }: {
+export default function LearningPathStudio({ token, ownerToken, modes, sessions, onStartPractice }: {
   token: string;
+  ownerToken: string;
   modes: string[];
   sessions: SavedSession[];
   onStartPractice: (mode: string) => void;
 }) {
   const accountId = accountScopeFromJwt(token);
+  const accountSessions = learningSessionsForAccount({ token, ownerToken, sessions });
   const planSnapshot = useSyncExternalStore(
     (callback) => subscribeLearningGoal(callback),
     () => readPlanSnapshot(accountId),
@@ -49,6 +51,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
   const visibleSyncError = syncError?.accountId === accountId ? syncError : null;
   const [syncRetry, setSyncRetry] = useState(0);
   const [saveRetry, setSaveRetry] = useState(0);
+  const [targetRoleDraft, setTargetRoleDraft] = useState<{ accountId: string; value: string } | null>(null);
   const [remoteReadyVersion, setRemoteReadyVersion] = useState(0);
   const planRevision = useRef(0);
   const unsyncedAccount = useRef("");
@@ -82,7 +85,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
     const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 8_000);
     void fetch(`${API_BASE}/api/learning-plan`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error(`Could not load account learning plan (HTTP ${response.status}).`);
+        if (!response.ok) throw new Error(learningPlanRequestFailure(response.status, "load"));
         return normalizeLearningPlanPayload(await response.json());
       })
       .then((remotePlan) => {
@@ -128,7 +131,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
         body: JSON.stringify(learningPlanRequestBody(plan)),
         signal: controller.signal,
       }).then(async (response) => {
-        if (!response.ok) throw new Error(`Could not sync account learning plan (HTTP ${response.status}).`);
+        if (!response.ok) throw new Error(learningPlanRequestFailure(response.status, "save"));
         normalizeLearningPlanPayload(await response.json());
         if (!active || generation !== saveGeneration.current) return;
         if (remoteReady.current?.token === token && remoteReady.current.accountId === accountId) remoteReady.current.snapshot = snapshot;
@@ -144,9 +147,9 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
     return () => { active = false; window.clearTimeout(debounce); window.clearTimeout(timeout); controller.abort(); };
   }, [accountId, token, planSnapshot, plan, remoteReadyVersion, saveRetry, setAccountSyncStatus]);
 
-  const progress = useMemo(() => weeklySessionProgress(sessions, plan.weeklyTarget, clockNow), [sessions, plan.weeklyTarget, clockNow]);
-  const dailyProgress = useMemo(() => dailySessionProgress(sessions, plan.dailyTarget, clockNow), [sessions, plan.dailyTarget, clockNow]);
-  const recommendations = useMemo(() => recommendPracticeModes(sessions, modes, 4, clockNow, plan), [sessions, modes, plan, clockNow]);
+  const progress = useMemo(() => weeklySessionProgress(accountSessions, plan.weeklyTarget, clockNow), [accountSessions, plan.weeklyTarget, clockNow]);
+  const dailyProgress = useMemo(() => dailySessionProgress(accountSessions, plan.dailyTarget, clockNow), [accountSessions, plan.dailyTarget, clockNow]);
+  const recommendations = useMemo(() => recommendPracticeModes(accountSessions, modes, 4, clockNow, plan), [accountSessions, modes, plan, clockNow]);
   const topicEntries = useMemo(() => learningTopicChecklist(modes, plan.completedTopics), [modes, plan.completedTopics]);
 
   function updatePlan(updates: Partial<ReturnType<typeof readLearningPlan>>) {
@@ -182,7 +185,7 @@ export default function LearningPathStudio({ token, modes, sessions, onStartPrac
           </select>
         </label>
         <label className={styles.preferenceField}>Target role
-          <input aria-label="Target role" type="text" value={plan.targetRole} maxLength={MAX_TARGET_ROLE_CHARS} placeholder="e.g. Backend Engineer" onChange={(event) => updatePlan({ targetRole: normalizeTargetRole(event.target.value) })}/>
+          <input aria-label="Target role" type="text" value={targetRoleDraft && targetRoleDraft.accountId === accountId ? targetRoleDraft.value : plan.targetRole} maxLength={MAX_TARGET_ROLE_CHARS} placeholder="e.g. Backend Engineer" onChange={(event) => { const value = limitTargetRoleDraft(event.target.value); setTargetRoleDraft({ accountId, value }); updatePlan({ targetRole: value }); }} onBlur={() => { if (targetRoleDraft?.accountId === accountId) setTargetRoleDraft(null); }}/>
           <small>{plan.targetRole.length}/{MAX_TARGET_ROLE_CHARS} · synced to your account; the browser copy works offline</small>
         </label>
       </div>

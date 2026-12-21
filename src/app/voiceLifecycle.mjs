@@ -159,6 +159,19 @@ export function shouldResumeHandsFreeAfterSpeech({ status, autoConversation, spe
   return Boolean(autoConversation && (!speakReplies || status === "ended"));
 }
 
+export const HANDS_FREE_RECOGNITION_RESTART_DELAY_MS = 150;
+export const HANDS_FREE_POST_TTS_ECHO_GUARD_MS = 650;
+
+/** Let the playback tail clear before opening the microphone to avoid capturing the AI's final words. */
+export function handsFreeRecognitionRestartDelay({ speechPlaybackEnded }) {
+  return speechPlaybackEnded ? HANDS_FREE_POST_TTS_ECHO_GUARD_MS : HANDS_FREE_RECOGNITION_RESTART_DELAY_MS;
+}
+
+/** If speech is required for hands-free, any incomplete playback needs a visible recovery action. */
+export function shouldOfferHandsFreeSpeechRecovery({ status, speakReplies }) {
+  return Boolean(speakReplies && status !== "ended");
+}
+
 /** Manual speech capture must stop before a new interviewer reply is spoken. */
 export function shouldStopManualCaptureForReply({ listening, cloudRecording, autoConversation, autoReplyPending, hasNewReply, canSpeak, speechAvailable, speakReplies }) {
   return Boolean(listening && !cloudRecording && !autoConversation && !autoReplyPending && hasNewReply && canSpeak && speechAvailable && speakReplies);
@@ -251,6 +264,11 @@ export function canApplyVoiceResult({ componentMounted, requestIsCurrent }) {
   return Boolean(componentMounted && requestIsCurrent);
 }
 
+/** Drop late speech-recognition events after stop, replacement, or unmount. */
+export function canApplyRecognitionResult({ componentMounted, isCurrentRecognizer, isStoppingRecognizer = false }) {
+  return Boolean(componentMounted && (isCurrentRecognizer || isStoppingRecognizer));
+}
+
 export function shouldAutoSubmitRecognizedTranscript(handsFreeEnabled, pushToTalkActive) {
   return Boolean(handsFreeEnabled && !pushToTalkActive);
 }
@@ -292,13 +310,14 @@ export function releaseSpeechRecognition(recognition, action = "stop") {
 }
 
 /** Stop manual capture while retaining onresult until the browser flushes its final result. */
-export function stopSpeechRecognitionAndCollectFinalResult(recognition) {
+export function stopSpeechRecognitionAndCollectFinalResult(recognition, onComplete) {
   if (!recognition) return false;
   const onend = recognition.onend;
   const cleanup = () => {
     recognition.onresult = null;
     recognition.onerror = null;
     recognition.onend = null;
+    onComplete?.();
   };
   recognition.onerror = null;
   recognition.onend = (event) => {

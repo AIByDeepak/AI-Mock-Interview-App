@@ -10,7 +10,7 @@ const AnalyticsScene = dynamic(() => import("./AnalyticsScene"), {
   loading: () => <div className={styles.sceneLoading} role="status">Loading the visual summary…</div>,
 });
 
-type SavedSession = { mode: string; status: string; created_at: string; duration_seconds?: number | null; evaluation_score?: number | null };
+type SavedSession = { id?: string; mode: string; status: string; created_at: string; duration_seconds?: number | null; evaluation_score?: number | null };
 
 export default function AnalyticsStudio({ sessions }: { sessions: SavedSession[] }) {
   const summary = summarizeSavedSessions(sessions) as {

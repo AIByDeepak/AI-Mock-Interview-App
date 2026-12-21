@@ -1,13 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, limitUmlMemberDraft, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagram, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt, MAX_DIAGRAM_IMPORT_BYTES, MAX_UML_MEMBERS_PER_KIND, NODE_KINDS } from "./designDiagram.mjs";
+import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDesignExample, createDiagramHistory, designDiagramForDisplay, isDiagramImportFileWithinLimit, layoutSequenceDiagram, limitUmlMemberDraft, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagram, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt, MAX_DIAGRAM_IMPORT_BYTES, MAX_UML_MEMBERS_PER_KIND, NODE_KINDS } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
   { id: "b", kind: "database", title: "DB", detail: "Stores records", x: 280, y: 30 },
 ];
 const emptyEdges = { nodes, edges: [] };
+
+test("previous account board data stays hidden until the active board is ready", () => {
+  const privateBoard = { nodes, edges: [{ id: "e1", from: "a", to: "b", label: "owns" }] };
+  assert.deepEqual(designDiagramForDisplay(privateBoard, false), { nodes: [], edges: [] });
+  assert.equal(designDiagramForDisplay(privateBoard, true), privateBoard);
+});
+
+test("HLD and LLD examples create editable, connected diagrams", () => {
+  let id = 0;
+  const nextId = () => `example-${++id}`;
+  const hld = createDesignExample("HLD", nextId);
+  const lld = createDesignExample("LLD", nextId);
+  assert.equal(hld.nodes.length, 5);
+  assert.equal(hld.edges.length, hld.nodes.length - 1);
+  assert.ok(hld.nodes.some((node) => node.kind === "database"));
+  assert.equal(parseDiagram(hld)?.nodes.length, 5);
+  assert.equal(lld.nodes.length, 3);
+  assert.equal(lld.edges.length, 2);
+  assert.ok(lld.nodes.every((node) => node.attributes?.length && node.methods?.length));
+  assert.equal(parseDiagram(lld)?.nodes.length, 3);
+  assert.ok(lld.edges.every((edge) => edge.label === "calls"));
+});
 
 test("export blob URLs are revoked on a later task after the download click", () => {
   let scheduled;

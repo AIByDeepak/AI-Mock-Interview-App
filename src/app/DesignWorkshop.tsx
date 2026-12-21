@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, MoveDown, MoveLeft, MoveRight, MoveUp, Plus, Redo2, RotateCcw, Server, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, limitUmlMemberDraft, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDesignExample, createDiagramHistory, designDiagramForDisplay, isDiagramImportFileWithinLimit, layoutSequenceDiagram, limitUmlMemberDraft, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
 import { loadDesignBoard, saveDesignBoard, saveLocalDesignBoard } from "./designBoardPersistence.mjs";
 import { rasterizeDesignDiagramSvg, renderDesignDiagramSvg } from "./designDiagramExport.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
@@ -144,8 +144,9 @@ export default function DesignWorkshop({ token }: { token: string }) {
     persistence.current?.schedule(diagram);
   }, [diagram, mode, ready]);
 
-  const selected = diagram.nodes.find((node) => node.id === selectedId);
-  const selectedPeers = useMemo(() => diagram.nodes.filter((node) => node.id !== selectedId), [diagram.nodes, selectedId]);
+  const visibleDiagram = designDiagramForDisplay(diagram, ready) as SavedDiagram;
+  const selected = visibleDiagram.nodes.find((node) => node.id === selectedId);
+  const selectedPeers = visibleDiagram.nodes.filter((node) => node.id !== selectedId);
   function updateDiagram(next: SavedDiagram | ((current: SavedDiagram) => SavedDiagram)) {
     const value = typeof next === "function" ? next(diagram) : next;
     setDiagram(history.current[mode].commit(value));
@@ -157,6 +158,15 @@ export default function DesignWorkshop({ token }: { token: string }) {
     const snapshot = history.current[mode][action]();
     setDiagram(snapshot);
     setHistoryState({ canUndo: history.current[mode].canUndo(), canRedo: history.current[mode].canRedo() });
+  }
+
+  function loadExample() {
+    if (!ready) return;
+    const example = createDesignExample(mode) as SavedDiagram;
+    updateDiagram(example);
+    setCanvasSize((current) => ({ ...current, height: Math.max(current.height, 260) }));
+    setSelectedId(example.nodes[0]?.id ?? "");
+    setNotice(`${mode} example loaded. Edit the components and connections to fit your design.`);
   }
 
   function addNode(kind: NodeKind) {
@@ -374,8 +384,8 @@ export default function DesignWorkshop({ token }: { token: string }) {
     updateDiagram(freshDiagram()); setSelectedId(""); setNotice("Board cleared.");
   }
 
-  const positions = new Map(diagram.nodes.map((node) => [node.id, node]));
-  const sequenceLayout = layoutSequenceDiagram(diagram) as {
+  const positions = new Map(visibleDiagram.nodes.map((node) => [node.id, node]));
+  const sequenceLayout = layoutSequenceDiagram(visibleDiagram) as {
     participants: { id: string; title: string; detail: string; x: number; centerX: number; index: number }[];
     messages: { id: string; from: string; to: string; label: string; order: number; y: number }[];
     participantWidth: number; width: number; height: number; lifelineTop: number; lifelineBottom: number;
@@ -390,6 +400,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
       <div className={styles.palette} aria-label="Add design component">
         {(mode === "HLD" ? ["client","load-balancer","api-gateway","service","cache","database","queue","cdn","object-storage","kubernetes"] as NodeKind[] : ["class","interface","participant","service","database","queue"] as NodeKind[]).map((kind) => { const Icon = icons[kind]; return <button key={kind} className={styles.tool} onClick={() => addNode(kind)}><Icon size={15}/><span>{templates[kind].title}</span><Plus size={12}/></button>; })}
       </div>
+      <button type="button" className={styles.action} onClick={loadExample} disabled={!ready} aria-label={`Load ${mode} example diagram`}>Load example</button>
       {mode === "LLD" && <div className={styles.viewToggle} role="group" aria-label="LLD diagram view">
         <button type="button" className={lldView === "graph" ? styles.modeActive : ""} aria-pressed={lldView === "graph"} onClick={() => setLldView("graph")}>Graph</button>
         <button type="button" className={lldView === "sequence" ? styles.modeActive : ""} aria-pressed={lldView === "sequence"} onClick={() => setLldView("sequence")}>Sequence</button>
@@ -397,12 +408,12 @@ export default function DesignWorkshop({ token }: { token: string }) {
       <div className={styles.actions} role="group" aria-label="Diagram editing actions">
         <button onClick={() => restoreHistory("undo")} className={styles.action} disabled={!ready || !historyState.canUndo} aria-label="Undo diagram change" title="Undo (Ctrl/Command+Z)"><Undo2 size={14}/> Undo</button>
         <button onClick={() => restoreHistory("redo")} className={styles.action} disabled={!ready || !historyState.canRedo} aria-label="Redo diagram change" title="Redo (Ctrl/Command+Shift+Z)"><Redo2 size={14}/> Redo</button>
-        <button onClick={autoLayout} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Automatically arrange components" title="Arrange components in a non-overlapping grid"><Layers3 size={14}/> Auto layout</button>
+        <button onClick={autoLayout} className={styles.action} disabled={!ready || !visibleDiagram.nodes.length} aria-label="Automatically arrange components" title="Arrange components in a non-overlapping grid"><Layers3 size={14}/> Auto layout</button>
         <button onClick={exportDiagram} className={styles.action} disabled={!ready} aria-label="Export diagram as JSON"><ArrowDownToLine size={14}/> Export</button>
         <button onClick={() => void exportDiagramImage("svg")} className={styles.action} disabled={!ready} aria-label="Download diagram as SVG">SVG</button>
         <button onClick={() => void exportDiagramImage("png")} className={styles.action} disabled={!ready} aria-label="Download diagram as PNG">PNG</button>
         <label className={styles.action} aria-label={`Import ${mode} diagram JSON`}>Import<input className={styles.fileInput} type="file" accept="application/json,.json" disabled={!ready} onChange={importDiagram}/></label>
-        <button onClick={resetDiagram} className={styles.action} disabled={!ready || !diagram.nodes.length} aria-label="Clear diagram board"><RotateCcw size={14}/> Clear board</button>
+        <button onClick={resetDiagram} className={styles.action} disabled={!ready || !visibleDiagram.nodes.length} aria-label="Clear diagram board"><RotateCcw size={14}/> Clear board</button>
       </div>
       <div className={styles.viewControls} role="group" aria-label="Diagram view controls">
         <button className={styles.action} onClick={() => zoom(0.9)} disabled={!ready} aria-label="Zoom out" title="Zoom out (Ctrl/Command+-)"><ZoomOut size={14}/></button>
@@ -447,10 +458,10 @@ export default function DesignWorkshop({ token }: { token: string }) {
           {sequenceLayout.hasParticipants && !sequenceLayout.hasMessages && <div className={styles.sequenceEmpty} role="status"><b>Participants are ready; no messages yet</b><small>Add another participant, then create a connection in Graph view. Connections become sequence messages in their saved order.</small><div className={styles.sequenceEmptyActions}><button type="button" className={styles.action} disabled={!ready} onClick={() => { setLldView("graph"); addNode("participant"); }}>Add participant</button><button type="button" className={styles.action} disabled={!ready} onClick={() => setLldView("graph")}>Open graph view</button></div></div>}
         </> : <>
         <svg className={styles.edges} width={canvasSize.width} height={canvasSize.height} viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`} aria-hidden="true">
-          {diagram.edges.map((edge) => { const from = positions.get(edge.from), to = positions.get(edge.to); if (!from || !to) return null; const x1=from.x+NODE_WIDTH/2,y1=from.y+NODE_HEIGHT/2,x2=to.x+NODE_WIDTH/2,y2=to.y+NODE_HEIGHT/2; return <g key={edge.id}><line x1={x1} y1={y1} x2={x2} y2={y2}/><text x={(x1+x2)/2} y={(y1+y2)/2-7}>{edge.label}</text></g>; })}
+          {visibleDiagram.edges.map((edge) => { const from = positions.get(edge.from), to = positions.get(edge.to); if (!from || !to) return null; const x1=from.x+NODE_WIDTH/2,y1=from.y+NODE_HEIGHT/2,x2=to.x+NODE_WIDTH/2,y2=to.y+NODE_HEIGHT/2; return <g key={edge.id}><line x1={x1} y1={y1} x2={x2} y2={y2}/><text x={(x1+x2)/2} y={(y1+y2)/2-7}>{edge.label}</text></g>; })}
         </svg>
-        {!diagram.nodes.length && <div className={styles.empty}><span><Layers3 size={20}/></span><b>Your {mode} board is ready</b><small>Add components, drag them into place, then connect selected items from the inspector.</small></div>}
-        {diagram.nodes.map((node) => { const Icon = icons[node.kind]; return <article key={node.id} data-diagram-node="true" role="button" aria-pressed={selectedId === node.id} className={`${styles.node} ${selectedId === node.id ? styles.nodeSelected : ""}`} style={{ left: node.x, top: node.y, touchAction: "none" }} onClick={() => setSelectedId(node.id)} onPointerDown={(event) => startNodeDrag(event, node)} onPointerMove={dragNode} onPointerUp={finishNodeDrag} onPointerCancel={finishNodeDrag} onLostPointerCapture={finishNodeDrag} onKeyDown={(event) => { if(event.key === "Enter" || event.key === " "){event.preventDefault();setSelectedId(node.id);return;} if(event.key === "Escape"){setSelectedId("");return;} const d=event.shiftKey?20:8; const step={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]} as const; const delta=step[event.key as keyof typeof step]; if(delta && ready){event.preventDefault();updateDiagram((current)=>({...current,nodes:moveDiagramNode(current.nodes,node.id,node.x+delta[0],node.y+delta[1],canvasSize.width,canvasSize.height)}));} }} tabIndex={0} aria-label={`${node.title}, draggable component. Press Enter or Space to select. Use arrow keys to move.`}>
+        {!visibleDiagram.nodes.length && <div className={styles.empty} role="status"><span><Layers3 size={20}/></span><b>{ready ? `Your ${mode} board is ready` : "Loading your private board…"}</b><small>{ready ? "Add components, drag them into place, then connect selected items from the inspector." : "Your previous board stays hidden until the current account board finishes loading."}</small></div>}
+        {visibleDiagram.nodes.map((node) => { const Icon = icons[node.kind]; return <article key={node.id} data-diagram-node="true" role="button" aria-pressed={selectedId === node.id} className={`${styles.node} ${selectedId === node.id ? styles.nodeSelected : ""}`} style={{ left: node.x, top: node.y, touchAction: "none" }} onClick={() => { if (ready) setSelectedId(node.id); }} onPointerDown={(event) => startNodeDrag(event, node)} onPointerMove={dragNode} onPointerUp={finishNodeDrag} onPointerCancel={finishNodeDrag} onLostPointerCapture={finishNodeDrag} onKeyDown={(event) => { if(event.key === "Enter" || event.key === " "){event.preventDefault();if(ready)setSelectedId(node.id);return;} if(event.key === "Escape"){setSelectedId("");return;} const d=event.shiftKey?20:8; const step={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]} as const; const delta=step[event.key as keyof typeof step]; if(delta && ready){event.preventDefault();updateDiagram((current)=>({...current,nodes:moveDiagramNode(current.nodes,node.id,node.x+delta[0],node.y+delta[1],canvasSize.width,canvasSize.height)}));} }} tabIndex={0} aria-label={`${node.title}, draggable component. Press Enter or Space to select. Use arrow keys to move.`}>
             <div className={styles.nodeIcon}><Icon size={16}/></div><div className={styles.nodeCopy}><b>{node.title || "Untitled"}</b><small>{node.detail || "Add a responsibility"}</small></div>
           </article>; })}
         </>}
@@ -460,7 +471,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
         <div className={styles.inspectorHead}><span className={styles.eyebrow}>INSPECTOR</span><h2>{selected ? "Edit component" : "Connect components"}</h2><p>{selected ? "Move with pointer or arrow keys." : "Select a component to edit or connect it."}</p></div>
         {selected ? <div className={styles.editFields}><label>Component name<input value={selected.title} onChange={(event) => updateSelected("title",event.target.value)} maxLength={60}/></label><label>Responsibility / detail<textarea value={selected.detail} onChange={(event) => updateSelected("detail",event.target.value)} maxLength={140}/></label>{selected.kind === "class" && <div className={styles.umlMembers} aria-label="UML class members"><b>UML members · one per line · max 12 each</b><label>Attributes<textarea aria-label="UML class attributes" value={umlDraft?.key === `${selected.id}:attributes` ? umlDraft.value : (selected.attributes ?? []).join("\n")} maxLength={1_211} placeholder="- status: string\n- createdAt: Instant" onChange={(event) => setUmlDraft({ key: `${selected.id}:attributes`, value: limitUmlMemberDraft(event.target.value) })} onBlur={(event) => { if (umlDraft?.key === `${selected.id}:attributes`) commitClassMemberDraft("attributes", event.target.value); }}/></label><label>Operations<textarea aria-label="UML class operations" value={umlDraft?.key === `${selected.id}:methods` ? umlDraft.value : (selected.methods ?? []).join("\n")} maxLength={1_211} placeholder="+ create(input): Result\n+ cancel(): void" onChange={(event) => setUmlDraft({ key: `${selected.id}:methods`, value: limitUmlMemberDraft(event.target.value) })} onBlur={(event) => { if (umlDraft?.key === `${selected.id}:methods`) commitClassMemberDraft("methods", event.target.value); }}/></label></div>}<label>Connection label<input value={edgeLabel} onChange={(event) => setEdgeLabel(event.target.value)} maxLength={60}/></label><label>Connect to<select value="" onChange={(event) => { if(event.target.value) connect(event.target.value); event.target.value=""; }}><option value="">Choose a component</option>{selectedPeers.map((node) => <option key={node.id} value={node.id}>{node.title || "Untitled"}</option>)}</select></label><button onClick={removeSelected} className={styles.remove}><Trash2 size={14}/> Remove selected</button></div> : <p className={styles.tip}>Choose any component on the canvas, then use the inspector to edit its responsibility and add a labeled connection.</p>}
         <section className={styles.reviewPanel} aria-label="AI design review">
-          <button type="button" className={styles.reviewButton} disabled={!ready || !token || currentReview.status === "busy" || !diagram.nodes.length} onClick={() => void reviewDesign()}>
+          <button type="button" className={styles.reviewButton} disabled={!ready || !token || currentReview.status === "busy" || !visibleDiagram.nodes.length} onClick={() => void reviewDesign()}>
             {currentReview.status === "busy" ? "Reviewing diagram…" : currentReview.status === "error" ? "Retry AI review" : "Review this design with AI"}
           </button>
           <small className={styles.reviewNote}>Only this {mode} diagram’s components and connections are sent after you click. Review assumptions are shown separately.</small>

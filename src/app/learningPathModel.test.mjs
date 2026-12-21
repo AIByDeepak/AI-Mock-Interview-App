@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningPlanStorageKey, learningPlanSyncStatusForAccount, learningTopicChecklist, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeLearningPlanPayload, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanRequestFailure, learningPlanStorageErrorForAccount, learningPlanStorageKey, learningPlanSyncStatusForAccount, learningSessionsForAccount, learningTopicChecklist, limitTargetRoleDraft, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeLearningPlanPayload, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 const studioSource = readFileSync(new URL("./LearningPathStudio.tsx", import.meta.url), "utf8");
@@ -89,6 +89,16 @@ test("candidate goal and target role preferences rank relevant modes before cove
   assert.deepEqual(practiceModePreferenceMatch("System Design", { practiceGoal: "system-design" }), { goalMatch: true, roleMatch: false });
 });
 
+test("target role input preserves a trailing separator while stored values stay normalized", () => {
+  const draft = limitTargetRoleDraft("Backend ");
+  assert.equal(draft, "Backend ");
+  assert.equal(`${draft}Engineer`, "Backend Engineer");
+  assert.equal(normalizeTargetRole(`${draft}Engineer`), "Backend Engineer");
+  assert.equal(limitTargetRoleDraft(` ${"x".repeat(MAX_TARGET_ROLE_CHARS + 5)} `).length, MAX_TARGET_ROLE_CHARS);
+  assert.match(studioSource, /value=\{targetRoleDraft && targetRoleDraft\.accountId === accountId \? targetRoleDraft\.value : plan\.targetRole\}/);
+  assert.match(studioSource, /onBlur=\{\(\) => \{ if \(targetRoleDraft\?\.accountId === accountId\) setTargetRoleDraft\(null\); \}\}/);
+});
+
 test("learning recommendations ignore malformed and future-dated session records", () => {
   assert.deepEqual(recommendPracticeModes([
     { mode: "DSA", created_at: "2026-12-17T10:00:00.000Z" },
@@ -156,6 +166,15 @@ test("learning plan UI uses owner-authenticated timeout-protected sync with loca
   assert.doesNotMatch(studioSource, /resumeText|jobDescription|interview content/i);
 });
 
+test("learning plan reports stale authentication and authorization failures with actionable local-copy guidance", () => {
+  assert.match(learningPlanRequestFailure(401, "load"), /Sign in again to load.*browser copy remains available/);
+  assert.match(learningPlanRequestFailure(401, "save"), /Sign in again to sync.*browser copy remains available/);
+  assert.match(learningPlanRequestFailure(403, "save"), /not authorized to sync.*browser copy remains available/);
+  assert.match(learningPlanRequestFailure(503, "save"), /HTTP 503/);
+  assert.match(studioSource, /learningPlanRequestFailure\(response\.status, "load"\)/);
+  assert.match(studioSource, /learningPlanRequestFailure\(response\.status, "save"\)/);
+});
+
 test("storage errors are shown only for the account whose save failed", () => {
   const error = { accountId: "account-a", message: "Browser storage is unavailable." };
   assert.equal(learningPlanStorageErrorForAccount(error, "account-a"), error.message);
@@ -169,6 +188,19 @@ test("sync status is hidden across account changes until the new account hydrate
   assert.equal(learningPlanSyncStatusForAccount(previousAccountStatus, "account-b"), "loading");
   assert.equal(learningPlanSyncStatusForAccount({ accountId: "account-b", status: "pending" }, "account-b"), "pending");
   assert.match(studioSource, /learningPlanSyncStatusForAccount\(syncStatus, accountId\)/);
+});
+
+test("history-derived goals and recommendations hide previous account sessions during token changes", () => {
+  const previousAccountSessions = [{ id: "private-session", mode: "DSA", created_at: "2026-12-18T09:00:00.000Z" }];
+  assert.deepEqual(learningSessionsForAccount({ token: "token-a", ownerToken: "token-a", sessions: previousAccountSessions }), previousAccountSessions);
+  assert.deepEqual(learningSessionsForAccount({ token: "token-b", ownerToken: "token-a", sessions: previousAccountSessions }), []);
+  assert.deepEqual(learningSessionsForAccount({ token: "", ownerToken: "token-a", sessions: previousAccountSessions }), []);
+  assert.deepEqual(learningSessionsForAccount({ token: "token-a", ownerToken: "token-a", sessions: null }), []);
+  assert.match(studioSource, /learningSessionsForAccount\(\{ token, ownerToken, sessions \}\)/);
+  assert.match(studioSource, /weeklySessionProgress\(accountSessions/);
+  assert.match(studioSource, /dailySessionProgress\(accountSessions/);
+  assert.match(studioSource, /recommendPracticeModes\(accountSessions/);
+  assert.match(readFileSync(new URL("./page.tsx", import.meta.url), "utf8"), /<LearningPathStudio token=\{token\} ownerToken=\{historyOwnerToken\}/);
 });
 
 test("completed topics remain removable when the API mode catalog changes or casing differs", () => {

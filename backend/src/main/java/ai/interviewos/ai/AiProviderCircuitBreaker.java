@@ -59,6 +59,15 @@ public class AiProviderCircuitBreaker {
             return result;
         } catch (RuntimeException failure) {
             if (failure instanceof AiRequestQuotaService.LimitExceededException quotaExceeded) throw quotaExceeded;
+            if (failure instanceof ResponseStatusException && !AiProviderErrors.isSanitized(failure)) {
+                // Local account, selection, or validation conflicts are not provider health
+                // signals. Preserve their actionable status and release a half-open probe.
+                synchronized (states) {
+                    State current = states.get(provider);
+                    if (current != null) current.probeInProgress = false;
+                }
+                throw failure;
+            }
             if (failure instanceof AiProviderErrors.CredentialIntegrityException) {
                 // A failed local decrypt is not an upstream health signal. Release a half-open
                 // probe reservation without incrementing provider failures or changing openUntil.

@@ -100,7 +100,7 @@ class AiRuntimeFallbackTest {
         assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
         assertEquals(List.of("anthropic", "groq"), attempted);
         verify(quota).reserve(owner);
-        verify(providers, org.mockito.Mockito.times(3)).configuredProviders(owner);
+        verify(providers, org.mockito.Mockito.times(5)).configuredProviders(owner);
         verify(providers, never()).configuredProviders(otherOwner);
         verify(providers).decrypt(active, owner);
         verify(providers).decrypt(groq, owner);
@@ -217,6 +217,36 @@ class AiRuntimeFallbackTest {
         verify(providers, org.mockito.Mockito.times(2)).configuredProviders(owner);
         verify(providers, never()).decrypt(consented, owner);
         verify(providers, never()).decrypt(revoked, owner);
+    }
+
+    @Test
+    void fallbackConsentRevokedDuringCredentialDecryptionPreventsDispatch() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "active-ciphertext", true);
+        AiProviderService.StoredProvider consented = stored("groq", "groq-key-before-revocation", false, true);
+        AiProviderService.StoredProvider revoked = stored("groq", "groq-key-before-revocation", false, false);
+        when(providers.activeProvider(owner)).thenReturn(active);
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.catalog("groq")).thenReturn(provider("groq"));
+        when(providers.configuredProviders(owner)).thenReturn(
+            List.of(active, consented), List.of(active, consented), List.of(active, consented), List.of(active, revoked));
+        when(providers.decrypt(active, owner)).thenReturn("test-key-active");
+        when(providers.decrypt(consented, owner)).thenReturn("test-groq-key");
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            throw AiProviderErrors.sanitized(provider.id(), 503);
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        assertEquals(List.of("anthropic"), attempted, "the revoked fallback must not receive the prompt");
+        verify(providers).decrypt(consented, owner);
+        verify(quota).reserve(owner);
     }
 
     @Test
@@ -520,7 +550,7 @@ class AiRuntimeFallbackTest {
         assertEquals("metadata-approved fallback", service.generate(owner, "system", "prompt"));
 
         assertEquals(List.of("anthropic", "openrouter"), attempted);
-        verify(providers).isVerifiedZeroPriceOpenRouterModel("org/model:free");
+        verify(providers, org.mockito.Mockito.times(2)).isVerifiedZeroPriceOpenRouterModel("org/model:free");
         verify(providers).decrypt(openRouter, owner);
     }
 

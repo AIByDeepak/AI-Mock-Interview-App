@@ -2,6 +2,39 @@ export const NODE_KINDS = ["client", "service", "database", "queue", "class", "l
 export const MAX_DIAGRAM_IMPORT_BYTES = 1_000_000;
 export const MAX_UML_MEMBERS_PER_KIND = 12;
 export const MAX_UML_MEMBER_CHARS = 100;
+const EMPTY_DISPLAY_DIAGRAM = { nodes: [], edges: [] };
+
+/** Small editable examples help users start a design instead of facing an empty canvas. */
+export function createDesignExample(mode, idFactory = () => crypto.randomUUID()) {
+  const definitions = String(mode).toUpperCase() === "LLD"
+    ? [
+      ["class", "InterviewSession", "Owns interview state", ["id: UUID", "status: Status"], ["start()", "addTurn(turn)"]],
+      ["interface", "QuestionGenerator", "Generates one next question", ["mode: String"], ["nextQuestion(context): Question"]],
+      ["class", "InterviewService", "Coordinates session and generation", ["sessions: Repository"], ["begin(id)", "submitAnswer(id, answer)"]],
+    ]
+    : [
+      ["client", "Candidate", "Browser interview workspace"],
+      ["api-gateway", "API Gateway", "Auth, validation, routing"],
+      ["service", "Interview API", "Session and AI orchestration"],
+      ["database", "PostgreSQL", "Accounts, sessions, turns"],
+      ["service", "Cloud AI Provider", "Question generation"],
+    ];
+  const nodes = definitions.map(([kind, title, detail, attributes, methods], index) => ({
+    id: idFactory(), kind, title, detail, x: 60 + index * 240, y: 100,
+    ...(attributes ? { attributes, methods } : {}),
+  }));
+  return { nodes, edges: nodes.slice(1).map((node, index) => ({
+    id: idFactory(), from: nodes[index].id, to: node.id,
+    label: String(mode).toUpperCase() === "LLD" ? "calls" : "request / response",
+  })) };
+}
+
+/** Hide a previous account or mode board while the active board is loading. */
+export function designDiagramForDisplay(diagram, ready) {
+  return ready && diagram && Array.isArray(diagram.nodes) && Array.isArray(diagram.edges)
+    ? diagram
+    : EMPTY_DISPLAY_DIAGRAM;
+}
 
 export function normalizeUmlMembers(value) {
   if (!Array.isArray(value)) return [];

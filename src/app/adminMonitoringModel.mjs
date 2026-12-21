@@ -8,6 +8,7 @@ export const MONITORED_METRICS = Object.freeze([
   "interviewos.admin.summary.duration",
 ]);
 export const MONITORING_REQUEST_TIMEOUT_MS = 12_000;
+export const MONITORING_REFRESH_INTERVAL_MS = 30_000;
 
 export function monitoringDataBelongsTo(ownerToken, currentToken) {
   return Boolean(ownerToken && currentToken && ownerToken === currentToken);
@@ -107,8 +108,21 @@ export function readAdminSummary(payload) {
 
 export function formatMonitoringValue(name, value) {
   if (!Number.isFinite(value)) return "Unavailable";
-  if (name === "process.uptime") return `${Math.floor(value / 60)} min`;
+  if (name === "process.uptime") {
+    const seconds = Math.max(0, Math.floor(value));
+    if (seconds < 60) return `${seconds} sec`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+    return remainingMinutes ? `${hours} hr ${remainingMinutes} min` : `${hours} hr`;
+  }
   if (name === "jvm.memory.used") return `${(value / 1024 / 1024).toFixed(0)} MB`;
   if (name === "system.cpu.usage") return `${(value * 100).toFixed(1)}%`;
   return value.toLocaleString();
+}
+
+export function formatMonitoringTimestamp(timestamp) {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "Not checked yet";
+  return new Date(timestamp).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }

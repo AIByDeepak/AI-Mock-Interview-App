@@ -7,6 +7,10 @@ test("sanitizes line endings and non-printing controls without changing resume c
   assert.equal(sanitizeResumeExportText("Cafe\u0301"), "Café");
 });
 
+test("sanitizes XML-invalid code points for DOCX while preserving valid supplementary Unicode", () => {
+  assert.equal(sanitizeResumeExportText("Ada \uFFFE\uFFFF\uD800name\uDC00 🚀"), "Ada    name  🚀");
+});
+
 test("formats names, recognized section labels, bullets, body text, and blank paragraphs", () => {
   assert.deepEqual(formatResumeLines("\nAda Lovelace\n\nExperience:\n- Built a compiler\nWorked with a team"), [
     { text: "Ada Lovelace", kind: "name" },

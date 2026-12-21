@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPrivacyExportRequestGate, fetchPrivacyExport, MAX_PRIVACY_EXPORT_BYTES, PRIVACY_EXPORT_TIMEOUT_MS, readPrivacyExport } from "./privacyExportModel.mjs";
+import { createPrivacyExportRequestGate, fetchPrivacyExport, MAX_PRIVACY_EXPORT_BYTES, privacyExportFeedbackBelongsTo, PRIVACY_EXPORT_TIMEOUT_MS, readPrivacyExport } from "./privacyExportModel.mjs";
+import { readFileSync } from "node:fs";
+
+const componentSource = readFileSync(new URL("./PrivacyStudio.tsx", import.meta.url), "utf8");
 
 test("account or component changes invalidate an in-flight export before it can be delivered", () => {
   const gate = createPrivacyExportRequestGate();
@@ -12,6 +15,15 @@ test("account or component changes invalidate an in-flight export before it can 
   const nextAccountRequest = gate.begin("account-b");
   assert.equal(gate.isCurrent(previousAccountRequest, "account-a"), false);
   assert.equal(gate.isCurrent(nextAccountRequest, "account-b"), true);
+});
+
+test("export success and error feedback is visible only to its initiating account", () => {
+  assert.equal(privacyExportFeedbackBelongsTo("token-a", "token-a"), true);
+  assert.equal(privacyExportFeedbackBelongsTo("token-a", "token-b"), false);
+  assert.equal(privacyExportFeedbackBelongsTo("", "token-a"), false);
+  assert.match(componentSource, /setFeedbackToken\(requestToken\)/);
+  assert.match(componentSource, /feedbackVisible && error/);
+  assert.match(componentSource, /feedbackVisible && message/);
 });
 
 test("reads a valid account JSON export from a bounded stream", async () => {
@@ -67,6 +79,26 @@ test("authenticated export uses no-store, omits cookies, and invokes session rej
   await assert.rejects(fetchPrivacyExport({ url: "/api/privacy/export", token: "expired", fetchImpl: async () => new Response("private detail", { status: 401 }), onSessionRejected: () => rejected++ }), /Sign in again/);
   assert.equal(rejected, 1);
   assert.equal(PRIVACY_EXPORT_TIMEOUT_MS, 30_000);
+});
+
+test("late 401 from a canceled export does not reject the replacement account session", async () => {
+  const cancellation = new AbortController();
+  let resolveFetch;
+  let rejectedSession = 0;
+  const pending = fetchPrivacyExport({
+    url: "/api/privacy/export",
+    token: "previous-account-token",
+    signal: cancellation.signal,
+    fetchImpl: () => new Promise((resolve) => { resolveFetch = resolve; }),
+    onSessionRejected: () => { rejectedSession += 1; },
+  });
+
+  cancellation.abort();
+  await assert.rejects(pending, /cancelled/);
+  resolveFetch(new Response("private server detail", { status: 401 }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(rejectedSession, 0);
 });
 
 test("export timeout covers response body streaming and external cancellation", async () => {

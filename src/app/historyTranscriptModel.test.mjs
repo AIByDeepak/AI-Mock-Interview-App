@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createHistoryPaginationGate, createHistoryTranscriptGate, filterHistorySessions, HISTORY_PAGE_SIZE, historyPageUrl, historyTranscriptStatus, mergeHistorySessions, readHistoryPage, readHistoryTranscript } from "./historyTranscriptModel.mjs";
+import { createHistoryPaginationGate, createHistoryTranscriptGate, filterHistorySessions, HISTORY_PAGE_SIZE, historyAccountView, historyPageUrl, historyTranscriptStatus, mergeHistorySessions, readHistoryPage, readHistoryTranscript } from "./historyTranscriptModel.mjs";
 
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
 test("latest history selection wins and stale transcript responses cannot apply", () => {
   const gate = createHistoryTranscriptGate();
-  const firstSelection = gate.begin();
-  const secondSelection = gate.begin();
-  assert.equal(gate.isCurrent(firstSelection), false);
-  assert.equal(gate.isCurrent(secondSelection), true);
+  const firstSelection = gate.begin("token-a");
+  const secondSelection = gate.begin("token-a");
+  assert.equal(gate.isCurrent(firstSelection, "token-a"), false);
+  assert.equal(gate.isCurrent(secondSelection, "token-a"), true);
+  assert.equal(gate.isCurrent(secondSelection, "token-b"), false);
   gate.invalidate();
   assert.equal(gate.isCurrent(secondSelection), false);
 });
@@ -31,9 +32,49 @@ test("transcript panel states distinguish unselected, loading, error, empty, and
 
 test("history requests use the signed-in owner headers, abort signal, and latest request gate", () => {
   assert.match(pageSource, /requestAuthenticatedJson\(fetch, `\$\{API_BASE\}\/api\/sessions\/\$\{session\.id\}\/turns`, \{ headers: authHeaders\(\), signal: controller\.signal \}, sessionRejectedFor\(token\), 12_000\)/);
-  assert.match(pageSource, /historyRequestGate\.current\.isCurrent\(request\)/);
+  assert.match(pageSource, /historyRequestGate\.current\.isCurrent\(request, token\)/);
   assert.match(pageSource, /historyRequestAbort\.current\?\.abort\(\)/);
   assert.match(pageSource, /Retry transcript/);
+});
+
+test("history view hides prior-account sessions, selected transcript, pagination and errors", () => {
+  const oldSession = { id: "session-a", mode: "Java", role: "Engineer" };
+  const oldTurn = { id: "turn-a", content: "Private answer" };
+  const switched = historyAccountView({
+    token: "token-b", ownerToken: "token-a", selectedToken: "token-a", turnsToken: "token-a",
+    sessions: [oldSession], selected: oldSession, turns: [oldTurn], cursor: { id: "session-a" }, hasMore: true,
+    pageLoading: false, pageLoadingToken: "token-a", pageError: "Account A error", pageErrorToken: "token-a",
+    transcriptLoading: false, transcriptLoadingToken: "token-a", transcriptError: "Account A transcript error", transcriptErrorToken: "token-a",
+  });
+  assert.deepEqual(switched.sessions, []);
+  assert.equal(switched.selected, null);
+  assert.deepEqual(switched.turns, []);
+  assert.equal(switched.cursor, null);
+  assert.equal(switched.hasMore, false);
+  assert.equal(switched.pageError, "");
+  assert.equal(switched.transcriptError, "");
+
+  const failedAccountB = historyAccountView({
+    token: "token-b", ownerToken: "token-a", selectedToken: "token-a", turnsToken: "token-a",
+    sessions: [oldSession], selected: oldSession, turns: [oldTurn], cursor: null, hasMore: false,
+    pageLoading: false, pageLoadingToken: "token-b", pageError: "Could not load history", pageErrorToken: "token-b",
+    transcriptLoading: false, transcriptLoadingToken: "token-b", transcriptError: "Could not load transcript", transcriptErrorToken: "token-b",
+  });
+  assert.deepEqual(failedAccountB.sessions, []);
+  assert.equal(failedAccountB.pageError, "Could not load history");
+  assert.equal(failedAccountB.transcriptError, "Could not load transcript");
+
+  const loadedB = historyAccountView({
+    token: "token-b", ownerToken: "token-b", selectedToken: "token-a", turnsToken: "token-a",
+    sessions: [{ id: "session-b" }], selected: oldSession, turns: [oldTurn], cursor: null, hasMore: false,
+    pageLoading: false, pageLoadingToken: "token-b", pageError: "", pageErrorToken: "token-b",
+    transcriptLoading: false, transcriptLoadingToken: "token-b", transcriptError: "", transcriptErrorToken: "token-b",
+  });
+  assert.equal(loadedB.sessions[0].id, "session-b");
+  assert.equal(loadedB.selected, null);
+  assert.deepEqual(loadedB.turns, []);
+  assert.match(pageSource, /historyAccountView\(\{ token, ownerToken: historyOwnerToken/);
+  assert.match(pageSource, /historyRequestGate\.current\.begin\(token\)/);
 });
 
 test("history filters loaded records by mode or role and status without mutating source", () => {

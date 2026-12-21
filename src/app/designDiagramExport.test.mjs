@@ -14,6 +14,7 @@ test("SVG export is standalone, bounded, mode-labelled and escapes diagram text"
   const svg = renderDesignDiagramSvg(diagram, "HLD");
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
   assert.match(svg, /HLD system design diagram/);
+  assert.match(svg, /<desc id="diagram-description">2 components and 1 connection\. client: Web &lt;client&gt;, Safe &amp; local\. service: API, Business logic<\/desc>/);
   assert.match(svg, /Web &lt;client&gt;/);
   assert.match(svg, /Safe &amp; local/);
   assert.match(svg, /sends &amp; receives/);

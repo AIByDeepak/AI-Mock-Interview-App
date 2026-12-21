@@ -43,6 +43,18 @@ export function learningPlanSyncStatusForAccount(statusRecord, accountId) {
     ? statusRecord.status : "loading";
 }
 
+/** Never render history-derived progress or recommendations from a previous account. */
+export function learningSessionsForAccount({ token, ownerToken, sessions } = {}) {
+  return typeof token === "string" && token && token === ownerToken && Array.isArray(sessions) ? sessions : [];
+}
+
+export function learningPlanRequestFailure(status, phase) {
+  const action = phase === "load" ? "load" : "sync";
+  if (status === 401) return `Your sign-in is no longer accepted by the API. Sign in again to ${action} your learning plan; your browser copy remains available.`;
+  if (status === 403) return `Your account is not authorized to ${action} this learning plan. Your browser copy remains available.`;
+  return `Could not ${action} account learning plan (HTTP ${status}).`;
+}
+
 export function normalizeWeeklyTarget(value) {
   const target = Number(value);
   return Number.isInteger(target) && target >= MIN_WEEKLY_TARGET && target <= MAX_WEEKLY_TARGET
@@ -62,6 +74,12 @@ export function normalizePracticeGoal(value) {
 export function normalizeTargetRole(value) {
   if (typeof value !== "string") return "";
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_TARGET_ROLE_CHARS);
+}
+
+/** Input-only role draft; preserve a trailing space until the user finishes typing. */
+export function limitTargetRoleDraft(value) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").slice(0, MAX_TARGET_ROLE_CHARS);
 }
 
 export function normalizeCompletedTopics(value) {

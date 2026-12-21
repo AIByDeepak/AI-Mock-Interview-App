@@ -51,6 +51,7 @@ class SkillRegistryTest {
         var catalog = registry.catalog();
 
         assertEquals(50, catalog.size());
+        Set<String> distinctSchemas = new HashSet<>();
         for (Map<String, Object> skill : catalog) {
             @SuppressWarnings("unchecked")
             Map<String, Object> schema = (Map<String, Object>) skill.get("inputSchema");
@@ -64,7 +65,36 @@ class SkillRegistryTest {
             assertTrue(!required.isEmpty());
             assertTrue(required.stream().allMatch(properties::containsKey));
             assertTrue(properties.values().stream().allMatch(field -> Set.of("string", "number", "boolean").contains(field.get("type"))));
+            for (Map<String, Object> field : properties.values()) {
+                if ("string".equals(field.get("type"))) {
+                    Object maximum = field.get("maxLength");
+                    Object enumValue = field.get("enum");
+                    boolean boundedLength = maximum instanceof Number number
+                        && number.intValue() >= 1 && number.intValue() <= 20_000;
+                    boolean boundedEnum = enumValue instanceof List<?> values && !values.isEmpty() && values.size() <= 20
+                        && values.stream().allMatch(value -> value instanceof String text && !text.isBlank() && text.length() <= 100)
+                        && values.stream().distinct().count() == values.size();
+                    assertTrue(boundedLength || boundedEnum,
+                        () -> skill.get("id") + " has an unbounded string input field");
+                } else if ("number".equals(field.get("type"))) {
+                    assertTrue(field.containsKey("minimum") || field.containsKey("maximum"),
+                        () -> skill.get("id") + " has an unbounded numeric input field");
+                    for (String bound : List.of("minimum", "maximum")) {
+                        if (field.containsKey(bound)) {
+                            assertTrue(field.get(bound) instanceof Number number
+                                    && Double.isFinite(number.doubleValue()) && Math.abs(number.doubleValue()) <= 1_000_000_000d,
+                                () -> skill.get("id") + " has an invalid numeric " + bound);
+                        }
+                    }
+                    if (field.get("minimum") instanceof Number minimum && field.get("maximum") instanceof Number maximum) {
+                        assertTrue(minimum.doubleValue() <= maximum.doubleValue(),
+                            () -> skill.get("id") + " has inverted numeric bounds");
+                    }
+                }
+            }
+            distinctSchemas.add(schema.toString());
         }
+        assertEquals(50, distinctSchemas.size(), "each skill must declare its own input contract rather than sharing a generic form");
     }
 
     @Test

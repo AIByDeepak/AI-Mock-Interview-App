@@ -5,11 +5,13 @@ import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { Room, RoomEvent, Track } from "livekit-client";
 import styles from "./LiveKitVoiceSession.module.css";
 import { connectLiveKitRoomWithDeadline, createLiveKitJoinAttemptController, disconnectLiveKitRoomSafely, liveKitConnectionControls, liveKitRoomStatusLabel, requestLiveKitJoinToken, requestLiveKitReadiness } from "./liveKitJoinToken.mjs";
+import { canApplyLiveKitMicrophoneState, cleanupLiveKitRoomAudio, createLiveKitConnectionLifecycle, detachLiveKitAudioTrack } from "./liveKitRoomCleanup.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 
 type Props = { accessToken: string; sessionId: string };
 type Readiness = { status: "checking" | "ready" | "not_configured" | "error" | "sign_in"; missingConfiguration: string[]; invalidConfiguration: string[]; message: string };
+type AttachedAudioTrack = { detach: () => HTMLElement[] };
 
 export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
   const [readiness, setReadiness] = useState<Readiness>({ status: "checking", missingConfiguration: [], invalidConfiguration: [], message: "" });
@@ -24,9 +26,18 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
   const connectionControls = liveKitConnectionControls({ connecting, tokenIssued, connected, reconnecting, retryable: Boolean(error), ready: readiness.status === "ready", accessToken, sessionId });
   const roomStatus = liveKitRoomStatusLabel({ connecting, tokenIssued, connected, reconnecting, error, ready: readiness.status === "ready", accessToken });
   const roomRef = useRef<Room | null>(null);
+  const connectionLifecycleRef = useRef<ReturnType<typeof createLiveKitConnectionLifecycle> | null>(null);
+  const microphoneOperation = useRef(0);
+  const roomAudioTracks = useRef(new Map<Room, Set<AttachedAudioTrack>>());
   const joinAttempts = useRef(createLiveKitJoinAttemptController());
   const readinessAttempt = useRef(0);
   const audioRef = useRef<HTMLDivElement>(null);
+
+  function cleanupRoomAudio(room: Room, clearContainer = true) {
+    const tracks = roomAudioTracks.current.get(room);
+    cleanupLiveKitRoomAudio(tracks, clearContainer ? audioRef.current : null);
+    roomAudioTracks.current.delete(room);
+  }
 
   const checkReadiness = useCallback(async (signal?: AbortSignal) => {
     const attempt = ++readinessAttempt.current;
@@ -60,6 +71,8 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
 
   async function joinRoom() {
     if (connecting || connected || reconnecting || roomRef.current || readiness.status !== "ready") return;
+    connectionLifecycleRef.current = null;
+    microphoneOperation.current += 1;
     setConnecting(true);
     setTokenIssued(false);
     setError("");
@@ -67,12 +80,15 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
     setNotice("Requesting a private room token for this saved interview…");
     const attempt = joinAttempts.current.begin();
     const room = new Room();
-    let connectionEstablished = false;
+    roomAudioTracks.current.set(room, new Set());
+    const connectionLifecycle = createLiveKitConnectionLifecycle();
+    connectionLifecycleRef.current = connectionLifecycle;
     roomRef.current = room;
     room.on(RoomEvent.ParticipantConnected, () => { if (roomRef.current === room) setRemoteCount(room.remoteParticipants.size); });
     room.on(RoomEvent.ParticipantDisconnected, () => { if (roomRef.current === room) setRemoteCount(room.remoteParticipants.size); });
     room.on(RoomEvent.TrackSubscribed, (track) => {
       if (roomRef.current === room && track.kind === Track.Kind.Audio && audioRef.current) {
+        roomAudioTracks.current.get(room)?.add(track);
         try {
           const element = track.attach();
           element.autoplay = true;
@@ -83,34 +99,43 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
       }
     });
     room.on(RoomEvent.TrackUnsubscribed, (track) => {
-      try { track.detach().forEach((element) => element.remove()); } catch { /* The track may already be detached during teardown. */ }
+      roomAudioTracks.current.get(room)?.delete(track);
+      detachLiveKitAudioTrack(track);
     });
     room.on(RoomEvent.Reconnecting, () => {
       if (roomRef.current !== room) return;
+      connectionLifecycle.markReconnecting();
+      microphoneOperation.current += 1;
       setConnected(false);
       setReconnecting(true);
+      setMicrophoneOn(false);
+      void room.localParticipant.setMicrophoneEnabled(false).catch(() => undefined);
       setNotice("Connection interrupted. LiveKit is attempting to reconnect…");
     });
     room.on(RoomEvent.Reconnected, () => {
-      if (roomRef.current !== room) return;
+      if (roomRef.current !== room || !connectionLifecycle.markReconnected()) return;
       setReconnecting(false);
       setConnected(true);
+      setMicrophoneOn(false);
       setRemoteCount(room.remoteParticipants.size);
       setNotice("Voice transport reconnected. The room connection still does not start an AI interviewer.");
       setError("");
     });
     room.on(RoomEvent.Disconnected, () => {
       if (roomRef.current !== room) return;
-      // A failed initial connect is finalized by the promise catch below, which can show a retryable error.
-      if (!connectionEstablished) return;
+      // A failed initial connect is finalized by the promise catch below. Remember
+      // an early disconnect in case the connect promise resolves just afterward.
+      if (connectionLifecycle.markDisconnected() === "joining") return;
       roomRef.current = null;
+      connectionLifecycleRef.current = null;
+      microphoneOperation.current += 1;
+      cleanupRoomAudio(room);
       setConnected(false);
       setConnecting(false);
       setReconnecting(false);
       setTokenIssued(false);
       setMicrophoneOn(false);
       setRemoteCount(0);
-      audioRef.current?.replaceChildren();
       setNotice("Voice room connection ended. Retry to join again.");
       setError("The LiveKit room disconnected. Retry the room connection when your network is ready.");
     });
@@ -125,7 +150,10 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
         await disconnectLiveKitRoomSafely(room);
         return;
       }
-      connectionEstablished = true;
+      if (!connectionLifecycle.markEstablished()) {
+        throw new Error("The LiveKit room disconnected during connection.");
+      }
+      connectionLifecycleRef.current = connectionLifecycle;
       setConnected(true);
       setReconnecting(false);
       setRemoteCount(room.remoteParticipants.size);
@@ -134,12 +162,20 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
         : "Transport connected. Waiting for an interviewer participant. Joining this room does not start the AI interviewer.");
     } catch (cause) {
       if (roomRef.current !== room || !joinAttempts.current.isCurrent(attempt.id)) {
+        cleanupRoomAudio(room, roomRef.current === null || roomRef.current === room);
         await disconnectLiveKitRoomSafely(room);
         return;
       }
       roomRef.current = null;
+      connectionLifecycleRef.current = null;
+      microphoneOperation.current += 1;
+      cleanupRoomAudio(room);
       await disconnectLiveKitRoomSafely(room);
+      setConnected(false);
+      setReconnecting(false);
       setTokenIssued(false);
+      setMicrophoneOn(false);
+      setRemoteCount(0);
       const message = cause instanceof Error ? cause.message : "";
       setError(cause instanceof Error && cause.name === "TimeoutError"
         ? message
@@ -156,6 +192,9 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
     const room = roomRef.current;
     joinAttempts.current.cancel();
     roomRef.current = null;
+    connectionLifecycleRef.current = null;
+    microphoneOperation.current += 1;
+    if (room) cleanupRoomAudio(room);
     await disconnectLiveKitRoomSafely(room);
     setConnecting(false);
     setConnected(false);
@@ -171,7 +210,10 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
   async function leaveRoom() {
     const room = roomRef.current;
     roomRef.current = null;
+    connectionLifecycleRef.current = null;
+    microphoneOperation.current += 1;
     joinAttempts.current.cancel();
+    if (room) cleanupRoomAudio(room);
     await disconnectLiveKitRoomSafely(room);
     setConnected(false);
     setConnecting(false);
@@ -185,15 +227,17 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
 
   async function toggleMicrophone() {
     const room = roomRef.current;
-    if (!room) return;
+    const lifecycle = connectionLifecycleRef.current;
+    if (!room || !lifecycle?.isConnected()) return;
+    const operation = ++microphoneOperation.current;
     try {
       const enabled = !microphoneOn;
       await room.localParticipant.setMicrophoneEnabled(enabled);
-      if (roomRef.current !== room) return;
+      if (!canApplyLiveKitMicrophoneState({ roomIsCurrent: roomRef.current === room, transportConnected: lifecycle.isConnected(), operationIsCurrent: microphoneOperation.current === operation })) return;
       setMicrophoneOn(enabled);
       setError("");
     } catch {
-      if (roomRef.current === room) setError("Microphone access failed. Allow access in your browser or choose another microphone, then retry.");
+      if (canApplyLiveKitMicrophoneState({ roomIsCurrent: roomRef.current === room, transportConnected: lifecycle.isConnected(), operationIsCurrent: microphoneOperation.current === operation })) setError("Microphone access failed. Allow access in your browser or choose another microphone, then retry.");
     }
   }
 
@@ -212,13 +256,20 @@ export default function LiveKitVoiceSession({ accessToken, sessionId }: Props) {
     }, 0);
     const attempts = joinAttempts.current;
     const audioContainer = audioRef.current;
+    const tracksByRoom = roomAudioTracks.current;
     return () => {
       active = false;
       window.clearTimeout(resetTimer);
       attempts.cancel();
       const room = roomRef.current;
       roomRef.current = null;
-      audioContainer?.replaceChildren();
+      connectionLifecycleRef.current = null;
+      microphoneOperation.current += 1;
+      if (room) {
+        const tracks = tracksByRoom.get(room);
+        cleanupLiveKitRoomAudio(tracks, audioContainer);
+        tracksByRoom.delete(room);
+      } else audioContainer?.replaceChildren();
       void disconnectLiveKitRoomSafely(room);
     };
   }, [accessToken, sessionId]);

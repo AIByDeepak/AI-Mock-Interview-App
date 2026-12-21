@@ -69,6 +69,29 @@ export function readResumeAnalysis(value) {
   return value;
 }
 
+const JD_ANALYSIS_FIELDS = ["requiredSkills", "preferredSkills", "responsibilities", "atsKeywords", "uncertainties"];
+/** Validate the additive structured response while retaining the legacy text fallback. */
+export function readStructuredJobDescriptionAnalysis(payload) {
+  const analysis = readResumeAnalysis(payload?.analysis);
+  const scalar = (value) => typeof value === "string" ? value.trim().slice(0, 180) || "Not specified" : "Not specified";
+  const structured = JD_ANALYSIS_FIELDS.every((field) => Array.isArray(payload?.[field]));
+  const lists = Object.fromEntries(JD_ANALYSIS_FIELDS.map((field) => [field,
+    Array.isArray(payload?.[field]) ? payload[field].filter((item) => typeof item === "string").map((item) => item.trim().slice(0, 180)).filter(Boolean).slice(0, 30) : [],
+  ]));
+  return { structured, analysis, role: scalar(payload?.role), seniority: scalar(payload?.seniority), ...lists };
+}
+
+/** Validate additive optimization sections while retaining the legacy text response. */
+export function readStructuredResumeOptimization(payload) {
+  const analysis = readResumeAnalysis(payload?.analysis);
+  const fields = ["evidenceMatches", "gaps", "uncertainties", "rewriteSuggestions"];
+  const structured = fields.every((field) => Array.isArray(payload?.[field]));
+  const lists = Object.fromEntries(fields.map((field) => [field,
+    Array.isArray(payload?.[field]) ? payload[field].filter((item) => typeof item === "string").map((item) => item.trim().slice(0, 240)).filter(Boolean).slice(0, 30) : [],
+  ]));
+  return { structured, analysis, ...lists };
+}
+
 /** Snapshot only the content that a confirmed provider action will send. */
 export function createProviderActionReview(action, { resumeText, draftText, jobDescription } = {}) {
   if (!["jd-analysis", "resume-analysis", "rewrite"].includes(action)) return null;

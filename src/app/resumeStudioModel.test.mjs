@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MAX_JOB_DESCRIPTION_CHARS, MAX_RESUME_UPLOAD_BYTES, canLoadCareerContextConsent, canShareCareerContext, careerContextBlockReason, createProviderActionReview, providerActionReviewMatches, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
+import { MAX_JOB_DESCRIPTION_CHARS, MAX_RESUME_UPLOAD_BYTES, canLoadCareerContextConsent, canShareCareerContext, careerContextBlockReason, createProviderActionReview, providerActionReviewMatches, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, readStructuredJobDescriptionAnalysis, readStructuredResumeOptimization, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
 
 const componentSource = readFileSync(new URL("./ResumeStudio.tsx", import.meta.url), "utf8");
 
@@ -108,4 +108,44 @@ test("resume and JD actions require a separate per-request provider confirmation
   assert.match(componentSource, /Your separate versioned career-context consent remains required/);
   assert.match(componentSource, /Retry with provider \(confirmation required\)/);
   assert.match(componentSource, /Apply only suggestions supported by the source/);
+});
+
+
+test("structured JD analysis validates bounded lists and preserves plain-text fallback", () => {
+  const structured = readStructuredJobDescriptionAnalysis({
+    analysis: "structured report", role: "Backend Engineer", seniority: "Senior",
+    requiredSkills: ["Java", 4, "PostgreSQL"], preferredSkills: ["Kubernetes"],
+    responsibilities: ["Build APIs"], atsKeywords: ["distributed systems"], uncertainties: ["Salary not stated"],
+  });
+  assert.equal(structured.structured, true);
+  assert.equal(structured.role, "Backend Engineer");
+  assert.deepEqual(structured.requiredSkills, ["Java", "PostgreSQL"]);
+  assert.deepEqual(structured.uncertainties, ["Salary not stated"]);
+  const cleaned = readStructuredJobDescriptionAnalysis({
+    analysis: "report", role: "   ", seniority: "  Senior  ",
+    requiredSkills: ["  Java  ", " \n ", 9], preferredSkills: [], responsibilities: [], atsKeywords: [], uncertainties: [],
+  });
+  assert.equal(cleaned.role, "Not specified");
+  assert.equal(cleaned.seniority, "Senior");
+  assert.deepEqual(cleaned.requiredSkills, ["Java"]);
+  const legacy = readStructuredJobDescriptionAnalysis({ analysis: "Legacy analysis text" });
+  assert.equal(legacy.structured, false);
+  assert.equal(legacy.analysis, "Legacy analysis text");
+  assert.deepEqual(legacy.requiredSkills, []);
+});
+
+
+test("structured resume optimization is bounded and keeps legacy analysis fallback", () => {
+  const value = readStructuredResumeOptimization({
+    analysis: "structured", evidenceMatches: ["Java APIs"], gaps: ["No PostgreSQL evidence"],
+    uncertainties: ["Seniority unstated"], rewriteSuggestions: ["Built Java APIs"],
+  });
+  assert.equal(value.structured, true);
+  assert.deepEqual(value.evidenceMatches, ["Java APIs"]);
+  assert.deepEqual(value.gaps, ["No PostgreSQL evidence"]);
+  assert.deepEqual(readStructuredResumeOptimization({ analysis: "report", evidenceMatches: [" Evidence ", "  ", 7], gaps: [], uncertainties: [], rewriteSuggestions: [] }).evidenceMatches, ["Evidence"]);
+  const legacy = readStructuredResumeOptimization({ analysis: "Legacy plain report" });
+  assert.equal(legacy.structured, false);
+  assert.equal(legacy.analysis, "Legacy plain report");
+  assert.deepEqual(legacy.rewriteSuggestions, []);
 });

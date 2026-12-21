@@ -20,6 +20,23 @@ const FIELD_LIMITS = Object.freeze({
   certifications: 2_000,
 });
 
+/** Validate an account-loaded draft as one unit so corrupt fields are never silently truncated or mixed. */
+export function readSavedAtsResumeDraft(payload) {
+  if (!payload || typeof payload !== "object" || !payload.draft || typeof payload.draft !== "object" || Array.isArray(payload.draft)) {
+    throw new Error("The saved ATS resume draft has an invalid format.");
+  }
+  const draft = { ...EMPTY_ATS_RESUME };
+  for (const [key, max] of Object.entries(FIELD_LIMITS)) {
+    const value = payload.draft[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || value.length > max) {
+      throw new Error(`The saved ATS resume draft has an invalid ${key} field. It was not loaded.`);
+    }
+    draft[key] = value;
+  }
+  return draft;
+}
+
 function cleanField(value) {
   return typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : "";
 }
@@ -40,7 +57,9 @@ export function buildAtsResumeText(input) {
   const error = validateAtsResume(input);
   if (error) throw new Error(error);
   const values = Object.fromEntries(Object.keys(FIELD_LIMITS).map((key) => [key, cleanField(input[key])]));
-  const sections = [values.fullName.toUpperCase()];
+  // Preserve the candidate's entered name, including intentional capitalization
+  // (for example, "McDonald" or "de la Cruz") in exported applications.
+  const sections = [values.fullName];
   if (values.headline) sections.push(values.headline);
   const contact = values.contact.split("|").map((part) => part.trim()).filter(Boolean).join(" | ");
   if (contact) sections.push(contact);

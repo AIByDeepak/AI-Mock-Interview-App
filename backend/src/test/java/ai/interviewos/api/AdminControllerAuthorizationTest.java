@@ -137,13 +137,24 @@ class AdminControllerAuthorizationTest {
 
     @Test
     void signedJwtRoleClaimsProtectActuatorMetricsAndAllowAdministratorAccess() throws Exception {
-        mvc.perform(get("/actuator/metrics").header("Authorization", "Bearer " + signedToken("USER")))
-            .andExpect(status().isForbidden());
+        String userToken = signedToken("USER");
+        String adminToken = signedToken("ADMIN");
+        for (String path : List.of("/actuator/metrics", "/actuator/metrics/jvm.memory.used",
+                "/actuator/prometheus", "/actuator/info")) {
+            mvc.perform(get(path).header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        }
         verifyNoInteractions(jdbc);
 
-        mvc.perform(get("/actuator/metrics").header("Authorization", "Bearer " + signedToken("ADMIN")))
+        mvc.perform(get("/actuator/metrics").header("Authorization", "Bearer " + adminToken))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.names[0]").value("process.uptime"));
+        for (String path : List.of("/actuator/metrics/jvm.memory.used", "/actuator/prometheus", "/actuator/info")) {
+            mvc.perform(get(path).header("Authorization", "Bearer " + adminToken))
+                // This slice provides only the base metrics probe; 404 confirms the signed ADMIN
+                // principal passed authorization for the other protected endpoint paths.
+                .andExpect(status().isNotFound());
+        }
         verifyNoInteractions(jdbc);
     }
 

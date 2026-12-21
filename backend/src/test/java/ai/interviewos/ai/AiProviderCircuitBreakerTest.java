@@ -93,6 +93,19 @@ class AiProviderCircuitBreakerTest {
     }
 
     @Test
+    void localAccountConflictKeepsItsStatusAndDoesNotOpenProviderCircuit() {
+        AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), Clock.systemUTC());
+        ResponseStatusException conflict = new ResponseStatusException(HttpStatus.CONFLICT, "provider selection changed");
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> breaker.execute("openai", () -> { throw conflict; }));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        assertEquals("closed", breaker.status("openai"));
+        assertEquals("provider available", breaker.execute("openai", () -> "provider available"));
+    }
+
+    @Test
     void localCredentialFailureReleasesHalfOpenProbeWithoutPoisoningProviderState() {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-18T00:00:00Z"));
         AiProviderCircuitBreaker breaker = new AiProviderCircuitBreaker(1, Duration.ofSeconds(30), clock);

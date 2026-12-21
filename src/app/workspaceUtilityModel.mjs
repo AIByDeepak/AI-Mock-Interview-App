@@ -17,17 +17,20 @@ export function searchWorkspace(query, pages, interviewModes, limit = MAX_QUICK_
       const rightStarts = right.value.toLocaleLowerCase().startsWith(needle) ? 0 : 1;
       return leftStarts - rightStarts || left.value.localeCompare(right.value) || left.kind.localeCompare(right.kind);
     })
-    .slice(0, limit);
+    .slice(0, Math.min(limit, MAX_QUICK_RESULTS));
 }
 
 export function normalizeSearchActiveIndex(index, resultCount) {
   if (!Number.isSafeInteger(resultCount) || resultCount <= 0) return -1;
-  if (!Number.isSafeInteger(index) || index < 0) return 0;
+  if (!Number.isSafeInteger(index)) return 0;
+  if (index < 0) return -1;
   return Math.min(index, resultCount - 1);
 }
 
 export function moveSearchActiveIndex(index, resultCount, direction) {
   if (!Number.isSafeInteger(resultCount) || resultCount <= 0) return -1;
+  if (index < 0 && direction === "next") return 0;
+  if (index < 0 && direction === "previous") return resultCount - 1;
   const current = normalizeSearchActiveIndex(index, resultCount);
   const step = direction === "previous" ? -1 : direction === "next" ? 1 : 0;
   if (!step) return current;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringHealthFailure, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringTimestamp, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REFRESH_INTERVAL_MS, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringHealthFailure, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 import { readFileSync } from "node:fs";
 
 const componentSource = readFileSync(new URL("./AdminMonitoring.tsx", import.meta.url), "utf8");
@@ -13,6 +13,10 @@ test("exposes only the small approved metric set from the actuator catalog", () 
 test("renders unavailable empty measurements without inventing values", () => {
   assert.deepEqual(readMetricValue({ measurements: [{ statistic: "COUNT", value: 9 }], baseUnit: "bytes" }), { value: null, unit: "bytes" });
   assert.equal(formatMonitoringValue("process.uptime", null), "Unavailable");
+  assert.equal(formatMonitoringValue("process.uptime", 55), "55 sec");
+  assert.equal(formatMonitoringValue("process.uptime", 125), "2 min");
+  assert.equal(formatMonitoringValue("process.uptime", 3660), "1 hr 1 min");
+  assert.equal(formatMonitoringValue("process.uptime", -5), "0 sec");
   assert.equal(formatMonitoringValue("jvm.memory.used", 1048576), "1 MB");
   assert.equal(formatMonitoringValue("system.cpu.usage", 0.123), "12.3%");
 });
@@ -78,6 +82,21 @@ test("monitoring requests have a bounded deadline and actionable timeout/cancel 
   cancelled.name = "AbortError";
   assert.match(monitoringRequestFailure(cancelled), /cancelled.*Retry/);
   assert.equal(monitoringRequestFailure(new Error("backend unavailable")), "backend unavailable");
+});
+
+test("monitoring refreshes periodically only while visible and cleans up on unmount", () => {
+  assert.equal(MONITORING_REFRESH_INTERVAL_MS, 30_000);
+  assert.match(componentSource, /setInterval\(\(\) => \{\s*if \(document\.visibilityState === "visible"\) void refresh\(\);\s*\}, MONITORING_REFRESH_INTERVAL_MS\)/);
+  assert.match(componentSource, /return \(\) => window\.clearInterval\(interval\)/);
+  assert.match(componentSource, /requestGate\.current\.begin\(\)/);
+});
+
+test("monitoring shows a checked time only after an account-owned refresh completes", () => {
+  assert.equal(formatMonitoringTimestamp(null), "Not checked yet");
+  assert.equal(formatMonitoringTimestamp(Number.NaN), "Not checked yet");
+  assert.match(formatMonitoringTimestamp(Date.parse("2026-12-21T06:30:00Z")), /^\d{1,2}:\d{2}\s?(AM|PM)?$/i);
+  assert.match(componentSource, /Last checked: \{ownerMatches \? formatMonitoringTimestamp\(lastCheckedAt\) : "Not checked yet"\}/);
+  assert.match(componentSource, /setLastCheckedAt\(Date\.now\(\)\)/);
 });
 
 test("reads bounded admin counters and maximum timer measurements", () => {

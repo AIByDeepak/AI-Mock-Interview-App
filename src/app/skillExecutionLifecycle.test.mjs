@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { createSkillExecutionLifecycle } from "./skillExecutionLifecycle.mjs";
+import { createSkillExecutionLifecycle, skillAccountExecutionView } from "./skillExecutionLifecycle.mjs";
 import { buildSkillInputPayload, normalizeSkillInputSchema } from "./skillInputModel.mjs";
 
 const source = readFileSync(new URL("./SkillStudio.tsx", import.meta.url), "utf8");
@@ -30,6 +30,26 @@ test("unmount or selection invalidation aborts the request and prevents stale co
   assert.equal(lifecycle.finish(request.generation), false);
 });
 
+test("skill output and loading state are scoped to the account that started the request", () => {
+  assert.deepEqual(skillAccountExecutionView({
+    token: "token-a", loading: true, loadingToken: "token-a", result: "Private feedback", resultToken: "token-a",
+  }), { loading: true, result: "Private feedback", error: "" });
+  assert.deepEqual(skillAccountExecutionView({
+    token: "token-b", loading: true, loadingToken: "token-a", result: "Private feedback", resultToken: "token-a",
+  }), { loading: false, result: "", error: "" });
+  assert.deepEqual(skillAccountExecutionView({
+    token: "", loading: true, loadingToken: "token-a", result: "Private feedback", resultToken: "token-a",
+  }), { loading: false, result: "", error: "" });
+  assert.equal(skillAccountExecutionView({
+    token: "token-b", loading: false, loadingToken: "", result: "", resultToken: "",
+    error: "Account A failed", errorToken: "token-a",
+  }).error, "");
+  assert.match(source, /useEffect\(\(\) => \{\s*lifecycle\.invalidate\(\);\s*\}, \[token, lifecycle\]\)/);
+  assert.match(source, /skillAccountExecutionView\(\{ token, loading, loadingToken, result, resultToken, error, errorToken \}\)/);
+  assert.match(source, /<pre>\{accountExecution\.result\}<\/pre>/);
+  assert.match(source, /\{accountExecution\.error && <p/);
+});
+
 test("SkillStudio gates result/error/busy updates and aborts when skill selection changes", () => {
   assert.match(source, /signal: request\.signal/);
   assert.match(source, /if \(!lifecycle\.isCurrent\(request\.generation\)\) return;/);
@@ -52,6 +72,10 @@ test("skill input schemas produce bounded typed fields and reject missing or inv
   assert.match(buildSkillInputPayload(schema, { role: "Backend", years: "many" }).error, /valid number/);
   assert.match(buildSkillInputPayload(schema, { role: "x".repeat(41), years: "4" }).error, /character limit/);
   assert.match(buildSkillInputPayload({ ...schema, properties: { ...schema.properties, years: { type: "number", minimum: 1, maximum: 8 } } }, { role: "Backend", years: "9" }).error, /at most 8/);
+});
+
+test("numeric schema bounds are reflected in the native form control", () => {
+  assert.match(source, /type="number" min=\{field\.minimum\} max=\{field\.maximum\} step="any"/);
 });
 
 test("all 50 skill manifests define distinct valid one-line bounded JSON input schemas", () => {

@@ -64,6 +64,26 @@ class AiProviderAuthorizationTest {
     }
 
     @Test
+    void dailyUsageReadRequiresAuthenticationAndUsesOnlyTheJwtOwner() throws Exception {
+        UUID owner = UUID.randomUUID();
+        when(quota.usage(owner)).thenReturn(Map.of("dailyLimit", 8, "serverMax", 100,
+            "requestsUsed", 3, "requestsRemaining", 5));
+
+        mvc.perform(get("/api/ai/usage"))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/ai/usage").with(jwt().jwt(token -> token.subject(owner.toString()))
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dailyLimit").value(8))
+            .andExpect(jsonPath("$.serverMax").value(100))
+            .andExpect(jsonPath("$.requestsUsed").value(3))
+            .andExpect(jsonPath("$.requestsRemaining").value(5));
+
+        verify(quota).usage(owner);
+        verify(quota, never()).usage(eq(null));
+    }
+
+    @Test
     void providerListPreservesAccountInferenceStatesAndAddsCircuitHealth() throws Exception {
         UUID owner = UUID.randomUUID();
         when(providers.list(owner)).thenReturn(List.of(Map.of(

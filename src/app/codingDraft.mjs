@@ -9,7 +9,9 @@ const STARTER_SOURCES = Object.freeze({
   javascript: STARTER_SOURCE,
   typescript: `// Write your solution here.\nfunction firstUniqueCharacter(value: string): string | undefined {\n  // TODO: implement\n  return undefined;\n}\n`,
   java: `import java.util.*;\n\nclass Solution {\n    public static void main(String[] args) {\n        // TODO: implement your solution\n    }\n}\n`,
-  python: `def first_unique_character(value: str) -> str | None:\n    # TODO: implement\n    return None\n`,
+  // Judge0's Python 3 language commonly targets Python 3.8, where PEP 604
+  // unions (`str | None`) are not valid syntax. Keep the starter portable.
+  python: `from typing import Optional\n\ndef first_unique_character(value: str) -> Optional[str]:\n    # TODO: implement\n    return None\n`,
   go: `package main\n\nimport "fmt"\n\nfunc main() {\n    // TODO: implement your solution\n    fmt.Println("ready")\n}\n`,
   sql: `-- Write a read-only practice query here.\nSELECT 1 AS example;\n`,
   cpp17: `#include <iostream>\n#include <string>\n\nint main() {\n    // TODO: implement your solution\n    std::cout << "ready\\n";\n    return 0;\n}\n`,
@@ -118,7 +120,7 @@ export async function requestCodingRunnerStatus(fetchImpl, { url, token = "", si
 export function getCodingRunnerState({ statusReady, available, languages, language, statusError = "" } = {}) {
   if (!statusReady) return { kind: "checking", heading: "Checking sandbox availability…", detail: "Execution remains disabled until the backend confirms support." };
   if (statusError) return { kind: "error", heading: "Could not check sandbox availability.", detail: statusError };
-  if (!available) return { kind: "unavailable", heading: "Execution is not configured or unavailable.", detail: "The editor, local drafts, and AI review remain available. Configure JUDGE0_BASE_URL on the backend to enable safe remote execution." };
+  if (!available) return { kind: "unavailable", heading: "Execution is not configured or unavailable.", detail: "The editor, local drafts, and AI review remain available. A service administrator must set JUDGE0_BASE_URL on the backend and JUDGE0_API_KEY when the selected Judge0 deployment requires it, then redeploy. Keep both values server-side; source code is sent only after you select Run." };
   if (language === "sql") return { kind: "unsupported-language", heading: "SQL execution is not enabled.", detail: "The SQL editor remains available, but execution needs a separate isolated SQL backend." };
   if (!EXECUTABLE_CODING_LANGUAGES.includes(language) || !Array.isArray(languages) || !languages.includes(language)) {
     return { kind: "unsupported-language", heading: "This language is not enabled in the remote sandbox.", detail: `The runner did not advertise ${String(language || "selected language")}. Choose a supported language or configure the runner to enable it.` };

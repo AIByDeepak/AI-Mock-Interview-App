@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_ANALYTICS_SCENE_BARS, prepareAnalyticsBars } from "./analyticsSceneModel.mjs";
+import { MAX_ANALYTICS_SCENE_BARS, prepareAnalyticsBars, shouldAnimateAnalyticsScene } from "./analyticsSceneModel.mjs";
+import { readFileSync } from "node:fs";
+
+const sceneSource = readFileSync(new URL("./AnalyticsScene.tsx", import.meta.url), "utf8");
 
 test("analytics scene geometry uses only positive recorded counts and is capped", () => {
   const result = prepareAnalyticsBars([
@@ -20,4 +23,13 @@ test("analytics scene returns no bars for malformed or empty history", () => {
   assert.deepEqual(prepareAnalyticsBars(null), []);
   assert.deepEqual(prepareAnalyticsBars([{ mode: "No count", count: 1.2 }]), []);
   assert.deepEqual(prepareAnalyticsBars([{ mode: "DSA", count: 3 }], 0), []);
+});
+
+test("3D motion pauses for reduced-motion users and hidden browser tabs", () => {
+  assert.equal(shouldAnimateAnalyticsScene({ reducedMotion: false, documentVisible: true }), true);
+  assert.equal(shouldAnimateAnalyticsScene({ reducedMotion: true, documentVisible: true }), false);
+  assert.equal(shouldAnimateAnalyticsScene({ reducedMotion: false, documentVisible: false }), false);
+  assert.match(sceneSource, /useSyncExternalStore\(subscribeDocumentVisibility, getDocumentVisibility/);
+  assert.match(sceneSource, /frameloop=\{animate \? "always" : "demand"\}/);
+  assert.match(sceneSource, /animate=\{animate\}/);
 });

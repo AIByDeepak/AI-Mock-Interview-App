@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AGENTIC_KNOWLEDGE_ANSWER_TIMEOUT_MS, knowledgeAnswerStatusIsRetryable, knowledgeAnswerTimeoutError, knowledgeDocumentLibraryState, KNOWLEDGE_ANSWER_TIMEOUT_MS, toKnowledgeAnswerResult } from "./knowledgeAnswerModel.mjs";
+import { AGENTIC_KNOWLEDGE_ANSWER_TIMEOUT_MS, knowledgeAnswerStatusIsRetryable, knowledgeAnswerTimeoutError, knowledgeConfirmationMatchesOwner, knowledgeConfirmationMatchesRequest, knowledgeDocumentLibraryState, KNOWLEDGE_ANSWER_TIMEOUT_MS, toKnowledgeAnswerResult } from "./knowledgeAnswerModel.mjs";
 
 const componentSource = readFileSync(new URL("./KnowledgeStudio.tsx", import.meta.url), "utf8");
 
@@ -76,13 +76,33 @@ test("answers show grounded status only with references and stale account result
 test("Knowledge Coach requires confirmation before AI and cancel has no request path", () => {
   assert.match(componentSource, /onSubmit=\{requestAnswer\}/);
   assert.match(componentSource, /function requestAnswer[\s\S]*?setConfirmAnswerOpen\(true\)/);
-  assert.match(componentSource, /function confirmAnswer\(\)[\s\S]*?setConfirmAnswerOpen\(false\);\s*void ask\(\)/);
+  assert.match(componentSource, /function confirmAnswer\(\)[\s\S]*?setConfirmAnswerOpen\(false\);[\s\S]*?setConfirmAnswerOwnerToken\(""\);[\s\S]*?void ask\(\)/);
   assert.match(componentSource, /This sends your question and relevant retrieved excerpts to the active AI provider/);
   assert.match(componentSource, /Provider usage may be metered and could incur charges/);
-  assert.match(componentSource, /onClick=\{\(\) => setConfirmAnswerOpen\(false\)\}/);
+  assert.match(componentSource, /onClick=\{\(\) => \{ setConfirmAnswerOpen\(false\); setConfirmAnswerOwnerToken\(""\); setConfirmAnswerQuestion\(""\); setConfirmAnswerAgenticMode\(false\); \}\}/);
   assert.match(componentSource, /onClick=\{requestAnswer\} disabled=\{busy\}>Retry question/);
   assert.match(componentSource, /answerSubmissionLock\.current/);
   assert.match(componentSource, /answerRequestGate\.current\.isCurrent\(requestId, token\)/);
+});
+
+test("provider confirmation is bound to the account token that opened it", () => {
+  assert.equal(knowledgeConfirmationMatchesOwner("account-a-token", "account-a-token"), true);
+  assert.equal(knowledgeConfirmationMatchesOwner("account-a-token", "account-b-token"), false);
+  assert.equal(knowledgeConfirmationMatchesOwner("", "account-a-token"), false);
+  assert.match(componentSource, /function confirmAnswer\(\)[\s\S]*?knowledgeConfirmationMatchesOwner\(confirmAnswerOwnerToken, token\)/);
+  assert.match(componentSource, /confirmAnswerOpen && knowledgeConfirmationMatchesOwner\(confirmAnswerOwnerToken, token\)/);
+});
+
+test("provider consent cannot authorize a changed question or retrieval mode", () => {
+  const confirmation = { ownerToken: "account-a-token", question: "How do retries work?", agenticMode: false };
+  assert.equal(knowledgeConfirmationMatchesRequest(confirmation, { ownerToken: "account-a-token", question: " How do retries work? ", agenticMode: false }), true);
+  assert.equal(knowledgeConfirmationMatchesRequest(confirmation, { ownerToken: "account-a-token", question: "Explain a different topic", agenticMode: false }), false);
+  assert.equal(knowledgeConfirmationMatchesRequest(confirmation, { ownerToken: "account-a-token", question: "How do retries work?", agenticMode: true }), false);
+  assert.equal(knowledgeConfirmationMatchesRequest(confirmation, { ownerToken: "account-b-token", question: "How do retries work?", agenticMode: false }), false);
+  assert.match(componentSource, /setConfirmAnswerQuestion\(question\.trim\(\)\)/);
+  assert.match(componentSource, /setConfirmAnswerAgenticMode\(agenticMode\)/);
+  assert.match(componentSource, /knowledgeConfirmationMatchesRequest\(\{ ownerToken: confirmAnswerOwnerToken, question: confirmAnswerQuestion, agenticMode: confirmAnswerAgenticMode \}/);
+  assert.match(componentSource, /changed after confirmation opened/);
 });
 
 test("Agentic RAG is opt-in, explicitly confirmed, bounded, and reports its planning step", () => {

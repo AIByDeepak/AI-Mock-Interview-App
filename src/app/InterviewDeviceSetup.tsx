@@ -4,7 +4,7 @@ import { RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Mic, MicOff, MonitorOff, MonitorUp } from "lucide-react";
 import { releaseMediaResources } from "./mediaCleanup.mjs";
 import { attachCameraPreview, createMediaDeviceEnumerationGuard } from "./cameraPreview.mjs";
-import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, DEVICE_MEDIA_REQUEST_TIMEOUT_MS, displayShareFailureMessage, isKnownDeviceMissing, isUsableCameraStream, isUsableDisplayShareStream, keepCurrentDisplayShareOrStop, resumeAudioContextWhileCurrent, stopDisplayShareStream } from "./deviceSetupLifecycle.mjs";
+import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, DEVICE_MEDIA_REQUEST_TIMEOUT_MS, displayShareFailureMessage, isKnownDeviceMissing, isOwnedMicrophoneResource, isUsableCameraStream, isUsableDisplayShareStream, keepCurrentDisplayShareOrStop, microphoneCaptureConstraints, refreshDeviceInventoryInBackground, resumeAudioContextWhileCurrent, stopDisplayShareStream } from "./deviceSetupLifecycle.mjs";
 
 type DeviceOption = { deviceId: string; label: string };
 
@@ -199,7 +199,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStream.current === stream) { stopCamera(); setDeviceNotice("Camera stopped. Check the connection or select another camera, then restart the preview."); } }, { once: true });
       setCameraOn(true);
       setDeviceNotice("");
-      await refreshDevices();
+      refreshDeviceInventoryInBackground(refreshDevices);
     } catch (error) { if (mounted.current && generation === cameraGeneration.current) setDeviceNotice(deviceError(error, "Camera")); }
     finally { if (cameraAcquisition.current === acquisition) cameraAcquisition.current = null; if (generation === cameraGeneration.current) { cameraRequest.current = false; if (mounted.current) setCameraBusy(false); } }
   }
@@ -222,7 +222,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
     const acquisition = new AbortController();
     micAcquisition.current = acquisition;
     try {
-      const stream = await acquireMediaStream(navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices), { audio: { ...(micId ? { deviceId: { exact: micId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }, { signal: acquisition.signal, timeoutMs: DEVICE_MEDIA_REQUEST_TIMEOUT_MS });
+      const stream = await acquireMediaStream(navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices), microphoneCaptureConstraints(navigator.mediaDevices, micId), { signal: acquisition.signal, timeoutMs: DEVICE_MEDIA_REQUEST_TIMEOUT_MS });
       if (!mounted.current || !micGeneration.current.isCurrent(generation)) { stream.getTracks().forEach((track) => track.stop()); return; }
       micStream.current = stream;
       const context = new AudioContext();
@@ -240,7 +240,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
       context.createMediaStreamSource(stream).connect(analyser);
       const samples = new Uint8Array(analyser.fftSize);
       const measure = () => {
-        if (!mounted.current || !micGeneration.current.isCurrent(generation) || micStream.current !== stream) return;
+        if (!isOwnedMicrophoneResource({ isMounted: mounted.current, stream, currentStream: micStream.current, context, currentContext: audioContext.current })) return;
         analyser.getByteTimeDomainData(samples);
         let sum = 0;
         for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; }
@@ -250,7 +250,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
       animationFrame.current = requestAnimationFrame(measure);
       stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) { stopMic(); setDeviceNotice("Microphone stopped. Check the connection or select another microphone, then retry."); } }, { once: true });
       setMicOn(true);
-      await refreshDevices();
+      refreshDeviceInventoryInBackground(refreshDevices);
     } catch (error) {
       if (mounted.current && micGeneration.current.isCurrent(generation)) {
         stopMic(false);
@@ -284,7 +284,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
     const acquisition = new AbortController();
     micAcquisition.current = acquisition;
     try {
-      const stream = await acquireMediaStream(navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices), { audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }, { signal: acquisition.signal, timeoutMs: DEVICE_MEDIA_REQUEST_TIMEOUT_MS });
+      const stream = await acquireMediaStream(navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices), microphoneCaptureConstraints(navigator.mediaDevices, deviceId), { signal: acquisition.signal, timeoutMs: DEVICE_MEDIA_REQUEST_TIMEOUT_MS });
       if (!mounted.current || !micGeneration.current.isCurrent(generation)) { stream.getTracks().forEach((track) => track.stop()); return; }
       micStream.current = stream;
       const context = new AudioContext(); audioContext.current = context;
@@ -298,7 +298,7 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
       }
       const analyser = context.createAnalyser(); analyser.fftSize = 512; context.createMediaStreamSource(stream).connect(analyser);
       const samples = new Uint8Array(analyser.fftSize);
-      const measure = () => { if (!mounted.current || !micGeneration.current.isCurrent(generation) || micStream.current !== stream) return; analyser.getByteTimeDomainData(samples); let sum = 0; for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; } setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4)); animationFrame.current = requestAnimationFrame(measure); };
+      const measure = () => { if (!isOwnedMicrophoneResource({ isMounted: mounted.current, stream, currentStream: micStream.current, context, currentContext: audioContext.current })) return; analyser.getByteTimeDomainData(samples); let sum = 0; for (const sample of samples) { const centered = (sample - 128) / 128; sum += centered * centered; } setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4)); animationFrame.current = requestAnimationFrame(measure); };
       animationFrame.current = requestAnimationFrame(measure); setMicOn(true);
       stream.getAudioTracks()[0]?.addEventListener("ended", () => { if (micStream.current === stream) { stopMic(); setDeviceNotice("Microphone stopped. Check the connection or select another microphone, then retry."); } }, { once: true });
     } catch (error) {
@@ -346,7 +346,12 @@ export default function InterviewDeviceSetup({ videoRef, onCameraStateChange, se
     stopScreenShare("Screen sharing stopped because the interview session changed.");
   }, [sessionId, stopScreenShare]);
 
-  useEffect(() => { onCameraStateChange(cameraOn && cameraPreviewReady); }, [cameraOn, cameraPreviewReady, onCameraStateChange]);
+  useEffect(() => {
+    // The outer preview hides its video element while idle. Reveal it when the
+    // live track is acquired so the browser compositor can deliver the first
+    // frame; the device control still reports "on" only after preview readiness.
+    onCameraStateChange(cameraOn);
+  }, [cameraOn, onCameraStateChange]);
 
   useEffect(() => {
     const video = videoRef.current;

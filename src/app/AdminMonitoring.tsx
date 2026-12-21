@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, HardDrive, RefreshCw, Server } from "lucide-react";
-import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringHealthFailure, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
+import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringTimestamp, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REFRESH_INTERVAL_MS, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringHealthFailure, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type MetricValue = { name: string; value: number | null; unit: string; unavailableReason?: string };
@@ -17,6 +17,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [dataOwnerToken, setDataOwnerToken] = useState("");
+  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
   const requestGate = useRef(createMonitoringRequestGate());
   const activeController = useRef<AbortController | null>(null);
   const timeoutHandle = useRef<number | null>(null);
@@ -33,6 +34,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
       controller.abort("monitoring-timeout");
     }, MONITORING_REQUEST_TIMEOUT_MS);
     setLoading(true);
+    setLastCheckedAt(null);
     setHealth("Checking");
     setHealthError("");
     setError("");
@@ -98,7 +100,10 @@ export default function AdminMonitoring({ token }: { token: string }) {
     } catch (cause) {
       if (requestGate.current.isCurrent(request)) setError(monitoringRequestFailure(cause, timedOut));
     } finally {
-      if (requestGate.current.isCurrent(request)) setLoading(false);
+      if (requestGate.current.isCurrent(request)) {
+        setLastCheckedAt(Date.now());
+        setLoading(false);
+      }
       if (activeController.current === controller) {
         if (timeoutHandle.current !== null) window.clearTimeout(timeoutHandle.current);
         timeoutHandle.current = null;
@@ -120,6 +125,13 @@ export default function AdminMonitoring({ token }: { token: string }) {
     };
   }, [refresh]);
 
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, MONITORING_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, [refresh]);
+
   const ownerMatches = monitoringDataBelongsTo(dataOwnerToken, token);
   const visibleMetrics = ownerMatches ? metrics : [];
   const visibleSummary = ownerMatches ? summary : null;
@@ -133,7 +145,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
 
   return <div className="monitoring-page">
     <div className="page-title"><div className="eyebrow">ADMIN · PLATFORM HEALTH</div><h1>Platform monitoring</h1><p>Operational health and aggregate runtime metrics. This view does not include prompts, resumes, or user-level content.</p></div>
-    <div className="section-head"><div><h2>Live service metrics</h2><p>Data is read from the protected Spring Actuator endpoints.</p></div><button className="button-secondary" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15}/>{loading ? "Refreshing…" : "Refresh metrics"}</button></div>
+    <div className="section-head"><div><h2>Service metrics</h2><p>Data is read from the protected Spring Actuator endpoints. Last checked: {ownerMatches ? formatMonitoringTimestamp(lastCheckedAt) : "Not checked yet"}</p></div><button className="button-secondary" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15}/>{loading ? "Refreshing…" : "Refresh metrics"}</button></div>
     {error && <p className="inline-notice" role="alert">{error}</p>}
     {ownerMatches && healthError && <p className="inline-notice" role="alert">{healthError}</p>}
     <div className="stats-grid">{cards.map(({ label, value, icon: Icon, tone }) => <article className="stat-card" key={label}><div className="stat-top"><span className={`stat-icon ${tone}`}><Icon size={16}/></span></div><div className="stat-value">{value}</div><div className="stat-label">{label}</div><div className="stat-foot">{label === "Application health" ? "Spring Actuator health check" : "Aggregated runtime metric"}</div></article>)}</div>

@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, displayShareFailureMessage, isKnownDeviceMissing, isUsableCameraStream, isUsableDisplayShareStream, keepCurrentDisplayShareOrStop, resumeAudioContextWhileCurrent, stopDisplayShareStream } from "./deviceSetupLifecycle.mjs";
+import { readFileSync } from "node:fs";
+import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, displayShareFailureMessage, isKnownDeviceMissing, isOwnedMicrophoneResource, isUsableCameraStream, isUsableDisplayShareStream, keepCurrentDisplayShareOrStop, microphoneCaptureConstraints, refreshDeviceInventoryInBackground, resumeAudioContextWhileCurrent, stopDisplayShareStream } from "./deviceSetupLifecycle.mjs";
+
+const deviceSetupSource = readFileSync(new URL("./InterviewDeviceSetup.tsx", import.meta.url), "utf8");
+const voiceControlsSource = readFileSync(new URL("./InterviewVoiceControls.tsx", import.meta.url), "utf8");
 
 function deferred() {
   let resolve;
@@ -62,6 +66,44 @@ test("successful media acquisition clears its deadline without stopping the owne
   assert.equal(acquired, stream);
   assert.equal(cleared, true);
   assert.deepEqual(stream.stopped, []);
+});
+
+test("microphone capture requests supported echo and noise processing with a basic-browser fallback", () => {
+  assert.deepEqual(microphoneCaptureConstraints({
+    getSupportedConstraints: () => ({ echoCancellation: true, noiseSuppression: true, autoGainControl: false }),
+  }, "mic-1"), {
+    audio: { deviceId: { exact: "mic-1" }, echoCancellation: { ideal: true }, noiseSuppression: { ideal: true } },
+    video: false,
+  });
+  assert.deepEqual(microphoneCaptureConstraints({ getSupportedConstraints: () => ({}) }), { audio: true, video: false });
+  assert.deepEqual(microphoneCaptureConstraints({ getSupportedConstraints: () => { throw new Error("unsupported"); } }, "mic-2"), {
+    audio: { deviceId: { exact: "mic-2" } }, video: false,
+  });
+  assert.match(deviceSetupSource, /microphoneCaptureConstraints\(navigator\.mediaDevices, micId\)/);
+  assert.match(deviceSetupSource, /microphoneCaptureConstraints\(navigator\.mediaDevices, deviceId\)/);
+  assert.match(voiceControlsSource, /microphoneCaptureConstraints\(navigator\.mediaDevices\)/);
+});
+
+test("device inventory refresh cannot keep an acquired camera or microphone in its busy state", async () => {
+  let finishEnumeration;
+  let inventoryFinished = false;
+  const refreshResult = refreshDeviceInventoryInBackground(() => new Promise((resolve) => {
+    finishEnumeration = () => { inventoryFinished = true; resolve(); };
+  }));
+
+  assert.equal(refreshResult, undefined, "the permission/start request does not await optional enumeration");
+  assert.equal(inventoryFinished, false, "enumeration may still be pending after setup has been released");
+  assert.match(deviceSetupSource, /setCameraOn\(true\);\s*setDeviceNotice\(""\);\s*refreshDeviceInventoryInBackground\(refreshDevices\);/);
+  assert.match(deviceSetupSource, /setMicOn\(true\);\s*refreshDeviceInventoryInBackground\(refreshDevices\);/);
+
+  finishEnumeration();
+  await Promise.resolve();
+  assert.equal(inventoryFinished, true);
+});
+
+test("device inventory failure does not reject or undo a successfully acquired media stream", async () => {
+  assert.doesNotThrow(() => refreshDeviceInventoryInBackground(() => Promise.reject(new Error("enumeration unavailable"))));
+  await new Promise((resolve) => setImmediate(resolve));
 });
 
 test("device enumeration detects removal only for a known active device", () => {
@@ -130,6 +172,40 @@ test("microphone switch invalidates the old request before starting a fresh gene
   assert.equal(requests.isCurrent(replacement), true);
   assert.equal(requests.finish(replacement), true);
   assert.equal(requests.isCurrent(replacement), false);
+});
+
+test("microphone meter ownership survives request completion but ends with stream replacement or unmount", async () => {
+  const requests = createDeviceRequestGeneration();
+  const generation = requests.begin();
+  const stream = fakeStream();
+  const context = {};
+  const acquired = await acquireMediaStream(async (constraints) => {
+    assert.deepEqual(constraints, { audio: true, video: false });
+    return stream;
+  }, { audio: true, video: false });
+  let currentStream = acquired;
+  let currentContext = context;
+  const isOwned = (isMounted = true) => isOwnedMicrophoneResource({
+    isMounted,
+    stream: acquired,
+    currentStream,
+    context,
+    currentContext,
+  });
+
+  assert.equal(requests.isCurrent(generation), true);
+  assert.equal(isOwned(), true);
+  requests.finish(generation);
+  assert.equal(requests.isCurrent(generation), false);
+  assert.equal(isOwned(), true, "the meter must continue after the permission request is finished");
+  assert.match(deviceSetupSource, /isOwnedMicrophoneResource\(\{ isMounted: mounted\.current, stream, currentStream: micStream\.current, context, currentContext: audioContext\.current \}\)/);
+
+  currentStream = fakeStream();
+  assert.equal(isOwned(), false);
+  currentStream = acquired;
+  currentContext = {};
+  assert.equal(isOwned(), false);
+  assert.equal(isOwned(false), false);
 });
 
 test("disposes a microphone stream if the device panel unmounts while AudioContext is resuming", async () => {

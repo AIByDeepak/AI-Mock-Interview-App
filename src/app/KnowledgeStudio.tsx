@@ -5,7 +5,7 @@ import { ArrowRight, BookOpenCheck, FileText, LoaderCircle, Search, Trash2, Uplo
 import styles from "./knowledge-studio.module.css";
 import { formatKnowledgeDocumentDate, toKnowledgeDocumentList, toKnowledgeDocumentMetadata, validateKnowledgeDocumentFile, visibleKnowledgeDocuments } from "./knowledgeDocumentsModel.mjs";
 import { createKnowledgeRequestGate } from "./knowledgeRequestGate.mjs";
-import { AGENTIC_KNOWLEDGE_ANSWER_TIMEOUT_MS, knowledgeAnswerStatusIsRetryable, knowledgeAnswerTimeoutError, knowledgeDocumentLibraryState, KNOWLEDGE_ANSWER_TIMEOUT_MS, toKnowledgeAnswerResult } from "./knowledgeAnswerModel.mjs";
+import { AGENTIC_KNOWLEDGE_ANSWER_TIMEOUT_MS, knowledgeAnswerStatusIsRetryable, knowledgeAnswerTimeoutError, knowledgeConfirmationMatchesOwner, knowledgeConfirmationMatchesRequest, knowledgeDocumentLibraryState, KNOWLEDGE_ANSWER_TIMEOUT_MS, toKnowledgeAnswerResult } from "./knowledgeAnswerModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type Source = { id: string; topic: string; content: string; provenance: string; license: string };
@@ -26,6 +26,9 @@ export default function KnowledgeStudio({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [canRetryAnswer, setCanRetryAnswer] = useState(false);
   const [confirmAnswerOpen, setConfirmAnswerOpen] = useState(false);
+  const [confirmAnswerOwnerToken, setConfirmAnswerOwnerToken] = useState("");
+  const [confirmAnswerQuestion, setConfirmAnswerQuestion] = useState("");
+  const [confirmAnswerAgenticMode, setConfirmAnswerAgenticMode] = useState(false);
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [documentsOwnerToken, setDocumentsOwnerToken] = useState("");
   const [documentsErrorToken, setDocumentsErrorToken] = useState("");
@@ -98,6 +101,9 @@ export default function KnowledgeStudio({ token }: { token: string }) {
       setPlanningQueries([]);
       setError("");
       setConfirmAnswerOpen(false);
+      setConfirmAnswerOwnerToken("");
+      setConfirmAnswerQuestion("");
+      setConfirmAnswerAgenticMode(false);
     });
     return () => {
       active = false;
@@ -144,6 +150,9 @@ export default function KnowledgeStudio({ token }: { token: string }) {
     if (!token) { setCanRetryAnswer(false); setError("Sign in to use your source-grounded knowledge coach."); return; }
     if (!question.trim()) { setCanRetryAnswer(false); setError("Enter a question to search the interview knowledge set."); return; }
     setError("");
+    setConfirmAnswerOwnerToken(token);
+    setConfirmAnswerQuestion(question.trim());
+    setConfirmAnswerAgenticMode(agenticMode);
     setConfirmAnswerOpen(true);
   }
 
@@ -199,8 +208,20 @@ export default function KnowledgeStudio({ token }: { token: string }) {
   }
 
   function confirmAnswer() {
-    if (!confirmAnswerOpen || busy || !token || !question.trim() || answerSubmissionLock.current) return;
+    if (!confirmAnswerOpen || !knowledgeConfirmationMatchesOwner(confirmAnswerOwnerToken, token)) return;
+    if (!knowledgeConfirmationMatchesRequest({ ownerToken: confirmAnswerOwnerToken, question: confirmAnswerQuestion, agenticMode: confirmAnswerAgenticMode }, { ownerToken: token, question, agenticMode })) {
+      setConfirmAnswerOpen(false);
+      setConfirmAnswerOwnerToken("");
+      setConfirmAnswerQuestion("");
+      setConfirmAnswerAgenticMode(false);
+      setError("Your question or retrieval mode changed after confirmation opened. Review it and submit again.");
+      return;
+    }
+    if (busy || !token || !question.trim() || answerSubmissionLock.current) return;
     setConfirmAnswerOpen(false);
+    setConfirmAnswerOwnerToken("");
+    setConfirmAnswerQuestion("");
+    setConfirmAnswerAgenticMode(false);
     void ask();
   }
 
@@ -208,7 +229,7 @@ export default function KnowledgeStudio({ token }: { token: string }) {
     <header className={styles.header}><div className={styles.icon}><BookOpenCheck size={20}/></div><div><div className={styles.eyebrow}>GROUNDED PRACTICE</div><h1>Knowledge coach</h1><p>Answers use curated practice references and, when available, only your own uploaded documents. Sources are shown for review.</p></div></header>
     <form className={styles.form} onSubmit={requestAnswer}><label htmlFor="knowledge-question">What would you like to understand?</label><textarea id="knowledge-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000} placeholder="For example: How do idempotency keys prevent duplicate payment charges?"/><label className={styles.agenticOption}><input type="checkbox" checked={agenticMode} onChange={(event) => setAgenticMode(event.target.checked)} disabled={busy}/><span><b>Agentic retrieval</b><small>Ask the selected provider to plan up to two focused follow-up searches before answering. This adds one model request and may increase provider usage.</small></span></label><div className={styles.formFooter}><span>{question.length}/2000 · up to 3 initial references</span><button type="submit" disabled={busy || !question.trim()}>{busy ? <LoaderCircle className={styles.spin} size={15}/> : <Search size={15}/>} {busy ? "Searching…" : "Ask the coach"}<ArrowRight size={14}/></button></div></form>
     {error && <div className={styles.error} role="alert"><p>{error}</p>{canRetryAnswer && token && question.trim() && <button type="button" onClick={requestAnswer} disabled={busy}>Retry question</button>}</div>}
-    {confirmAnswerOpen && <div className={styles.confirmBackdrop} role="presentation"><section className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-labelledby="knowledge-confirm-title" aria-describedby="knowledge-confirm-copy"><h2 id="knowledge-confirm-title">Confirm AI provider use</h2><p id="knowledge-confirm-copy">This sends your question and relevant retrieved excerpts to the active AI provider for this answer. {agenticMode ? "Agentic retrieval also sends one bounded planning request and may perform up to two additional searches." : ""} Provider usage may be metered and could incur charges under your provider agreement. Your private document library remains owner-scoped. Cancel sends nothing.</p><div><button type="button" onClick={() => setConfirmAnswerOpen(false)}>Cancel</button><button type="button" onClick={confirmAnswer} disabled={busy || !token || !question.trim()}>{agenticMode ? "Confirm and run agentic search" : "Confirm and ask"}</button></div></section></div>}
+    {confirmAnswerOpen && knowledgeConfirmationMatchesOwner(confirmAnswerOwnerToken, token) && <div className={styles.confirmBackdrop} role="presentation"><section className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-labelledby="knowledge-confirm-title" aria-describedby="knowledge-confirm-copy"><h2 id="knowledge-confirm-title">Confirm AI provider use</h2><p id="knowledge-confirm-copy">This sends your question and relevant retrieved excerpts to the active AI provider for this answer. {confirmAnswerAgenticMode ? "Agentic retrieval also sends one bounded planning request and may perform up to two additional searches." : ""} Provider usage may be metered and could incur charges under your provider agreement. Your private document library remains owner-scoped. Cancel sends nothing.</p><div><button type="button" onClick={() => { setConfirmAnswerOpen(false); setConfirmAnswerOwnerToken(""); setConfirmAnswerQuestion(""); setConfirmAnswerAgenticMode(false); }}>Cancel</button><button type="button" onClick={confirmAnswer} disabled={busy || !token || !question.trim()}>{confirmAnswerAgenticMode ? "Confirm and run agentic search" : "Confirm and ask"}</button></div></section></div>}
     {answer && <section className={styles.result} aria-live="polite"><div className={styles.eyebrow}>{answerGrounded ? answerAgentic ? "AGENTIC GROUNDED ANSWER" : "GROUNDED ANSWER" : sources.length === 0 ? "NO MATCHING SOURCES" : "NO GROUNDED ANSWER"}</div><p className={styles.answer}>{answer}</p>{planningQueries.length > 0 && <p className={styles.note}>Follow-up searches: {planningQueries.join(" · ")}</p>}{sources.length > 0 && <div className={styles.sources}><h2>References</h2>{sources.map((source) => <article key={source.id}><div><b>{source.topic}</b><small>{source.id}</small></div><p>{source.content}</p><small>{source.provenance} · {source.license}</small></article>)}</div>}</section>}
     <p className={styles.note} role="status">{retrievalMode === "hybrid" ? "Hybrid retrieval is active: Qdrant dense results are merged with lexical matches from curated references and your own uploaded documents. Uploaded documents remain lexical-only." : retrievalMode === "lexical_fallback" ? "Dense retrieval is configured but unavailable for this request. Curated references and your own documents use lexical retrieval for this answer." : retrievalMode === "lexical" ? `Lexical retrieval only (${retrievalStatus === "qdrant_not_configured" ? "Qdrant is not configured" : "embedding service is not configured"}). Curated references and your own documents use lexical search.` : "The knowledge coach searches curated practice references and your own uploaded documents. Dense retrieval requires server-side embedding and Qdrant configuration."}</p>
     <section className={styles.library} aria-labelledby="knowledge-library-title">
