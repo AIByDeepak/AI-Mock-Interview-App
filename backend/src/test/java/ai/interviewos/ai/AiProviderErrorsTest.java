@@ -33,6 +33,7 @@ class AiProviderErrorsTest {
         assertEquals(HttpStatus.BAD_GATEWAY, modelError.getStatusCode());
         assertEquals(HttpStatus.BAD_GATEWAY, credentialError.getStatusCode());
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, rateLimitError.getStatusCode());
+        assertFalse(AiProviderErrors.allowsFallback(rateLimitError), "a provider rate-limit/quota response must not reroute the prompt");
         assertEquals("Claude rejected the selected model or request. Discover available models and check the selection.", modelError.getReason());
         assertFalse(modelError.getReason().contains(privateUpstreamBody));
         assertFalse(credentialError.getReason().contains(privateUpstreamBody));

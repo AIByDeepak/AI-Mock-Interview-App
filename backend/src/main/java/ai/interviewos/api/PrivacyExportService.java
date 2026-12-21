@@ -49,6 +49,8 @@ public class PrivacyExportService {
                 "SELECT provider,model,active,created_at,updated_at FROM user_ai_provider WHERE owner_id=? ORDER BY provider", ownerId);
             List<Map<String, Object>> consentRows = jdbc.queryForList(
                 "SELECT consent_version,granted,updated_at FROM user_resume_context_consent WHERE owner_id=?", ownerId);
+            List<Map<String, Object>> atsResumeDraft = jdbc.queryForList(
+                "SELECT draft_json::text AS draft_json,updated_at FROM user_ats_resume_draft WHERE owner_id=?", ownerId);
             Map<String, Object> contextConsent = consentRows.isEmpty()
                 ? Map.of("consentVersion", ContextConsentService.CURRENT_VERSION, "granted", false)
                 : Map.of("consentVersion", consentRows.getFirst().get("consent_version"),
@@ -67,7 +69,7 @@ public class PrivacyExportService {
                 sessions.add(Map.of("session", session, "turns", turns));
             }
             byte[] result = json.writeValueAsBytes(Map.of("account", account, "providers", providers,
-                "contextConsent", contextConsent, "sessions", sessions));
+                "contextConsent", contextConsent, "atsResumeDraft", atsResumeDraft, "sessions", sessions));
             if (result.length > MAX_EXPORT_BYTES)
                 throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
                     "This account export exceeds the supported size. Contact support for assistance.");

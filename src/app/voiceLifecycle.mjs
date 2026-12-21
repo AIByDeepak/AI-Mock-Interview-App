@@ -142,6 +142,18 @@ export function replyEffectAction({ listening, cloudRecording, autoReplyPending 
   return "speak";
 }
 
+/** Replay a reply canceled before its end event; do not repeat one already heard completely. */
+export function shouldReplaySpokenReply({ text, lastSpoken, lastCompleted, hasPending }) {
+  const reply = String(text ?? "").trim();
+  if (!reply || (hasPending && lastSpoken === reply)) return false;
+  return lastSpoken !== reply || lastCompleted !== reply;
+}
+
+export function shouldReplayAfterSpeechCancellation({ status, text, lastSpoken, lastCompleted, speakReplies }) {
+  return status === "cancelled" && Boolean(speakReplies)
+    && shouldReplaySpokenReply({ text, lastSpoken, lastCompleted, hasPending: false });
+}
+
 /** Manual speech capture must stop before a new interviewer reply is spoken. */
 export function shouldStopManualCaptureForReply({ listening, cloudRecording, autoConversation, autoReplyPending, hasNewReply, canSpeak, speechAvailable, speakReplies }) {
   return Boolean(listening && !cloudRecording && !autoConversation && !autoReplyPending && hasNewReply && canSpeak && speechAvailable && speakReplies);

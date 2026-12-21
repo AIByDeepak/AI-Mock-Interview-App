@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildAtsResumeText, EMPTY_ATS_RESUME, validateAtsResume } from "./resumeBuilder.mjs";
+import { buildAtsResumeText, EMPTY_ATS_RESUME, prepareOnePageAtsResumeDraft, validateAtsResume } from "./resumeBuilder.mjs";
 
 test("builds a linear ATS-friendly resume from structured fields", () => {
   const text = buildAtsResumeText({
@@ -28,4 +28,26 @@ test("enforces field limits and normalizes pasted line endings", () => {
   const text = buildAtsResumeText({ ...EMPTY_ATS_RESUME, fullName: "Ada", experience: "First\r\nSecond" });
   assert.match(text, /First\nSecond/);
   assert.doesNotMatch(text, /\r/);
+});
+
+test("does not prepare a replacement draft when the one-page export check fails", async () => {
+  const input = { ...EMPTY_ATS_RESUME, fullName: "Ada Lovelace", experience: "Evidence-backed work" };
+  let savedDraft = "Previously edited draft";
+  try {
+    savedDraft = await prepareOnePageAtsResumeDraft(input, async text => {
+      assert.match(text, /Evidence-backed work/);
+      throw new Error("This draft is too long for a readable one-page PDF.");
+    });
+  } catch (error) {
+    assert.match(error.message, /too long for a readable one-page PDF/);
+  }
+  assert.equal(savedDraft, "Previously edited draft");
+});
+
+test("returns the exact validated text that should become the editable export source", async () => {
+  const input = { ...EMPTY_ATS_RESUME, fullName: "Ada Lovelace", summary: "Built compiler tools." };
+  let validatedText = "";
+  const draft = await prepareOnePageAtsResumeDraft(input, async text => { validatedText = text; });
+  assert.equal(draft, validatedText);
+  assert.equal(draft, "ADA LOVELACE\n\nSUMMARY\nBuilt compiler tools.");
 });

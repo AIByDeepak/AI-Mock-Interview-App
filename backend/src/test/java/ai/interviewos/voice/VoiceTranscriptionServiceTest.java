@@ -3,6 +3,8 @@ package ai.interviewos.voice;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.UUID;
 
 import ai.interviewos.ai.AiProviderService;
@@ -62,6 +64,42 @@ class VoiceTranscriptionServiceTest {
             () -> service.transcribe(ownerId, sessionId, oversized));
         assertEquals(413, error.getStatusCode().value());
         verifyNoInteractions(providers, quota);
+    }
+
+    @Test
+    void rejectsAudioStreamAboveLimitEvenWhenMultipartSizeUnderReportsIt() throws Exception {
+        MultipartFile underReported = mock(MultipartFile.class);
+        when(underReported.isEmpty()).thenReturn(false);
+        when(underReported.getSize()).thenReturn(1L);
+        when(underReported.getOriginalFilename()).thenReturn("answer.webm");
+        when(underReported.getContentType()).thenReturn("audio/webm");
+        when(underReported.getInputStream()).thenReturn(
+            new ByteArrayInputStream(new byte[(int) VoiceTranscriptionService.MAX_AUDIO_BYTES + 1]));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.transcribe(ownerId, sessionId, underReported));
+
+        assertEquals(413, error.getStatusCode().value());
+        verifyNoInteractions(providers, quota);
+        server.verify();
+    }
+
+    @Test
+    void unreadableAudioDoesNotConsumeProviderQuota() throws Exception {
+        MultipartFile unreadable = mock(MultipartFile.class);
+        when(unreadable.isEmpty()).thenReturn(false);
+        when(unreadable.getSize()).thenReturn(10L);
+        when(unreadable.getOriginalFilename()).thenReturn("answer.webm");
+        when(unreadable.getContentType()).thenReturn("audio/webm");
+        when(unreadable.getInputStream()).thenThrow(new IOException("temporary upload read failure"));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.transcribe(ownerId, sessionId, unreadable));
+
+        assertEquals(400, error.getStatusCode().value());
+        assertFalse(error.getReason().contains("temporary upload read failure"));
+        verifyNoInteractions(providers, quota);
+        server.verify();
     }
 
     @Test

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 
 const componentSource = readFileSync(new URL("./InterviewVoiceControls.tsx", import.meta.url), "utf8");
 
@@ -228,6 +228,41 @@ test("hands-free recognition starts after AI speech completes and auto-submits o
   assert.match(componentSource, /onVoiceSubmit\?: \(transcript: string\) => Promise<string \| void>/);
   assert.match(componentSource, /if \(enabled\) \{[\s\S]*?releaseSpeechRecognition\(current, "abort"\)[\s\S]*?continueHandsFreeAfterOpening\(openingReply\)/);
   assert.match(componentSource, /disabled=\{!onVoiceSubmit \|\| \(!autoConversation && !canSpeak\)/);
+});
+
+test("opening speech canceled by enabling hands-free is replayed before recognition resumes", () => {
+  assert.equal(shouldReplaySpokenReply({ text: "Tell me about your project.", lastSpoken: "Tell me about your project.", lastCompleted: "", hasPending: false }), true);
+  assert.equal(shouldReplaySpokenReply({ text: "Tell me about your project.", lastSpoken: "Tell me about your project.", lastCompleted: "Tell me about your project.", hasPending: false }), false);
+  assert.equal(shouldReplaySpokenReply({ text: "Tell me about your project.", lastSpoken: "Tell me about your project.", lastCompleted: "", hasPending: true }), false);
+  assert.equal(shouldReplaySpokenReply({ text: "What did you learn?", lastSpoken: "Tell me about your project.", lastCompleted: "", hasPending: false }), true);
+  assert.equal(shouldReplayAfterSpeechCancellation({ status: "cancelled", text: "Tell me about your project.", lastSpoken: "Tell me about your project.", lastCompleted: "", speakReplies: true }), true);
+  assert.equal(shouldReplayAfterSpeechCancellation({ status: "ended", text: "Tell me about your project.", lastSpoken: "Tell me about your project.", lastCompleted: "", speakReplies: true }), false);
+  assert.equal(shouldReplayAfterSpeechCancellation({ status: "cancelled", text: "Tell me about your project.", lastSpoken: "Tell me about your project.", lastCompleted: "", speakReplies: false }), false);
+  assert.match(componentSource, /onEnd: \(\) => \{ lastCompletedSpokenReply\.current = text; setVoiceState\("idle"\); \}/);
+  assert.match(componentSource, /shouldReplaySpokenReply\(\{ text, lastSpoken: lastSpokenReply\.current, lastCompleted: lastCompletedSpokenReply\.current, hasPending: output\.hasPending\(\) \}\)/);
+  assert.match(componentSource, /shouldReplayAfterSpeechCancellation\(\{[\s\S]*?status: result\.status[\s\S]*?speakReplies: speakRepliesRef\.current/);
+});
+
+test("a pending opening canceled during the hands-free toggle is replayed; completed playback is not repeated", async () => {
+  let utterance;
+  let lastCompleted = "";
+  const controller = createSpeechOutputController({
+    speechSynthesis: { speak(value) { utterance = value; }, cancel() {} },
+    createUtterance: (text) => ({ text }),
+  });
+  const text = "Tell me about your project.";
+  const initial = controller.speak(text, { onEnd: () => { lastCompleted = text; } });
+  const pendingDecision = controller.waitForCurrent().then((result) => shouldReplayAfterSpeechCancellation({
+    status: result.status, text, lastSpoken: text, lastCompleted, speakReplies: true,
+  }));
+  controller.cancel(); // the previous reply effect cleanup runs as hands-free state changes
+  assert.deepEqual(await initial, { status: "cancelled" });
+  assert.equal(await pendingDecision, true, "recognition must wait until the opening question is replayed");
+
+  const completed = controller.speak(text, { onEnd: () => { lastCompleted = text; } });
+  utterance.onend();
+  assert.deepEqual(await completed, { status: "ended" });
+  assert.equal(shouldReplaySpokenReply({ text, lastSpoken: text, lastCompleted, hasPending: false }), false);
 });
 
 test("recognition cleanup clears callbacks and aborts an errored capture", () => {

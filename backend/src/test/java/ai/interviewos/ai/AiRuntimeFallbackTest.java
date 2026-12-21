@@ -70,7 +70,7 @@ class AiRuntimeFallbackTest {
     }
 
     @Test
-    void transientFailuresFallbackOnlyToConfiguredKeysAndPreferGroqThenGemini() {
+    void transientFailuresAttemptAtMostOneConsentedFallbackInPriorityOrder() {
         UUID owner = UUID.randomUUID();
         UUID otherOwner = UUID.randomUUID();
         AiProviderService providers = mock(AiProviderService.class);
@@ -94,15 +94,17 @@ class AiRuntimeFallbackTest {
             return "Gemini response";
         });
 
-        assertEquals("Gemini response", service.generate(owner, "system", "prompt"));
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
 
-        assertEquals(List.of("anthropic", "groq", "gemini"), attempted);
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertEquals(List.of("anthropic", "groq"), attempted);
         verify(quota).reserve(owner);
-        verify(providers, org.mockito.Mockito.times(3)).configuredProviders(owner);
+        verify(providers, org.mockito.Mockito.times(2)).configuredProviders(owner);
         verify(providers, never()).configuredProviders(otherOwner);
         verify(providers).decrypt(active, owner);
         verify(providers).decrypt(groq, owner);
-        verify(providers).decrypt(gemini, owner);
+        verify(providers, never()).decrypt(gemini, owner);
         verify(providers, never()).decrypt(openai, owner);
     }
 
@@ -274,6 +276,7 @@ class AiRuntimeFallbackTest {
             providerId -> AiProviderErrors.sanitized(providerId, 401),
             providerId -> AiProviderErrors.sanitized(providerId, 403),
             providerId -> AiProviderErrors.sanitized(providerId, 404),
+            providerId -> AiProviderErrors.sanitized(providerId, 429),
             providerId -> AiProviderErrors.anthropic(400, "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"model not found\"}}"),
             providerId -> AiProviderErrors.anthropic(400, "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"invalid request\"}}")
         );

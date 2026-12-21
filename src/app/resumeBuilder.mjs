@@ -57,3 +57,11 @@ export function buildAtsResumeText(input) {
   if (result.length > 20_000) throw new Error("This resume draft is too long to prepare safely. Shorten the entries and try again.");
   return result;
 }
+
+/** Build an ATS draft only after the caller confirms the one-page PDF can be rendered readably. */
+export async function prepareOnePageAtsResumeDraft(input, validateOnePage) {
+  if (typeof validateOnePage !== "function") throw new Error("A one-page export check is required before replacing the editable draft.");
+  const text = buildAtsResumeText(input);
+  await validateOnePage(text);
+  return text;
+}

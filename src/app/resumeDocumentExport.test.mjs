@@ -33,6 +33,13 @@ test("one-page ATS PDF export fits a short draft on exactly one page", async () 
   assert.equal((pdf.match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
 });
 
+test("exports the latest edited draft text rather than an older source string", async () => {
+  const blob = await createResumeExport("pdf", "Ada Lovelace\n\nEXPERIENCE\nEDITED_MARKER: updated project details");
+  const pdf = new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()));
+  assert.match(pdf, /EDITED_MARKER/);
+  assert.match(pdf, /updated project details/);
+});
+
 test("one-page ATS PDF export rejects drafts that cannot fit legibly", async () => {
   await assert.rejects(createResumeExport("pdf", `Ada Lovelace\n\nExperience:\n${"long experience statement ".repeat(900)}`, { onePage: true }), /too long for a readable one-page PDF/);
 });

@@ -162,6 +162,7 @@ public class SecurityConfiguration {
                 .requestMatchers("/api/voice/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers("/api/knowledge/documents/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers("/api/profile/preferences/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/resume/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                 .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/sessions", "/api/sessions/**", "/api/interview/**", "/api/resume/**", "/api/job-description/**", "/api/insights/**", "/api/skills/*/execute")
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")

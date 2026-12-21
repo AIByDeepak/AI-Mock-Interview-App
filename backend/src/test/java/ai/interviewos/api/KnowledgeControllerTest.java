@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -17,6 +18,7 @@ import java.util.UUID;
 
 import ai.interviewos.ai.AiRuntimeService;
 import ai.interviewos.knowledge.AgenticKnowledgeService;
+import ai.interviewos.knowledge.AgenticKnowledgeRunStore;
 import ai.interviewos.knowledge.InterviewKnowledgeService;
 import ai.interviewos.knowledge.KnowledgeDocumentService;
 import ai.interviewos.knowledge.KnowledgeRetrievalService;
@@ -47,6 +49,7 @@ class KnowledgeControllerTest {
     @MockBean QdrantHybridRetriever dense;
     @MockBean KnowledgeDocumentService documents;
     @MockBean AgenticKnowledgeService agentic;
+    @MockBean AgenticKnowledgeRunStore agenticRuns;
 
     private UUID owner;
     private org.springframework.test.web.servlet.request.RequestPostProcessor user;
@@ -129,6 +132,21 @@ class KnowledgeControllerTest {
                 .content("{\"question\":\"idempotent payment retries\"}"))
             .andExpect(status().isUnauthorized());
         verifyNoInteractions(agentic);
+    }
+
+    @Test
+    void agenticRunReadbackUsesJwtOwnerAndEnforcesSmallLimits() throws Exception {
+        UUID runId = UUID.randomUUID();
+        when(agenticRuns.list(owner, 10)).thenReturn(List.of(Map.of("id", runId, "state", "COMPLETED")));
+        when(agenticRuns.events(owner, runId, 20)).thenReturn(List.of(Map.of("type", "COMPLETED", "sourceCount", 2)));
+
+        mvc.perform(get("/api/knowledge/agentic-runs?limit=10").with(user)).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].id").value(runId.toString()));
+        mvc.perform(get("/api/knowledge/agentic-runs/" + runId + "/events?limit=20").with(user)).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].type").value("COMPLETED"));
+        mvc.perform(get("/api/knowledge/agentic-runs?limit=101").with(user)).andExpect(status().isBadRequest());
+        verify(agenticRuns).list(owner, 10);
+        verify(agenticRuns).events(owner, runId, 20);
     }
 
     @Test

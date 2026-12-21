@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { readFileSync } from "node:fs";
+
+const componentSource = readFileSync(new URL("./AdminMonitoring.tsx", import.meta.url), "utf8");
 
 test("exposes only the small approved metric set from the actuator catalog", () => {
   assert.deepEqual(supportedMetricNames(["jvm.memory.used", "user.email", "system.cpu.usage", "custom.secret", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]), ["jvm.memory.used", "system.cpu.usage", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]);
@@ -21,6 +24,16 @@ test("gives clear access denied and service error states", () => {
   assert.equal(monitoringError(503, "health"), "Could not read platform health.");
   assert.equal(monitoringError(500, "metrics"), "Could not load platform metrics.");
   assert.equal(monitoringError(503, "summary"), "Could not load aggregate administrator summary.");
+});
+
+test("summary network or malformed-response failures do not block independent health and metric loading", () => {
+  assert.equal(adminSummaryFailure(new TypeError("network failure")), "Could not load aggregate administrator summary.");
+  const aborted = new Error("request aborted");
+  aborted.name = "AbortError";
+  assert.throws(() => adminSummaryFailure(aborted), error => error === aborted);
+  assert.match(componentSource, /Promise\.allSettled\(\[/);
+  assert.match(componentSource, /const catalogResponse = await fetch/);
+  assert.match(componentSource, /Could not load aggregate administrator summary\./);
 });
 
 test("normalizes known health states and refuses malformed endpoint values", () => {

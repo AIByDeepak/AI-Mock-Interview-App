@@ -46,6 +46,8 @@ class PrivacyExportServiceTest {
         when(jdbc.queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner)))
             .thenReturn(List.of(Map.of("consent_version", ContextConsentService.CURRENT_VERSION,
                 "granted", true, "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
+        when(jdbc.queryForList(contains("FROM user_ats_resume_draft WHERE owner_id=?"), eq(owner)))
+            .thenReturn(List.of(Map.of("draft_json", Map.of("fullName", "Ada"), "updated_at", java.sql.Timestamp.from(Instant.EPOCH))));
         when(jdbc.queryForList(contains("FROM interview_session WHERE owner_id=?"), eq(owner)))
             .thenReturn(List.of(Map.of("id", sessionId, "mode", "Java Interview", "role", "Engineer")));
         when(jdbc.queryForList(contains("WHERE t.session_id=? AND s.owner_id=?"), eq(sessionId), eq(owner)))
@@ -58,6 +60,8 @@ class PrivacyExportServiceTest {
         assertTrue(json.contains("contextConsent"));
         assertTrue(json.contains(ContextConsentService.CURRENT_VERSION));
         assertTrue(json.contains("\"granted\":true"));
+        assertTrue(json.contains("atsResumeDraft"));
+        assertTrue(json.contains("Ada"));
         assertFalse(json.contains("encrypted_api_key"));
         assertFalse(json.contains("secret"));
         verify(jdbc).queryForMap(contains("WHERE id=?"), eq(owner));
@@ -74,6 +78,7 @@ class PrivacyExportServiceTest {
         when(jdbc.queryForObject(contains("OCTET_LENGTH"), eq(Long.class), eq(owner))).thenReturn(0L);
         when(jdbc.queryForList(contains("SELECT provider,model,active"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM user_resume_context_consent WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM user_ats_resume_draft WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM interview_session WHERE owner_id=?"), eq(owner))).thenReturn(List.of());
 
         String json = new String(exports.export(owner), java.nio.charset.StandardCharsets.UTF_8);

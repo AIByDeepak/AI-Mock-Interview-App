@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldReplayAfterSpeechCancellation, shouldReplaySpokenReply, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
 import { interviewLanguageForLocale, localeForInterviewLanguage, VOICE_LANGUAGE_OPTIONS } from "./voiceLanguages.mjs";
 import { MAX_CLOUD_AUDIO_BYTES, transcribeCloudAudio } from "./cloudVoiceTranscription.mjs";
 import { createVoiceSilenceSubmitter } from "./voiceSilenceSubmit.mjs";
@@ -70,6 +70,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
   const voiceTurnLifecycle = useRef(createVoiceTurnLifecycle());
   const voiceIdentity = useRef({ accessToken, sessionId });
   const lastSpokenReply = useRef("");
+  const lastCompletedSpokenReply = useRef("");
   const recorder = useRef<MediaRecorder | null>(null);
   const microphoneStream = useRef<MediaStream | null>(null);
   const cloudCaptureRequest = useRef(createVoiceMediaRequestController());
@@ -96,11 +97,12 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
 
   const speakAutoReply = useCallback((text: string) => {
     if (!speechOutput.current) return Promise.resolve();
+    lastCompletedSpokenReply.current = "";
     setSpeechRetryForReply("");
     return speechOutput.current.speak(text, {
       lang: languageRef.current,
       onStart: () => setVoiceState("speaking"),
-      onEnd: () => setVoiceState("idle"),
+      onEnd: () => { lastCompletedSpokenReply.current = text; setVoiceState("idle"); },
       onError: (event: { error?: string }) => {
         if (shouldOfferSpeechRetry(event.error ?? "synthesis-failed")) {
           setVoiceNotice("Spoken reply failed in this browser. Retry playback or continue with the text response.");
@@ -124,11 +126,30 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     if (speakRepliesRef.current && text.trim() && output) {
       if (lastSpokenReply.current === text && output.hasPending()) {
         if (output.isSpeaking()) setVoiceState("speaking");
-        void output.waitForCurrent().then(scheduleHandsFreeListening);
+        void output.waitForCurrent().then((result) => {
+          if (!autoConversationRef.current) return;
+          if (shouldReplayAfterSpeechCancellation({
+            status: result.status,
+            text,
+            lastSpoken: lastSpokenReply.current,
+            lastCompleted: lastCompletedSpokenReply.current,
+            speakReplies: speakRepliesRef.current,
+          })) {
+            lastCompletedSpokenReply.current = "";
+            autoReplyPending.current = true;
+            void speakAutoReply(text).then(() => {
+              autoReplyPending.current = false;
+              scheduleHandsFreeListening();
+            });
+            return;
+          }
+          scheduleHandsFreeListening();
+        });
         return;
       }
-      if (lastSpokenReply.current !== text) {
+      if (shouldReplaySpokenReply({ text, lastSpoken: lastSpokenReply.current, lastCompleted: lastCompletedSpokenReply.current, hasPending: output.hasPending() })) {
         lastSpokenReply.current = text;
+        lastCompletedSpokenReply.current = "";
         autoReplyPending.current = true;
         void speakAutoReply(text).then(() => {
           autoReplyPending.current = false;
@@ -154,6 +175,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       if (!voiceTurnLifecycle.current.isCurrent(turnId)) return;
       if (typeof interviewerReply === "string" && interviewerReply.trim() && speakRepliesRef.current) {
         lastSpokenReply.current = interviewerReply;
+        lastCompletedSpokenReply.current = "";
         await speakAutoReply(interviewerReply);
       }
     } catch {
@@ -542,6 +564,7 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
       }
       speechOutput.current?.cancel();
       lastSpokenReply.current = reply;
+      lastCompletedSpokenReply.current = "";
       return;
     }
     if (action === "defer") return;
@@ -552,11 +575,12 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     }
     if (!canSpeak || !speechAvailable || !speakReplies || !reply.trim() || lastSpokenReply.current === reply) return;
     lastSpokenReply.current = reply;
+    lastCompletedSpokenReply.current = "";
     setSpeechRetryForReply("");
     void speechOutput.current?.speak(reply, {
       lang: voiceLocale,
       onStart: () => { if (!listeningRef.current) setVoiceState("speaking"); },
-      onEnd: () => { setVoiceState(listeningRef.current ? "listening" : "idle"); },
+      onEnd: () => { lastCompletedSpokenReply.current = reply; setVoiceState(listeningRef.current ? "listening" : "idle"); },
       onError: (event: { error?: string }) => {
         if (shouldOfferSpeechRetry(event.error ?? "synthesis-failed")) {
           setVoiceNotice("Spoken reply failed in this browser. Retry playback or continue with the text response.");
@@ -628,6 +652,8 @@ export default function InterviewVoiceControls({ canSpeak, reply, onTranscript, 
     const previous = voiceIdentity.current;
     if (previous.accessToken === accessToken && previous.sessionId === sessionId) return;
     voiceIdentity.current = { accessToken, sessionId };
+    lastSpokenReply.current = "";
+    lastCompletedSpokenReply.current = "";
     voiceTurnLifecycle.current.invalidate();
     autoReplyPending.current = false;
     autoConversationRef.current = false;

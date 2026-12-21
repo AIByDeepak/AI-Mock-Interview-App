@@ -70,6 +70,11 @@ export function monitoringError(status, resource) {
   return "Could not load this runtime metric.";
 }
 
+export function adminSummaryFailure(cause) {
+  if (cause instanceof Error && cause.name === "AbortError") throw cause;
+  return monitoringError(cause?.status ?? 0, "summary");
+}
+
 export function monitoringRequestFailure(cause, timedOut = false) {
   if (timedOut) return "Platform monitoring did not respond within 12 seconds. Retry the refresh.";
   if (cause instanceof Error && cause.name === "AbortError") return "Platform monitoring request was cancelled. Retry the refresh.";

@@ -137,7 +137,9 @@ public class AiRuntimeService {
                 throw exception;
             } catch (ResponseStatusException exception) {
                 if (!AiProviderErrors.allowsFallback(exception)) throw exception;
-                primaryFailure = exception;
+                // A single application request may attempt at most one fallback. Even an
+                // explicitly consented second provider can consume a separate provider quota.
+                throw exception;
             }
         }
         if (!fallbackAttempted) {

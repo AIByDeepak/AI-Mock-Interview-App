@@ -338,6 +338,21 @@ test("connection cancellation disconnects a late SDK success", async () => {
   assert.equal(disconnects, 2);
 });
 
+test("a rejected SDK connection cleans up a partially opened room transport", async () => {
+  const failure = new Error("transport failed after setup");
+  let disconnects = 0;
+  const room = {
+    connect: async () => { throw failure; },
+    disconnect: async () => { disconnects += 1; },
+  };
+
+  await assert.rejects(
+    connectLiveKitRoomWithDeadline(room, "wss://voice.example.test", "short-lived-token"),
+    (error) => error === failure,
+  );
+  assert.equal(disconnects, 1, "failed room joins must release any partially opened SDK resources");
+});
+
 test("successful room connection clears its deadline without disconnecting", async () => {
   let cleared = false;
   let connects = 0;

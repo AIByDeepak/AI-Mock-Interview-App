@@ -7,11 +7,13 @@ const source = readFileSync(new URL("./ResumeStudio.tsx", import.meta.url), "utf
 test("resume parsing, analysis, and rewrite requests pass abort signals through authenticated JSON", () => {
   const apiJsonCalls = source.match(/await readApiJson</g) ?? [];
   const abortSignals = source.match(/signal: controller\.signal/g) ?? [];
-  assert.equal(apiJsonCalls.length, 5, "expected resume/JD parse, JD analysis, resume analysis, and resume rewrite API calls");
+  assert.equal(apiJsonCalls.length, 7, "expected authenticated resume/JD workflow calls and ATS draft load/save calls");
   assert.equal(abortSignals.length, apiJsonCalls.length, "parse and analysis requests should pass their abort signals to the authenticated request helper");
   assert.match(source, /requestAuthenticatedJson\(fetch, url, init, \(\) => onSessionRejected\(SESSION_REJECTED_MESSAGE\), timeoutMs\)/);
   assert.match(source, /onSessionRejected: \(message: string\) => void/);
   assert.match(source, /\/api\/resume\/rewrite/);
+  assert.match(source, /\/api\/resume\/ats-draft/);
+  assert.match(source, /Save draft to account/);
   assert.match(source, /rewriteGate\.current\.invalidate\(\)/);
 });
 
@@ -21,7 +23,7 @@ test("token changes and unmount invalidate stale results and abort each pending 
   for (const gate of ["importGate", "jobDescriptionImportRequestGate", "analysisGate", "jobDescriptionGate"]) {
     assert.match(cleanup[1], new RegExp(`${gate}\\.invalidate\\(\\)`));
   }
-  for (const controller of ["importAbort", "jobDescriptionImportController", "analysisAbort", "jobDescriptionAbort"]) {
+  for (const controller of ["importAbort", "jobDescriptionImportController", "analysisAbort", "jobDescriptionAbort", "atsDraftAbort"]) {
     assert.match(cleanup[1], new RegExp(`${controller}\\.current\\?\\.abort\\(\\)`));
   }
 });

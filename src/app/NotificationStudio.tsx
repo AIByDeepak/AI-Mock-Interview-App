@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, RefreshCw } from "lucide-react";
 import styles from "./NotificationStudio.module.css";
-import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, notificationError, notificationViewState, readNotificationFeed } from "./notificationModel.mjs";
+import { applyNotificationRead, applyNotificationReadAll, createNotificationRequestGate, notificationViewState, readNotificationFeed } from "./notificationModel.mjs";
+import { requestNotificationJson } from "./notificationRequest.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type Notification = { id: string; type: string; title: string; message: string; created_at: string; read_at: string | null };
@@ -17,36 +18,44 @@ export default function NotificationStudio({ token }: { token: string }) {
   const [error, setError] = useState("");
   const gate = useRef(createNotificationRequestGate());
   const active = useRef<AbortController | null>(null);
+  const activeRequests = useRef(new Set<AbortController>());
   const viewState = notificationViewState({ loading, error, items });
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const id = gate.current.begin(token);
+    const localController = signal ? null : new AbortController();
+    const requestSignal = signal ?? localController?.signal;
+    if (localController) activeRequests.current.add(localController);
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_BASE}/api/notifications`, {
+      const payload = await requestNotificationJson(fetch, `${API_BASE}/api/notifications`, {
         headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-        credentials: "omit", cache: "no-store", signal,
+        credentials: "omit", cache: "no-store", ...(requestSignal ? { signal: requestSignal } : {}),
       });
-      if (!response.ok) throw new Error(notificationError(response.status));
-      const feed = readNotificationFeed(await response.json());
+      const feed = readNotificationFeed(payload);
       if (gate.current.isCurrent(id, token)) { setItems(feed.items); setUnreadCount(feed.unreadCount); }
     } catch (cause) {
-      if (!signal?.aborted && gate.current.isCurrent(id, token)) setError(cause instanceof Error ? cause.message : "Notifications could not be loaded.");
+      if (!requestSignal?.aborted && gate.current.isCurrent(id, token)) setError(cause instanceof Error ? cause.message : "Notifications could not be loaded.");
     } finally {
       if (gate.current.isCurrent(id, token)) setLoading(false);
+      if (localController) activeRequests.current.delete(localController);
     }
   }, [token]);
 
   useEffect(() => {
     const requestGate = gate.current;
+    const requests = activeRequests.current;
     const controller = new AbortController();
     active.current?.abort();
     active.current = controller;
+    activeRequests.current.add(controller);
     const timer = window.setTimeout(() => { void load(controller.signal); }, 0);
     return () => {
       window.clearTimeout(timer);
       requestGate.invalidate();
+      for (const request of requests) request.abort();
+      requests.clear();
       controller.abort();
       if (active.current === controller) active.current = null;
     };
@@ -57,19 +66,21 @@ export default function NotificationStudio({ token }: { token: string }) {
     setBusyId(item.id);
     setError("");
     const requestId = gate.current.begin(token);
+    const controller = new AbortController();
+    activeRequests.current.add(controller);
     try {
-      const response = await fetch(`${API_BASE}/api/notifications/${encodeURIComponent(item.id)}/read`, {
+      const payload = await requestNotificationJson(fetch, `${API_BASE}/api/notifications/${encodeURIComponent(item.id)}/read`, {
         method: "PATCH", headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-        credentials: "omit", cache: "no-store",
+        credentials: "omit", cache: "no-store", signal: controller.signal,
       });
-      if (!response.ok) throw new Error(notificationError(response.status));
-      const result = applyNotificationRead(items, unreadCount, await response.json(), item.id);
+      const result = applyNotificationRead(items, unreadCount, payload, item.id);
       if (gate.current.isCurrent(requestId, token)) {
         setItems(result.items); setUnreadCount(result.unreadCount);
       }
     } catch (cause) {
       if (gate.current.isCurrent(requestId, token)) setError(cause instanceof Error ? cause.message : "Could not mark this notification as read.");
     } finally {
+      activeRequests.current.delete(controller);
       if (gate.current.isCurrent(requestId, token)) setBusyId("");
     }
   }
@@ -79,13 +90,13 @@ export default function NotificationStudio({ token }: { token: string }) {
     setMarkingAll(true);
     setError("");
     const requestId = gate.current.begin(token);
+    const controller = new AbortController();
+    activeRequests.current.add(controller);
     try {
-      const response = await fetch(`${API_BASE}/api/notifications/read-all`, {
+      const readResult = await requestNotificationJson(fetch, `${API_BASE}/api/notifications/read-all`, {
         method: "PATCH", headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-        credentials: "omit", cache: "no-store",
+        credentials: "omit", cache: "no-store", signal: controller.signal,
       });
-      if (!response.ok) throw new Error(notificationError(response.status));
-      const readResult = await response.json();
       if (gate.current.isCurrent(requestId, token)) {
         const result = applyNotificationReadAll(items, unreadCount, readResult, new Date().toISOString());
         setItems(result.items); setUnreadCount(result.unreadCount);
@@ -93,6 +104,7 @@ export default function NotificationStudio({ token }: { token: string }) {
     } catch (cause) {
       if (gate.current.isCurrent(requestId, token)) setError(cause instanceof Error ? cause.message : "Could not mark notifications as read.");
     } finally {
+      activeRequests.current.delete(controller);
       if (gate.current.isCurrent(requestId, token)) setMarkingAll(false);
     }
   }

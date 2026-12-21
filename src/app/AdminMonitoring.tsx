@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, HardDrive, RefreshCw, Server } from "lucide-react";
-import { createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
+import { adminSummaryFailure, createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 type MetricValue = { name: string; value: number | null; unit: string; unavailableReason?: string };
@@ -49,23 +49,32 @@ export default function AdminMonitoring({ token }: { token: string }) {
     }
     try {
       const auth = { Authorization: `Bearer ${token}` };
-      const [healthResponse, summaryResponse] = await Promise.all([
+      const [healthResult, summaryResult] = await Promise.allSettled([
         fetch(`${API_BASE}/actuator/health`, { headers: auth, signal: controller.signal }),
         fetch(`${API_BASE}/api/admin/summary`, { headers: auth, signal: controller.signal }),
       ]);
       if (!requestGate.current.isCurrent(request)) return;
+      if (healthResult.status === "rejected") throw healthResult.reason;
+      const healthResponse = healthResult.value;
       if (!healthResponse.ok) throw new Error(monitoringError(healthResponse.status, "health"));
       const healthPayload = await healthResponse.json() as { status?: string };
       if (!requestGate.current.isCurrent(request)) return;
       setDataOwnerToken(token);
       setHealth(readHealthStatus(healthPayload));
-      if (summaryResponse.ok) {
-        const summaryPayload = readAdminSummary(await summaryResponse.json());
-        if (!requestGate.current.isCurrent(request)) return;
-        if (summaryPayload) setSummary(summaryPayload);
-        else setSummaryError("The administrator summary returned invalid data.");
+      if (summaryResult.status === "rejected") {
+        setSummaryError(adminSummaryFailure(summaryResult.reason));
+      } else if (summaryResult.value.ok) {
+        try {
+          const summaryPayload = readAdminSummary(await summaryResult.value.json());
+          if (!requestGate.current.isCurrent(request)) return;
+          if (summaryPayload) setSummary(summaryPayload);
+          else setSummaryError("The administrator summary returned invalid data.");
+        } catch (summaryCause) {
+          if (summaryCause instanceof Error && summaryCause.name === "AbortError") throw summaryCause;
+          setSummaryError("Could not load aggregate administrator summary.");
+        }
       } else {
-        setSummaryError(monitoringError(summaryResponse.status, "summary"));
+        setSummaryError(monitoringError(summaryResult.value.status, "summary"));
       }
       const catalogResponse = await fetch(`${API_BASE}/actuator/metrics`, { headers: auth, signal: controller.signal });
       if (!requestGate.current.isCurrent(request)) return;

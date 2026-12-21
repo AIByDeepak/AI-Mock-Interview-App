@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { createLatestRequestGate } from "./latestRequestGate.mjs";
 import { requestAuthenticatedJson } from "./providerRequest.mjs";
 import { SESSION_REJECTED_MESSAGE } from "./authSession.mjs";
-import { buildAtsResumeText, EMPTY_ATS_RESUME } from "./resumeBuilder.mjs";
+import { prepareOnePageAtsResumeDraft, EMPTY_ATS_RESUME } from "./resumeBuilder.mjs";
 import { canOptimizeResume } from "./resumeWorkflow.mjs";
 import { canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
 import styles from "./ResumeStudio.module.css";
@@ -40,6 +40,8 @@ async function readApiJson<T extends object>(url: string, init: RequestInit, fal
 export default function ResumeStudio({ token, resumeText, onResumeTextChange, draftText, onDraftTextChange, jobDescription, onJobDescriptionChange, includeCareerContext, contextConsentReady, contextConsentBusy, onConsentChange, notice, setNotice, onSessionRejected }: Props) {
   const [atsResume, setAtsResume] = useState<AtsResumeDraft>({ ...EMPTY_ATS_RESUME });
   const [atsBuilderOpen, setAtsBuilderOpen] = useState(false);
+  const [atsBuilding, setAtsBuilding] = useState(false);
+  const [atsDraftActivity, setAtsDraftActivity] = useState<{ action: "load" | "save"; token: string } | null>(null);
   const [resumeFilename, setResumeFilename] = useState("");
   const [resumeParsing, setResumeParsing] = useState(false);
   const [resumeLoading, setResumeLoading] = useState(false);
@@ -64,8 +66,10 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
   const resumeAnalysisAbort = useRef<AbortController | null>(null);
   const jdAnalysisAbort = useRef<AbortController | null>(null);
   const rewriteAbort = useRef<AbortController | null>(null);
+  const atsDraftAbort = useRef<AbortController | null>(null);
   const currentToken = useRef(token);
   const mounted = useRef(false);
+  const atsDraftBusy = atsDraftActivity?.token === token ? atsDraftActivity.action : null;
   const contextPermission = { token, consent: includeCareerContext, consentReady: contextConsentReady, consentBusy: contextConsentBusy };
   const canAnalyzeWithContext = canShareCareerContext(contextPermission);
   const canOptimizeCurrentResume = canOptimizeResume({ resumeText, draftText, jobDescription, canAnalyzeWithContext });
@@ -95,11 +99,13 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
       analysisAbort.current?.abort();
       jobDescriptionAbort.current?.abort();
       rewriteController.current?.abort();
+      atsDraftAbort.current?.abort();
       importAbort.current = null;
       jobDescriptionImportController.current = null;
       analysisAbort.current = null;
       jobDescriptionAbort.current = null;
       rewriteController.current = null;
+      atsDraftAbort.current = null;
     };
   }, [token]);
 
@@ -379,13 +385,76 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
     }
   }
 
-  function buildStructuredResume() {
+  async function buildStructuredResume() {
+    if (atsBuilding) return;
+    setAtsBuilding(true);
     try {
-      const text = buildAtsResumeText(atsResume);
+      const text = await prepareOnePageAtsResumeDraft(atsResume, async (candidate: string) => {
+        const { createResumeExport } = await import("./resumeDocumentExport.mjs");
+        await createResumeExport("pdf", candidate, { onePage: true });
+      });
       onDraftTextChange(text);
       setNotice("ATS-friendly draft created. Review it below before exporting or sending it for analysis.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Complete the required resume fields before building a draft.");
+      setNotice(error instanceof Error ? error.message : "Complete the required resume fields and check that the draft fits one page.");
+    } finally {
+      setAtsBuilding(false);
+    }
+  }
+
+  async function loadSavedAtsDraft() {
+    if (!token || atsDraftBusy) return;
+    atsDraftAbort.current?.abort();
+    const controller = new AbortController();
+    atsDraftAbort.current = controller;
+    const tokenAtStart = token;
+    setAtsDraftActivity({ action: "load", token: tokenAtStart });
+    try {
+      const payload = await readApiJson<{ draft: AtsResumeDraft | null }>(`${API_BASE}/api/resume/ats-draft`,
+        { method: "GET", headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
+        "Could not load the saved ATS resume", 15_000, onSessionRejected);
+      if (atsDraftAbort.current !== controller || currentToken.current !== tokenAtStart) return;
+      if (!payload.draft || typeof payload.draft !== "object") {
+        setNotice("No ATS resume draft has been saved to this account yet.");
+        return;
+      }
+      const next: AtsResumeDraft = { ...EMPTY_ATS_RESUME };
+      for (const key of Object.keys(EMPTY_ATS_RESUME) as Array<keyof typeof EMPTY_ATS_RESUME>) {
+        const value = payload.draft[key];
+        if (typeof value === "string" && value.length <= 8_000) next[key] = value;
+      }
+      setAtsResume(next);
+      setAtsBuilderOpen(true);
+      setNotice("Loaded the ATS resume draft saved to this account.");
+    } catch (error) {
+      if (atsDraftAbort.current === controller && currentToken.current === tokenAtStart)
+        setNotice(error instanceof Error ? error.message : "Could not load the saved ATS resume.");
+    } finally {
+      if (atsDraftAbort.current === controller) atsDraftAbort.current = null;
+      if (mounted.current && currentToken.current === tokenAtStart) setAtsDraftActivity(null);
+    }
+  }
+
+  async function saveAtsDraft() {
+    if (!token || atsDraftBusy) return;
+    atsDraftAbort.current?.abort();
+    const controller = new AbortController();
+    atsDraftAbort.current = controller;
+    const tokenAtStart = token;
+    setAtsDraftActivity({ action: "save", token: tokenAtStart });
+    try {
+      await readApiJson<{ draft: AtsResumeDraft; updatedAt: string }>(`${API_BASE}/api/resume/ats-draft`,
+        { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ draft: atsResume }), signal: controller.signal },
+        "Could not save the ATS resume", 15_000, onSessionRejected);
+      if (atsDraftAbort.current === controller && currentToken.current === tokenAtStart)
+        setNotice("Saved this ATS resume draft to your account. You can load it on another signed-in device.");
+    } catch (error) {
+      if (atsDraftAbort.current === controller && currentToken.current === tokenAtStart)
+        setNotice(error instanceof Error ? error.message : "Could not save the ATS resume.");
+    } finally {
+      if (atsDraftAbort.current === controller) atsDraftAbort.current = null;
+      if (mounted.current && currentToken.current === tokenAtStart) setAtsDraftActivity(null);
     }
   }
 
@@ -402,8 +471,9 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
       </label>
       <label>Resume source<textarea className="resume-input" value={resumeText} onChange={event => updateResumeText(event.target.value)} placeholder="Paste your resume text..." maxLength={30_000}/><small>{resumeText.length}/30000 characters. The original is used for grounded AI analysis.</small></label>
       <section className={styles.builder} aria-labelledby="ats-builder-title">
-        <div className={styles.builderHeading}><div><span className="eyebrow">STRUCTURED BUILDER</span><h2 id="ats-builder-title">Build a single-page ATS resume</h2><p>Use a plain, linear layout with standard section headings. The builder creates an editable text draft on this device.</p></div><button type="button" className="button-secondary" aria-expanded={atsBuilderOpen} aria-controls="ats-builder-fields" onClick={() => setAtsBuilderOpen(open => !open)}>{atsBuilderOpen ? "Hide builder" : "Open builder"}</button></div>
+        <div className={styles.builderHeading}><div><span className="eyebrow">STRUCTURED BUILDER</span><h2 id="ats-builder-title">Build a single-page ATS resume</h2><p>Use a plain, linear layout with standard section headings. Draft fields stay on this device until you choose to save them to your signed-in account.</p></div><button type="button" className="button-secondary" aria-expanded={atsBuilderOpen} aria-controls="ats-builder-fields" onClick={() => setAtsBuilderOpen(open => !open)}>{atsBuilderOpen ? "Hide builder" : "Open builder"}</button></div>
         {atsBuilderOpen && <div id="ats-builder-fields" className={styles.builderFields}>
+          <div className={styles.savedDraftActions}><button type="button" className="button-secondary" onClick={() => void loadSavedAtsDraft()} disabled={!token || Boolean(atsDraftBusy)}>{atsDraftBusy === "load" ? "Loading saved draft…" : "Load saved draft"}</button><button type="button" className="button-secondary" onClick={() => void saveAtsDraft()} disabled={!token || Boolean(atsDraftBusy)}>{atsDraftBusy === "save" ? "Saving to account…" : "Save draft to account"}</button><small>{token ? "Account save is explicit. Draft data is scoped to your signed-in account." : "Sign in to load or save an account draft."}</small></div>
           <label>Full name<input value={atsResume.fullName} maxLength={120} onChange={event => setAtsResume(current => ({ ...current, fullName: event.target.value }))} placeholder="Ada Lovelace"/></label>
           <label>Target headline<input value={atsResume.headline} maxLength={160} onChange={event => setAtsResume(current => ({ ...current, headline: event.target.value }))} placeholder="Software Engineer"/></label>
           <label>Contact details<input value={atsResume.contact} maxLength={240} onChange={event => setAtsResume(current => ({ ...current, contact: event.target.value }))} placeholder="email | phone | city | portfolio"/><small>Separate details with a vertical bar; omit anything you do not want to include.</small></label>
@@ -412,7 +482,7 @@ export default function ResumeStudio({ token, resumeText, onResumeTextChange, dr
           <label>Experience<textarea value={atsResume.experience} maxLength={8000} onChange={event => setAtsResume(current => ({ ...current, experience: event.target.value }))} placeholder="One role per block: employer | title | dates, then your evidence-based achievements"/><small>Do not add claims that you cannot support.</small></label>
           <label>Education<textarea value={atsResume.education} maxLength={4000} onChange={event => setAtsResume(current => ({ ...current, education: event.target.value }))} placeholder="Institution | credential | dates"/></label>
           <label>Certifications<textarea value={atsResume.certifications} maxLength={2000} onChange={event => setAtsResume(current => ({ ...current, certifications: event.target.value }))} placeholder="Certification | issuer | year"/></label>
-          <div className={styles.builderActions}><button type="button" className="button-primary" onClick={buildStructuredResume}>Create editable ATS draft<ArrowRight size={15}/></button><span>Review the result below. Export checks that it fits on one page at a readable scale.</span></div>
+          <div className={styles.builderActions}><button type="button" className="button-primary" onClick={() => void buildStructuredResume()} disabled={atsBuilding}>{atsBuilding ? "Checking one-page fit…" : "Create editable ATS draft"}<ArrowRight size={15}/></button><span>The current editable draft is kept if the new content cannot fit on one page at a readable scale.</span></div>
         </div>}
       </section>
       <label className={styles.jdUpload}>Import a job description (PDF, DOCX, or TXT)<input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={importJobDescription} disabled={jobDescriptionParsing || !token}/><small aria-live="polite">{jobDescriptionParsing ? "Extracting text… the current job description stays available until parsing succeeds." : !token ? "Sign in to parse a job description" : jobDescriptionFilename ? `Loaded ${jobDescriptionFilename} · Choose another file to replace it` : "Up to 5 MB · Text-based PDFs only · Import does not save or send text to AI"}</small></label>

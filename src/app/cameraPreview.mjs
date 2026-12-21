@@ -16,6 +16,7 @@ export function attachCameraPreview(video, stream, report, options = {}) {
   let disposed = false;
   let watchdog = null;
   let frameCallback = null;
+  let freshPlaybackObserved = false;
   const track = stream?.getVideoTracks?.()[0] ?? null;
   const cleanupFns = [];
   const listen = (target, name, fn) => {
@@ -53,9 +54,13 @@ export function attachCameraPreview(video, stream, report, options = {}) {
       notify("Camera is temporarily muted. Check the camera or select another device.");
       return;
     }
-    if (dimensionsReady() && typeof video.requestVideoFrameCallback !== "function") {
-      cancelWatchdog();
-      notify("");
+    if (typeof video.requestVideoFrameCallback !== "function") {
+      if (freshPlaybackObserved && dimensionsReady()) {
+        cancelWatchdog();
+        notify("");
+      } else {
+        scheduleWatchdog();
+      }
       return;
     }
     scheduleWatchdog();
@@ -69,6 +74,8 @@ export function attachCameraPreview(video, stream, report, options = {}) {
     }
     if (typeof video.requestVideoFrameCallback === "function") frameCallback = video.requestVideoFrameCallback(onFrame);
   };
+  const onLoadedData = () => { freshPlaybackObserved = true; inspect(); };
+  const onPlaying = () => { freshPlaybackObserved = true; inspect(); };
   const onMuted = () => notify("Camera is temporarily muted. Check the camera or select another device.");
   const onUnmuted = () => inspect();
   const onEnded = () => notify("Camera stopped. Restart the camera to continue.");
@@ -85,15 +92,14 @@ export function attachCameraPreview(video, stream, report, options = {}) {
     video.muted = true;
     video.autoplay = true;
     video.playsInline = true;
-    video.srcObject = stream;
   } catch {
     notify("Could not attach the camera preview. Restart the camera and retry.");
     return () => {};
   }
 
   listen(video, "loadedmetadata", inspect);
-  listen(video, "loadeddata", inspect);
-  listen(video, "playing", inspect);
+  listen(video, "loadeddata", onLoadedData);
+  listen(video, "playing", onPlaying);
   listen(video, "waiting", onWaiting);
   listen(video, "stalled", onWaiting);
   listen(video, "error", onError);
@@ -101,6 +107,14 @@ export function attachCameraPreview(video, stream, report, options = {}) {
   listen(track, "unmute", onUnmuted);
   listen(track, "ended", onEnded);
   listen(stream, "inactive", onInactive);
+
+  try {
+    video.srcObject = stream;
+  } catch {
+    notify("Could not attach the camera preview. Restart the camera and retry.");
+    cleanupFns.forEach((cleanup) => cleanup());
+    return () => {};
+  }
 
   if (typeof video.requestVideoFrameCallback === "function") frameCallback = video.requestVideoFrameCallback(onFrame);
   inspect();
@@ -117,8 +131,8 @@ export function attachCameraPreview(video, stream, report, options = {}) {
     cancelWatchdog();
     stopFrameLoop();
     cleanupFns.forEach((cleanup) => cleanup());
-    try { video.pause?.(); } catch { /* the media element may already be detached */ }
     if (video.srcObject === stream) {
+      try { video.pause?.(); } catch { /* the media element may already be detached */ }
       try { video.srcObject = null; } catch { /* teardown should remain best-effort */ }
     }
   };

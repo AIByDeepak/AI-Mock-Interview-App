@@ -68,6 +68,8 @@ test("attaches muted inline preview and clears only its own stream on cleanup", 
   assert.equal(video.autoplay, true);
   assert.equal(video.playsInline, true);
   assert.equal(plays, 1);
+  assert.equal(messages.at(-1), undefined, "previous media dimensions must not make the new stream look ready");
+  video.emit("loadeddata");
   assert.equal(messages.at(-1), "");
   cleanup();
   assert.equal(video.srcObject, null);
@@ -122,6 +124,25 @@ test("uses deterministic watchdog for connected streams that never produce frame
   assert.match(messages.at(-1), /no preview frame arrived/);
   cleanup();
   assert.equal(clock.size, 0);
+});
+
+test("does not mistake stale dimensions for a frame from the newly attached stream", () => {
+  const clock = fakeClock();
+  const { video, stream } = fixture({ readyState: 2, width: 640, height: 360 });
+  const messages = [];
+  const readiness = [];
+  const cleanup = attachCameraPreview(video, stream, (message) => messages.push(message), {
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    frameTimeoutMs: 5,
+    onReady: (ready) => readiness.push(ready),
+  });
+
+  assert.deepEqual(readiness, [], "readiness waits for a post-attachment playback event");
+  clock.fireAll();
+  assert.match(messages.at(-1), /no preview frame arrived/i);
+  assert.deepEqual(readiness, [false]);
+  cleanup();
 });
 
 test("waits for an actual video frame when frame callbacks are available", () => {
@@ -204,11 +225,14 @@ test("a failed preview can be retried and becomes ready only after a frame arriv
   assert.equal(video.srcObject, null);
 });
 
-test("does not clear a video stream replaced by a later owner", () => {
+test("does not pause or clear a video stream replaced by a later owner", () => {
   const { video, stream } = fixture();
   const replacement = { marker: "replacement" };
+  let pauses = 0;
+  video.pause = () => { pauses += 1; };
   const cleanup = attachCameraPreview(video, stream, () => {});
   video.srcObject = replacement;
   cleanup();
   assert.equal(video.srcObject, replacement);
+  assert.equal(pauses, 0, "teardown must not pause playback owned by the replacement stream");
 });

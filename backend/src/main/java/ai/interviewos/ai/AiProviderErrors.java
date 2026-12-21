@@ -21,7 +21,7 @@ final class AiProviderErrors {
             case 401, 403 -> new SanitizedProviderException(HttpStatus.BAD_GATEWAY,
                 name + " rejected the configured credential or account permissions.", false);
             case 429 -> new SanitizedProviderException(HttpStatus.TOO_MANY_REQUESTS,
-                name + " rate limit reached. Try again shortly.", true);
+                name + " rate limit reached. Try again shortly.", false);
             default -> new SanitizedProviderException(HttpStatus.BAD_GATEWAY,
                 "AI provider request failed. Check provider health and model selection.", upstreamStatus >= 500);
         };
@@ -43,7 +43,7 @@ final class AiProviderErrors {
             || body.contains("model not found") || body.contains("unknown model") || body.contains("invalid model");
         boolean fallbackAllowed = !modelOrAuthFailure
             && ((billingFailure && (upstreamStatus == 400 || upstreamStatus == 402))
-                || (!billingFailure && (upstreamStatus == 429 || upstreamStatus >= 500)));
+                || (!billingFailure && upstreamStatus >= 500));
         if (billingFailure) {
             reason = "Anthropic API billing is unavailable or an account usage limit was reached. Check the account's billing and limits, then retry.";
         } else if (upstreamStatus == 401) {
@@ -81,11 +81,11 @@ final class AiProviderErrors {
         if (failure instanceof SanitizedProviderException safe) return safe.fallbackAllowed();
         if (failure instanceof org.springframework.web.client.RestClientResponseException response) {
             int status = response.getStatusCode().value();
-            return status == 429 || status >= 500;
+            return status >= 500;
         }
         if (failure instanceof ResponseStatusException response) {
             int status = response.getStatusCode().value();
-            return status == 429 || status >= 500;
+            return status >= 500;
         }
         return false;
     }

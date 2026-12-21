@@ -174,6 +174,9 @@ export function connectLiveKitRoomWithDeadline(room, serverUrl, participantToken
       if (settled) return;
       settled = true;
       cleanup();
+      // A rejected SDK connect may still have opened part of the transport. Keep
+      // the same best-effort teardown guarantee as timeout and cancellation.
+      void disconnectLiveKitRoomSafely(room);
       reject(error);
     });
   });

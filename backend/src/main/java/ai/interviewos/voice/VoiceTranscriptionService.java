@@ -1,5 +1,6 @@
 package ai.interviewos.voice;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -45,6 +46,7 @@ public class VoiceTranscriptionService {
             Integer.class, sessionId, ownerId);
         if (owned == null || owned == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Interview session not found");
         validateAudio(audio);
+        byte[] audioBytes = readAudioWithinLimit(audio);
 
         AiProviderService.StoredProvider active = providers.activeProvider(ownerId);
         if (active == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure and activate OpenAI or Groq for cloud transcription");
@@ -62,7 +64,7 @@ public class VoiceTranscriptionService {
         String key = providers.decrypt(active, ownerId);
         quota.reserve(ownerId);
         try {
-            ByteArrayResource resource = new ByteArrayResource(audio.getBytes()) {
+            ByteArrayResource resource = new ByteArrayResource(audioBytes) {
                 @Override public String getFilename() { return safeFilename(audio.getOriginalFilename()); }
             };
             MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
@@ -99,6 +101,22 @@ public class VoiceTranscriptionService {
         String contentType = audio.getContentType();
         if (contentType != null && !(contentType.startsWith("audio/") || contentType.equals("video/mp4") || contentType.equals(MediaType.APPLICATION_OCTET_STREAM_VALUE))) {
             throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "The selected file is not a supported audio format");
+        }
+    }
+
+    /** Enforce the upload limit against the actual stream, even if multipart metadata lies. */
+    private static byte[] readAudioWithinLimit(MultipartFile audio) {
+        try (var input = audio.getInputStream()) {
+            byte[] bytes = input.readNBytes((int) MAX_AUDIO_BYTES + 1);
+            if (bytes.length > MAX_AUDIO_BYTES) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Audio must be 25 MB or smaller");
+            }
+            if (bytes.length == 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an audio recording first");
+            }
+            return bytes;
+        } catch (IOException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Could not read the audio upload. Upload it again.");
         }
     }
 
