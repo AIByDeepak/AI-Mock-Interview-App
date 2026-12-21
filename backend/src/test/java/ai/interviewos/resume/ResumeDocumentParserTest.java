@@ -80,6 +80,24 @@ class ResumeDocumentParserTest {
     }
 
     @Test
+    void rejectsDocxWithTooManyArchiveEntriesBeforeDocumentExtraction() throws IOException {
+        byte[] archive;
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream(); ZipOutputStream zip = new ZipOutputStream(output)) {
+            for (int index = 0; index < 257; index++) {
+                zip.putNextEntry(new ZipEntry("entry-" + index + ".xml"));
+                zip.write("x".getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+            zip.finish();
+            archive = output.toByteArray();
+        }
+
+        assertThatThrownBy(() -> parser.parse(file("resume.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", archive)))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("DOCX archives must contain 256 entries or fewer");
+    }
+
+    @Test
     void rejectsUnsupportedTypesAndMismatchedPdfSignature() {
         assertThatThrownBy(() -> parser.parse(file("resume.rtf", "application/rtf", "text".getBytes(StandardCharsets.UTF_8))))
             .isInstanceOf(ResponseStatusException.class)

@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"candidate_message":{"type":"string","maxLength":5000},"conversation_context":{"type":"string","maxLength":12000}},"required":["candidate_message","conversation_context"]}
+outputSchema: intent, confidence, evidence
+outputJsonSchema: {"type":"object","properties":{"intent":{"type":"string","maxLength":4000},"confidence":{"type":"number","minimum":0,"maximum":1},"evidence":{"type":"string","maxLength":4000}},"required":["intent","confidence","evidence"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"draft_answer":{"type":"string","maxLength":8000},"source_material":{"type":"string","maxLength":12000},"citation_style":{"type":"string","enum":["inline-id","quote-and-id","source-list"]}},"required":["draft_answer","source_material"]}
+outputSchema: answer_claims, citations, uncited_claims
+outputJsonSchema: {"type":"object","properties":{"answer_claims":{"type":"string","maxLength":2000},"citations":{"type":"string","maxLength":4000},"uncited_claims":{"type":"string","maxLength":2000}},"required":["answer_claims","citations","uncited_claims"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

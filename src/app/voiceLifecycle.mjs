@@ -6,6 +6,12 @@ export function hasBrowserSpeechRecognition(browser) {
   return typeof browser?.SpeechRecognition === "function" || typeof browser?.webkitSpeechRecognition === "function";
 }
 
+export function browserSpeechInputFallback(recognitionAvailable) {
+  return recognitionAvailable
+    ? ""
+    : "Browser voice input is unavailable. Type your answer in the response box and choose Send response.";
+}
+
 export function recognitionUnavailableAction(handsFreeEnabled) {
   return handsFreeEnabled ? "stop-hands-free" : "keep-manual-fallback";
 }
@@ -33,13 +39,16 @@ export function speechReplyToggleAction(enabled) {
   return { enabled: !enabled, cancelCurrentSpeech: Boolean(enabled) };
 }
 
-/** Serializes browser TTS, settles every interrupted promise, and ignores stale utterance events. */
-export function createSpeechOutputController({ speechSynthesis, createUtterance }) {
+/** Serializes browser TTS, settles interrupted/stalled promises, and ignores stale utterance events. */
+export function createSpeechOutputController({ speechSynthesis, createUtterance, timeoutMs = 45_000, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let generation = 0;
   let resolveCurrent = null;
   let currentPromise = Promise.resolve({ status: "idle" });
   let speaking = false;
+  let currentTimer = null;
   const settle = (result) => {
+    if (currentTimer !== null) clearTimer(currentTimer);
+    currentTimer = null;
     const resolve = resolveCurrent;
     resolveCurrent = null;
     speaking = false;
@@ -59,22 +68,30 @@ export function createSpeechOutputController({ speechSynthesis, createUtterance 
       const currentGeneration = generation;
       currentPromise = new Promise((resolve) => {
         resolveCurrent = resolve;
+        let finished = false;
         const isCurrent = () => currentGeneration === generation;
         const finish = (status) => {
-          if (!isCurrent()) return;
+          if (!isCurrent() || finished) return;
+          finished = true;
           settle({ status });
         };
         try {
           const utterance = createUtterance(text);
           if (lang) utterance.lang = lang;
-          utterance.onstart = (event) => { if (isCurrent()) { speaking = true; onStart?.(event); } };
+          currentTimer = setTimer(() => {
+            if (!isCurrent() || finished) return;
+            onError?.({ error: "speech-timeout" });
+            finish("timeout");
+            cancelSpeechOutput(speechSynthesis);
+          }, Math.max(1, timeoutMs));
+          utterance.onstart = (event) => { if (isCurrent() && !finished) { speaking = true; onStart?.(event); } };
           utterance.onend = (event) => {
-            if (!isCurrent()) return;
+            if (!isCurrent() || finished) return;
             onEnd?.(event);
             finish("ended");
           };
           utterance.onerror = (event) => {
-            if (!isCurrent()) return;
+            if (!isCurrent() || finished) return;
             onError?.(event);
             finish("error");
           };
@@ -166,6 +183,12 @@ export function createVoiceTurnLifecycle() {
   };
 }
 
+/** Close the recognition-restart window before handing the microphone to an AI turn. */
+export function beginVoiceTurn(restartController, lifecycle) {
+  restartController?.cancel();
+  return lifecycle.begin();
+}
+
 /** Track simultaneous pointer/keyboard holds and emit one start/stop per listening interval. */
 export function createPushToTalkController() {
   const heldSources = new Set();
@@ -206,6 +229,11 @@ export function keepCurrentVoiceStreamOrStop(stream, isCurrent) {
   return false;
 }
 
+/** Apply an async transcription only while both the component and capture identity remain current. */
+export function canApplyVoiceResult({ componentMounted, requestIsCurrent }) {
+  return Boolean(componentMounted && requestIsCurrent);
+}
+
 export function shouldAutoSubmitRecognizedTranscript(handsFreeEnabled, pushToTalkActive) {
   return Boolean(handsFreeEnabled && !pushToTalkActive);
 }
@@ -229,6 +257,10 @@ export function collectNewFinalSpeechSegments(results, seenFinalIndexes = new Se
 
 export function isExpectedSpeechCancellation(error) {
   return error === "canceled" || error === "interrupted";
+}
+
+export function shouldOfferSpeechRetry(error) {
+  return Boolean(error) && !isExpectedSpeechCancellation(error);
 }
 
 export function releaseSpeechRecognition(recognition, action = "stop") {

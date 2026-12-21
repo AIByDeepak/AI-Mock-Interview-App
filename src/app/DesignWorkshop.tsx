@@ -3,17 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, Blocks, Braces, Database, GitBranch, Layers3, MoveDown, MoveLeft, MoveRight, MoveUp, Plus, Redo2, RotateCcw, Server, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import styles from "./DesignWorkshop.module.css";
-import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, layoutSequenceDiagram, moveDiagramNode, panDiagramTransform, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
+import { autoLayoutDiagram, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt } from "./designDiagram.mjs";
 import { loadDesignBoard, saveDesignBoard, saveLocalDesignBoard } from "./designBoardPersistence.mjs";
 import { rasterizeDesignDiagramSvg, renderDesignDiagramSvg } from "./designDiagramExport.mjs";
+import { requestAuthenticatedJson } from "./providerRequest.mjs";
+import { buildDesignReviewRequest, createDesignReviewLifecycle, DESIGN_REVIEW_TIMEOUT_MS, parseDesignReviewResponse } from "./designReviewModel.mjs";
 
 type DiagramMode = "HLD" | "LLD";
 type NodeKind = "client" | "service" | "database" | "queue" | "class" | "load-balancer" | "api-gateway" | "cache" | "cdn" | "object-storage" | "kubernetes" | "interface" | "participant";
-type DiagramNode = { id: string; kind: NodeKind; title: string; detail: string; x: number; y: number };
+type DiagramNode = { id: string; kind: NodeKind; title: string; detail: string; x: number; y: number; attributes?: string[]; methods?: string[] };
 type DiagramEdge = { id: string; from: string; to: string; label: string };
 type SavedDiagram = { nodes: DiagramNode[]; edges: DiagramEdge[] };
 type DiagramTransform = { scale: number; x: number; y: number };
 type NodeDrag = { nodeId: string; offsetX: number; offsetY: number; transform: DiagramTransform; latest: SavedDiagram };
+type DesignReviewState = { identity: string; status: "idle" | "busy" | "error" | "ready"; error?: string; review?: string; assumptions?: string[] };
 const NODE_WIDTH = 190;
 const NODE_HEIGHT = 78;
 
@@ -44,6 +47,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
   const panStart = useRef<{ pointerId: number; clientX: number; clientY: number; transform: DiagramTransform } | null>(null);
   const nodeDrag = useRef<NodeDrag | null>(null);
   const history = useRef({ HLD: createDiagramHistory(freshDiagram()), LLD: createDiagramHistory(freshDiagram()) });
+  const reviewLifecycle = useRef(createDesignReviewLifecycle());
   const [mode, setMode] = useState<DiagramMode>("HLD");
   const [lldView, setLldView] = useState<"graph" | "sequence">("graph");
   const [diagram, setDiagram] = useState<SavedDiagram>(freshDiagram);
@@ -55,8 +59,37 @@ export default function DesignWorkshop({ token }: { token: string }) {
   const [notice, setNotice] = useState("");
   const [readyIdentity, setReadyIdentity] = useState("");
   const [savedToAccount, setSavedToAccount] = useState(false);
+  const [reviewState, setReviewState] = useState<DesignReviewState>({ identity: "", status: "idle" });
   const identity = `${mode}:${token}`;
   const ready = readyIdentity === identity;
+  const currentReview = reviewState.identity === identity ? reviewState : { identity, status: "idle" as const };
+
+  useEffect(() => () => reviewLifecycle.current.invalidate(), [identity]);
+
+  async function reviewDesign() {
+    if (!token) { setReviewState({ identity, status: "error", error: "Sign in to request an AI design review." }); return; }
+    if (!ready) return;
+    const prepared = buildDesignReviewRequest(mode, diagram);
+    if (!prepared.ok) { setReviewState({ identity, status: "error", error: prepared.error ?? "The diagram cannot be reviewed." }); return; }
+    const request = reviewLifecycle.current.begin();
+    setReviewState({ identity, status: "busy" });
+    try {
+      const payload = await requestAuthenticatedJson(fetch, `${API_BASE}/api/design/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(prepared.request),
+        signal: request.signal,
+      }, () => undefined, DESIGN_REVIEW_TIMEOUT_MS) as { review?: unknown; assumptions?: unknown };
+      if (!reviewLifecycle.current.isCurrent(request.generation)) return;
+      const result = parseDesignReviewResponse(payload);
+      setReviewState({ identity, status: "ready", review: result.review, assumptions: result.assumptions });
+    } catch (cause) {
+      if (!reviewLifecycle.current.isCurrent(request.generation) || request.signal.aborted) return;
+      setReviewState({ identity, status: "error", error: cause instanceof Error ? cause.message : "Could not review this design. Retry the request." });
+    } finally {
+      reviewLifecycle.current.finish(request.generation);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -151,6 +184,12 @@ export default function DesignWorkshop({ token }: { token: string }) {
   function updateSelected(field: "title"|"detail", value: string) {
     if (!selectedId || !ready) return;
     updateDiagram({ ...diagram, nodes: diagram.nodes.map((node) => node.id === selectedId ? { ...node, [field]: value.slice(0, field === "title" ? 60 : 140) } : node) });
+  }
+
+  function updateClassMembers(field: "attributes" | "methods", value: string) {
+    if (!selectedId || !ready) return;
+    const members = normalizeUmlMembers(value.split("\n"));
+    updateDiagram({ ...diagram, nodes: diagram.nodes.map((node) => node.id === selectedId ? { ...node, [field]: members } : node) });
   }
 
   function changeMode(next: DiagramMode) {
@@ -279,7 +318,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
     if (!ready) return;
     const payload = JSON.stringify({ version: 1, mode, ...diagram }, null, 2);
     const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `interviewos-${mode.toLowerCase()}-diagram.json`; anchor.click(); URL.revokeObjectURL(url);
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `interviewos-${mode.toLowerCase()}-diagram.json`; anchor.click(); releaseDiagramExportUrlAfterDownload(url);
     setNotice("Diagram exported as JSON.");
   }
 
@@ -309,6 +348,7 @@ export default function DesignWorkshop({ token }: { token: string }) {
     event.currentTarget.value = "";
     if (!file || !ready) return;
     try {
+      if (!isDiagramImportFileWithinLimit(file.size)) throw new Error("Diagram files must be smaller than 1 MB.");
       const imported = parseDiagramImport(await file.text(), mode) as SavedDiagram;
       const width = Math.max(260, boardRef.current?.clientWidth ?? 1200,
         imported.nodes.reduce((max, node) => Math.max(max, node.x + NODE_WIDTH + 16), 0));
@@ -412,7 +452,15 @@ export default function DesignWorkshop({ token }: { token: string }) {
       </div>
       <aside className={styles.inspector} aria-label="Component inspector">
         <div className={styles.inspectorHead}><span className={styles.eyebrow}>INSPECTOR</span><h2>{selected ? "Edit component" : "Connect components"}</h2><p>{selected ? "Move with pointer or arrow keys." : "Select a component to edit or connect it."}</p></div>
-        {selected ? <div className={styles.editFields}><label>Component name<input value={selected.title} onChange={(event) => updateSelected("title",event.target.value)} maxLength={60}/></label><label>Responsibility / detail<textarea value={selected.detail} onChange={(event) => updateSelected("detail",event.target.value)} maxLength={140}/></label><label>Connection label<input value={edgeLabel} onChange={(event) => setEdgeLabel(event.target.value)} maxLength={60}/></label><label>Connect to<select value="" onChange={(event) => { if(event.target.value) connect(event.target.value); event.target.value=""; }}><option value="">Choose a component</option>{selectedPeers.map((node) => <option key={node.id} value={node.id}>{node.title || "Untitled"}</option>)}</select></label><button onClick={removeSelected} className={styles.remove}><Trash2 size={14}/> Remove selected</button></div> : <p className={styles.tip}>Choose any component on the canvas, then use the inspector to edit its responsibility and add a labeled connection.</p>}
+        {selected ? <div className={styles.editFields}><label>Component name<input value={selected.title} onChange={(event) => updateSelected("title",event.target.value)} maxLength={60}/></label><label>Responsibility / detail<textarea value={selected.detail} onChange={(event) => updateSelected("detail",event.target.value)} maxLength={140}/></label>{selected.kind === "class" && <div className={styles.umlMembers} aria-label="UML class members"><b>UML members · one per line · max 12 each</b><label>Attributes<textarea aria-label="UML class attributes" value={(selected.attributes ?? []).join("\n")} maxLength={1_212} placeholder="- status: string\n- createdAt: Instant" onChange={(event) => updateClassMembers("attributes",event.target.value)}/></label><label>Operations<textarea aria-label="UML class operations" value={(selected.methods ?? []).join("\n")} maxLength={1_212} placeholder="+ create(input): Result\n+ cancel(): void" onChange={(event) => updateClassMembers("methods",event.target.value)}/></label></div>}<label>Connection label<input value={edgeLabel} onChange={(event) => setEdgeLabel(event.target.value)} maxLength={60}/></label><label>Connect to<select value="" onChange={(event) => { if(event.target.value) connect(event.target.value); event.target.value=""; }}><option value="">Choose a component</option>{selectedPeers.map((node) => <option key={node.id} value={node.id}>{node.title || "Untitled"}</option>)}</select></label><button onClick={removeSelected} className={styles.remove}><Trash2 size={14}/> Remove selected</button></div> : <p className={styles.tip}>Choose any component on the canvas, then use the inspector to edit its responsibility and add a labeled connection.</p>}
+        <section className={styles.reviewPanel} aria-label="AI design review">
+          <button type="button" className={styles.reviewButton} disabled={!ready || !token || currentReview.status === "busy" || !diagram.nodes.length} onClick={() => void reviewDesign()}>
+            {currentReview.status === "busy" ? "Reviewing diagram…" : currentReview.status === "error" ? "Retry AI review" : "Review this design with AI"}
+          </button>
+          <small className={styles.reviewNote}>Only this {mode} diagram’s components and connections are sent after you click. Review assumptions are shown separately.</small>
+          {currentReview.status === "error" && <p className={styles.reviewError} role="alert">{currentReview.error}</p>}
+          {currentReview.status === "ready" && <div className={styles.reviewResult} aria-live="polite"><b>AI design review</b><p>{currentReview.review}</p><b>Assumptions</b>{currentReview.assumptions?.length ? <ul>{currentReview.assumptions.map((assumption, index) => <li key={`${index}-${assumption}`}>{assumption}</li>)}</ul> : <p>No explicit assumptions were returned.</p>}</div>}
+        </section>
         <div className={styles.legend}><span><i className={styles.hldDot}/>HLD: boundaries, stores, queues</span><span><i className={styles.lldDot}/>LLD: classes, modules, interfaces</span></div>
       </aside>
     </section>

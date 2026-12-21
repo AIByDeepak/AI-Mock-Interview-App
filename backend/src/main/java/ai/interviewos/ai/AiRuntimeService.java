@@ -102,6 +102,8 @@ public class AiRuntimeService {
             primaryFailure = exception;
         }
 
+        requirePrimarySelection(ownerId, primary);
+
         List<AiProviderService.StoredProvider> candidates = new ArrayList<>(providers.configuredProviders(ownerId));
         candidates.removeIf(candidate -> candidate.provider().equalsIgnoreCase(primary.provider())
             || !candidate.allowFallback()
@@ -110,6 +112,7 @@ public class AiRuntimeService {
         candidates.sort(Comparator.comparingInt(candidate -> fallbackRank(candidate.provider())));
         boolean fallbackAttempted = false;
         for (AiProviderService.StoredProvider candidate : candidates) {
+            requirePrimarySelection(ownerId, primary);
             // Consent and credentials may have changed while the primary provider was in flight.
             // Re-read this account's row before using a fallback so revocation, deletion, or key
             // rotation takes effect before the next provider request begins.
@@ -147,6 +150,16 @@ public class AiRuntimeService {
                 primaryFailure);
         }
         throw primaryFailure;
+    }
+
+    private void requirePrimarySelection(UUID ownerId, AiProviderService.StoredProvider expected) {
+        AiProviderService.StoredProvider current = providers.activeProvider(ownerId);
+        if (current == null || !current.provider().equalsIgnoreCase(expected.provider())
+            || !current.model().equals(expected.model())
+            || !java.util.Objects.equals(current.encryptedApiKey(), expected.encryptedApiKey())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "The active provider, credential, or model changed during this request. Retry with the current selection.");
+        }
     }
 
     private String invokeConfigured(UUID ownerId, AiProviderService.StoredProvider stored,

@@ -126,7 +126,7 @@ class AiRuntimeAnthropicHttpTest {
             () -> service(providers, builder, clients, quota).generate(owner, "system", "prompt"));
 
         server.verify();
-        assertTrue(error.getReason().startsWith("Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry."));
+        assertTrue(error.getReason().startsWith("Anthropic API billing is unavailable or an account usage limit was reached. Check the account's billing and limits, then retry."));
         assertTrue(error.getReason().contains("No eligible consented fallback is available."));
         assertFalse(error.getReason().contains(FAKE_KEY));
         assertFalse(error.getReason().contains("private details"));

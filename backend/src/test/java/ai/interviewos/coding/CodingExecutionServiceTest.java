@@ -58,6 +58,7 @@ class CodingExecutionServiceTest {
         assertEquals("Accepted", result.get("status"));
         assertEquals("42\n", result.get("stdout"));
         assertEquals(true, result.get("executedRemotely"));
+        assertEquals(true, result.get("completed"));
         verify(client).execute(eq("https://judge.example.test"), eq("runner-key"), eq(54), eq("-std=c++17"),
             eq(Base64.getEncoder().encodeToString(source.getBytes(StandardCharsets.UTF_8))),
             eq(Base64.getEncoder().encodeToString(stdin.getBytes(StandardCharsets.UTF_8))), eq(2), eq(5));
@@ -80,14 +81,14 @@ class CodingExecutionServiceTest {
         CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "runner-key");
         String source = "SELECT 'InterviewOS' AS message;";
         String stdin = "";
-        when(client.execute(eq("https://judge.example.test"), eq("runner-key"), eq(43), eq(""), anyString(), anyString(), eq(2), eq(5)))
+        when(client.execute(eq("https://judge.example.test"), eq("runner-key"), eq(82), eq(""), anyString(), anyString(), eq(2), eq(5)))
             .thenReturn(new Judge0Client.RunResult("InterviewOS\n", "", "", "Accepted", "", 0));
 
         Map<String, Object> result = service.execute(UUID.randomUUID(), request("sql", source, stdin));
 
         assertEquals("InterviewOS\n", result.get("stdout"));
         assertEquals(true, result.get("executedRemotely"));
-        verify(client).execute(eq("https://judge.example.test"), eq("runner-key"), eq(43), eq(""),
+        verify(client).execute(eq("https://judge.example.test"), eq("runner-key"), eq(82), eq(""),
             eq(Base64.getEncoder().encodeToString(source.getBytes(StandardCharsets.UTF_8))),
             eq(Base64.getEncoder().encodeToString(stdin.getBytes(StandardCharsets.UTF_8))), eq(2), eq(5));
     }
@@ -149,6 +150,17 @@ class CodingExecutionServiceTest {
     }
 
     @Test
+    void mapsCpp17ToTheCataloguedGccRuntimeAndRequestsCpp17Standard() throws Exception {
+        CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "");
+        when(client.execute(eq("https://judge.example.test"), eq(""), eq(54), eq("-std=c++17"), anyString(), anyString(), eq(2), eq(5)))
+            .thenReturn(new Judge0Client.RunResult("", "", "", "Accepted", "", 0));
+
+        service.execute(UUID.randomUUID(), request("cpp17", "int main(){}", ""));
+
+        verify(client).execute(eq("https://judge.example.test"), eq(""), eq(54), eq("-std=c++17"), anyString(), anyString(), eq(2), eq(5));
+    }
+
+    @Test
     void usesJudge0GoRuntimeForGoSubmissions() throws Exception {
         CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "");
         when(client.execute(eq("https://judge.example.test"), eq(""), eq(60), eq(""), anyString(), anyString(), eq(2), eq(5)))
@@ -170,6 +182,19 @@ class CodingExecutionServiceTest {
         assertEquals(false, result.get("completed"));
         assertEquals(false, result.get("successful"));
         assertEquals("In Queue", result.get("status"));
+    }
+
+    @Test
+    void reportsTerminalCompilationFailureAsCompleteWithoutAnExitCode() throws Exception {
+        CodingExecutionService service = new CodingExecutionService(client, "https://judge.example.test", "");
+        when(client.execute(eq("https://judge.example.test"), eq(""), eq(54), eq("-std=c++17"), anyString(), anyString(), eq(2), eq(5)))
+            .thenReturn(new Judge0Client.RunResult("", "", "missing main", "Compilation Error", "", null, true));
+
+        Map<String, Object> result = service.execute(UUID.randomUUID(), request("cpp17", "int main( {", ""));
+
+        assertEquals(null, result.get("exitCode"));
+        assertEquals(true, result.get("completed"));
+        assertEquals(false, result.get("successful"));
     }
 
     @Test

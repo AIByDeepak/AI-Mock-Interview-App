@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"conversation_excerpt":{"type":"string","maxLength":8000},"last_speaker":{"type":"string","enum":["candidate","interviewer","unknown"]},"detect_interruption":{"type":"boolean"}},"required":["conversation_excerpt","last_speaker"]}
+outputSchema: turn_boundary, interruption_signal, confidence
+outputJsonSchema: {"type":"object","properties":{"turn_boundary":{"type":"string","maxLength":4000},"interruption_signal":{"type":"string","maxLength":4000},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["turn_boundary","interruption_signal","confidence"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

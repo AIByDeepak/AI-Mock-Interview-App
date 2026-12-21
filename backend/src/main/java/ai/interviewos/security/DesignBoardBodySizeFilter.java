@@ -33,7 +33,9 @@ public final class DesignBoardBodySizeFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         String contextPath = request.getContextPath();
         if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) path = path.substring(contextPath.length());
-        return !"PUT".equalsIgnoreCase(request.getMethod()) || path == null || !path.startsWith("/api/design/boards/");
+        boolean boardWrite = "PUT".equalsIgnoreCase(request.getMethod()) && path != null && path.startsWith("/api/design/boards/");
+        boolean review = "POST".equalsIgnoreCase(request.getMethod()) && "/api/design/review".equals(path);
+        return !boardWrite && !review;
     }
 
     @Override
@@ -59,7 +61,7 @@ public final class DesignBoardBodySizeFilter extends OncePerRequestFilter {
             "type", "about:blank",
             "title", "Payload Too Large",
             "status", HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
-            "detail", "Design board exceeds the 128 KB upload limit",
+            "detail", "Design request exceeds the 128 KB upload limit",
             "instance", request.getRequestURI()
         ));
     }

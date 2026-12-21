@@ -218,6 +218,33 @@ class AiRuntimeFallbackTest {
     }
 
     @Test
+    void activeProviderSwitchDuringPrimaryFailurePreventsFallbackFromOldSelection() {
+        UUID owner = UUID.randomUUID();
+        AiProviderService providers = mock(AiProviderService.class);
+        AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+        AiProviderService.StoredProvider active = stored("anthropic", "anthropic-key-ciphertext", true);
+        AiProviderService.StoredProvider switched = stored("openai", "new-primary-ciphertext", true);
+        AiProviderService.StoredProvider groq = stored("groq", "consented-groq-ciphertext", false, true);
+        when(providers.activeProvider(owner)).thenReturn(active, switched);
+        when(providers.configuredProviders(owner)).thenReturn(List.of(active, groq));
+        when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+        when(providers.decrypt(active, owner)).thenReturn("test-anthropic-key");
+        List<String> attempted = new ArrayList<>();
+        AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+            attempted.add(provider.id());
+            throw AiProviderErrors.sanitized(provider.id(), 503);
+        });
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+            () -> service.generate(owner, "system", "prompt"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        assertEquals(List.of("anthropic"), attempted);
+        verify(providers, never()).decrypt(groq, owner);
+        verify(quota).reserve(owner);
+    }
+
+    @Test
     void credentialOrPermissionFailureDoesNotTriggerAutomaticFallback() {
         UUID owner = UUID.randomUUID();
         AiProviderService providers = mock(AiProviderService.class);
@@ -239,6 +266,42 @@ class AiRuntimeFallbackTest {
         assertFalse(error.getReason().contains("test-key-active"));
         assertEquals(List.of("anthropic"), attempted);
         verify(providers, never()).configuredProviders(any());
+    }
+
+    @Test
+    void credentialModelAndAmbiguousRequestFailuresNeverSendPromptToEvenConsentedFallback() {
+        List<java.util.function.Function<String, ResponseStatusException>> failures = List.of(
+            providerId -> AiProviderErrors.sanitized(providerId, 401),
+            providerId -> AiProviderErrors.sanitized(providerId, 403),
+            providerId -> AiProviderErrors.sanitized(providerId, 404),
+            providerId -> AiProviderErrors.anthropic(400, "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"model not found\"}}"),
+            providerId -> AiProviderErrors.anthropic(400, "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"invalid request\"}}")
+        );
+
+        for (java.util.function.Function<String, ResponseStatusException> failure : failures) {
+            UUID owner = UUID.randomUUID();
+            AiProviderService providers = mock(AiProviderService.class);
+            AiRequestQuotaService quota = mock(AiRequestQuotaService.class);
+            AiProviderService.StoredProvider active = stored("anthropic", "active-ciphertext", true);
+            AiProviderService.StoredProvider consentedGroq = stored("groq", "consented-groq-ciphertext", false, true);
+            when(providers.activeProvider(owner)).thenReturn(active);
+            when(providers.catalog("anthropic")).thenReturn(provider("anthropic"));
+            when(providers.decrypt(active, owner)).thenReturn("primary-key-for-test");
+            when(providers.configuredProviders(owner)).thenReturn(List.of(active, consentedGroq));
+            List<String> attempted = new ArrayList<>();
+            AiRuntimeService service = service(providers, quota, (provider, key, model, system, prompt) -> {
+                attempted.add(provider.id());
+                if (!key.equals("primary-key-for-test") || !prompt.equals("sensitive prompt test")) {
+                    throw new AssertionError("Test must track actual prompt routing without real credentials");
+                }
+                throw failure.apply(provider.id());
+            });
+
+            assertThrows(ResponseStatusException.class, () -> service.generate(owner, "system", "sensitive prompt test"));
+
+            assertEquals(List.of("anthropic"), attempted);
+            verify(providers, never()).decrypt(consentedGroq, owner);
+        }
     }
 
     @Test

@@ -40,4 +40,22 @@ class InterviewStrategyTest {
         assertTrue(followUp.contains("JVM behavior"));
         assertThrows(IllegalArgumentException.class, () -> strategy.guidance("Unknown mode"));
     }
+
+    @Test
+    void hrAndHiringManagerPromptsHaveDistinctJobRelevantInterviewResponsibilities() {
+        String hr = strategy.guidance("HR Interview").toLowerCase();
+        String hiringManager = strategy.guidance("Hiring Manager").toLowerCase();
+
+        assertTrue(hr.contains("people skills"));
+        assertTrue(hr.contains("conflict resolution"));
+        assertTrue(hr.contains("protected personal traits"));
+        assertTrue(hr.contains("inclusive"));
+
+        assertTrue(hiringManager.contains("act as the hiring manager"));
+        assertTrue(hiringManager.contains("role-specific decision interview"));
+        assertTrue(hiringManager.contains("ownership"));
+        assertTrue(hiringManager.contains("measurable outcomes"));
+        assertTrue(hiringManager.contains("business impact"));
+        assertFalse(hiringManager.contains("work preferences"));
+    }
 }

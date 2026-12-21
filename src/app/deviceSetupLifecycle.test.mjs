@@ -1,6 +1,68 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDeviceRequestGeneration, isKnownDeviceMissing, isUsableCameraStream, resumeAudioContextWhileCurrent } from "./deviceSetupLifecycle.mjs";
+import { acquireMediaStream, audioResumeFailureNotice, createDeviceRequestGeneration, isKnownDeviceMissing, isUsableCameraStream, resumeAudioContextWhileCurrent } from "./deviceSetupLifecycle.mjs";
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise; });
+  return { promise, resolve, reject };
+}
+
+function fakeStream() {
+  const stopped = [];
+  return {
+    stopped,
+    getTracks: () => [{ stop: () => stopped.push(true) }, { stop: () => stopped.push(true) }],
+  };
+}
+
+test("media permission timeout rejects promptly and stops a stream that arrives later", async () => {
+  let fireTimeout;
+  let cleared = false;
+  const pending = deferred();
+  const stream = fakeStream();
+  const request = acquireMediaStream(() => pending.promise, {}, {
+    timeoutMs: 10,
+    setTimer: (callback) => { fireTimeout = callback; return 9; },
+    clearTimer: (id) => { assert.equal(id, 9); cleared = true; },
+  });
+
+  fireTimeout();
+  await assert.rejects(request, (error) => error.name === "TimeoutError");
+  pending.resolve(stream);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(stream.stopped, [true, true]);
+  assert.equal(cleared, true);
+});
+
+test("canceling media permission stops a late stream and reports abort", async () => {
+  const controller = new AbortController();
+  const pending = deferred();
+  const stream = fakeStream();
+  const request = acquireMediaStream(() => pending.promise, {}, { signal: controller.signal });
+
+  controller.abort();
+  await assert.rejects(request, (error) => error.name === "AbortError");
+  pending.resolve(stream);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(stream.stopped, [true, true]);
+});
+
+test("successful media acquisition clears its deadline without stopping the owned stream", async () => {
+  let cleared = false;
+  const stream = fakeStream();
+  const acquired = await acquireMediaStream(async () => stream, {}, {
+    setTimer: () => 4,
+    clearTimer: (id) => { assert.equal(id, 4); cleared = true; },
+  });
+
+  assert.equal(acquired, stream);
+  assert.equal(cleared, true);
+  assert.deepEqual(stream.stopped, []);
+});
 
 test("device enumeration detects removal only for a known active device", () => {
   const devices = [{ deviceId: "camera-a" }, { deviceId: "camera-b" }];
@@ -75,4 +137,10 @@ test("stops a microphone that ends while its audio context resumes", async () =>
   assert.equal(await resumeAudioContextWhileCurrent(context, stream, () => true), false);
   assert.equal(stopped, 1);
   assert.equal(closed, 1);
+});
+
+test("shows a retryable message when a microphone ends during setup but suppresses stale notices", () => {
+  assert.match(audioResumeFailureNotice(true, true), /microphone stopped before setup finished.*select another microphone.*retry/i);
+  assert.equal(audioResumeFailureNotice(false, false), "");
+  assert.equal(audioResumeFailureNotice(true, false), "");
 });

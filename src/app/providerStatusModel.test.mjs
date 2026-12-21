@@ -14,10 +14,10 @@ const base = {
 };
 
 test("credential catalog access is distinct from user-triggered inference verification", () => {
-  assert.equal(providerCredentialLabel(base), "Connected");
+  assert.equal(providerCredentialLabel(base), "Credential saved");
   assert.equal(providerInferenceLabel(base), "Untested");
   assert.equal(providerInferenceClass(base), "untested");
-  assert.equal(providerCredentialLabel({ configured: false, credentialState: "missing" }), "Not connected");
+  assert.equal(providerCredentialLabel({ configured: false, credentialState: "missing" }), "No saved credential");
 });
 
 test("only successful inference for the currently selected model is verified", () => {

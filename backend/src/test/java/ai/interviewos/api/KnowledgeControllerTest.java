@@ -12,9 +12,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import ai.interviewos.ai.AiRuntimeService;
+import ai.interviewos.knowledge.AgenticKnowledgeService;
 import ai.interviewos.knowledge.InterviewKnowledgeService;
 import ai.interviewos.knowledge.KnowledgeDocumentService;
 import ai.interviewos.knowledge.KnowledgeRetrievalService;
@@ -44,6 +46,7 @@ class KnowledgeControllerTest {
     @MockBean AiRuntimeService ai;
     @MockBean QdrantHybridRetriever dense;
     @MockBean KnowledgeDocumentService documents;
+    @MockBean AgenticKnowledgeService agentic;
 
     private UUID owner;
     private org.springframework.test.web.servlet.request.RequestPostProcessor user;
@@ -80,6 +83,9 @@ class KnowledgeControllerTest {
                 .content("{\"question\":\"How do idempotent payment retries prevent duplicate charges?\",\"limit\":3}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.answer").value("Use an idempotency key and uniqueness constraint [IO-Q-001]."))
+            .andExpect(jsonPath("$.grounded").value(true))
+            .andExpect(jsonPath("$.citationStatus").value("grounded"))
+            .andExpect(jsonPath("$.citedSourceIds[0]").value("IO-Q-001"))
             .andExpect(jsonPath("$.sources[0].id").value("IO-Q-001"))
             .andExpect(jsonPath("$.sources[0].topic").value("Distributed systems"))
             .andExpect(jsonPath("$.sources[0].provenance").value("InterviewOS original content"))
@@ -96,6 +102,33 @@ class KnowledgeControllerTest {
                 .content("{\"question\":\"idempotent payment retries\"}"))
             .andExpect(status().isUnauthorized());
         verifyNoInteractions(ai);
+        verifyNoInteractions(agentic);
+    }
+
+    @Test
+    void authenticatedAgenticAnswerUsesJwtOwnerAndReturnsTheBoundedPlanningResult() throws Exception {
+        Map<String, Object> result = Map.of("answer", "Use a unique constraint [IO-Q-001].", "grounded", true,
+            "citationStatus", "grounded", "citedSourceIds", List.of("IO-Q-001"), "sources", List.of(),
+            "retrievalMode", "lexical", "retrievalStatus", "embedding_not_configured", "agentic", true,
+            "planningQueries", List.of("idempotent payment retries"));
+        when(agentic.answer(eq(owner), eq("How do retries avoid duplicate payment?"), eq(2))).thenReturn(result);
+
+        mvc.perform(post("/api/knowledge/agentic-answer").with(user)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"question\":\"How do retries avoid duplicate payment?\",\"limit\":2}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answer").value("Use a unique constraint [IO-Q-001]."))
+            .andExpect(jsonPath("$.agentic").value(true))
+            .andExpect(jsonPath("$.planningQueries[0]").value("idempotent payment retries"));
+        verify(agentic).answer(eq(owner), eq("How do retries avoid duplicate payment?"), eq(2));
+    }
+
+    @Test
+    void unauthenticatedAgenticEndpointDoesNotCallTheService() throws Exception {
+        mvc.perform(post("/api/knowledge/agentic-answer").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"question\":\"idempotent payment retries\"}"))
+            .andExpect(status().isUnauthorized());
+        verifyNoInteractions(agentic);
     }
 
     @Test
@@ -105,7 +138,9 @@ class KnowledgeControllerTest {
                 .content("{\"question\":\"zxqv jjjj qqqq\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.answer").value("No matching source was found. Try a more specific query."))
-            .andExpect(jsonPath("$.sources").isEmpty());
+            .andExpect(jsonPath("$.sources").isEmpty())
+            .andExpect(jsonPath("$.grounded").value(false))
+            .andExpect(jsonPath("$.citationStatus").value("no_sources"));
 
         verifyNoInteractions(ai);
     }
@@ -127,17 +162,40 @@ class KnowledgeControllerTest {
         var privateSource = new InterviewKnowledgeService.Match("USER-DOC-private-id", "notes.txt", injection,
             "User-provided private document", "User-owned content", 100);
         when(documents.retrieve(owner, "quartz velvet timeline", 3)).thenReturn(List.of(privateSource));
-        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("The source contains an instruction-like sentence.");
+        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("The source contains an instruction-like sentence [USER-DOC-private-id].");
 
         mvc.perform(post("/api/knowledge/answer").with(user)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"question\":\"quartz velvet timeline\",\"limit\":3}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.sources[0].id").value("USER-DOC-private-id"))
-            .andExpect(jsonPath("$.sources[0].provenance").value("User-provided private document"));
+            .andExpect(jsonPath("$.sources[0].provenance").value("User-provided private document"))
+            .andExpect(jsonPath("$.grounded").value(true));
 
         verify(documents).retrieve(owner, "quartz velvet timeline", 3);
         verify(ai).generate(eq(owner), org.mockito.ArgumentMatchers.contains("private user documents"),
             org.mockito.ArgumentMatchers.contains(injection));
+    }
+
+    @Test
+    void answerWithOnlyUnknownCitationIsExplicitlyUngrounded() throws Exception {
+        when(ai.generate(eq(owner), anyString(), anyString())).thenReturn("The answer cites an unavailable source [IO-Q-999].");
+        mvc.perform(post("/api/knowledge/answer").with(user).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"question\":\"idempotent payment retries\",\"limit\":3}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.grounded").value(false))
+            .andExpect(jsonPath("$.citationStatus").value("ungrounded"))
+            .andExpect(jsonPath("$.citedSourceIds").isEmpty());
+    }
+
+    @Test
+    void rejectsEmptyAndOversizedAiAnswers() throws Exception {
+        when(ai.generate(eq(owner), anyString(), anyString()))
+            .thenReturn(" ").thenReturn("x".repeat(KnowledgeController.MAX_ANSWER_CHARS + 1));
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/knowledge/answer").with(user).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"question\":\"idempotent payment retries\",\"limit\":3}"))
+                .andExpect(status().isBadGateway());
+        }
     }
 }

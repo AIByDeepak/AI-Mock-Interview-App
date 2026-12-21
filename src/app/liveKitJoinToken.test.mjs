@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLiveKitJoinAttemptController, disconnectLiveKitRoomSafely, liveKitConnectionControls, requestLiveKitJoinToken, requestLiveKitReadiness } from "./liveKitJoinToken.mjs";
+import { connectLiveKitRoomWithDeadline, createLiveKitJoinAttemptController, disconnectLiveKitRoomSafely, liveKitConnectionControls, liveKitRoomStatusLabel, requestLiveKitJoinToken, requestLiveKitReadiness } from "./liveKitJoinToken.mjs";
 
 test("reconnecting disables the no-op join action and exposes an explicit leave control", () => {
   assert.deepEqual(liveKitConnectionControls({ connecting: false, connected: false, reconnecting: true, ready: true, accessToken: "jwt", sessionId: "session" }), {
@@ -11,10 +11,35 @@ test("reconnecting disables the no-op join action and exposes an explicit leave 
   });
   assert.deepEqual(liveKitConnectionControls({ connecting: true, connected: false, reconnecting: false, ready: true, accessToken: "jwt", sessionId: "session" }), {
     joinDisabled: true,
-    joinLabel: "Preparing voice room…",
+    joinLabel: "Requesting room token…",
     showCancel: true,
     showLeave: false,
   });
+  assert.deepEqual(liveKitConnectionControls({ connecting: true, tokenIssued: true, connected: false, reconnecting: false, ready: true, accessToken: "jwt", sessionId: "session" }), {
+    joinDisabled: true,
+    joinLabel: "Join token issued · connecting…",
+    showCancel: true,
+    showLeave: false,
+  });
+  assert.deepEqual(liveKitConnectionControls({ connecting: false, connected: false, reconnecting: false, retryable: true, ready: true, accessToken: "jwt", sessionId: "session" }), {
+    joinDisabled: false,
+    joinLabel: "Retry voice room connection",
+    showCancel: false,
+    showLeave: false,
+  });
+});
+
+test("keeps configuration, token issuance, room connection and failure as distinct states", () => {
+  const base = { connecting: false, tokenIssued: false, connected: false, reconnecting: false, error: "", ready: true, accessToken: "jwt" };
+  assert.equal(liveKitRoomStatusLabel(base), "Not connected");
+  assert.equal(liveKitRoomStatusLabel({ ...base, ready: false }), "LiveKit configuration not ready");
+  assert.equal(liveKitRoomStatusLabel({ ...base, accessToken: "" }), "Sign-in required");
+  assert.equal(liveKitRoomStatusLabel({ ...base, connecting: true }), "Requesting join token");
+  assert.equal(liveKitRoomStatusLabel({ ...base, connecting: true, tokenIssued: true }), "Join token issued · room connecting");
+  assert.equal(liveKitRoomStatusLabel({ ...base, connected: true }), "Connected");
+  assert.equal(liveKitRoomStatusLabel({ ...base, error: "network" }), "Connection failed · retry available");
+  assert.equal(liveKitRoomStatusLabel({ ...base, connected: true, reconnecting: true }), "Reconnecting");
+  assert.equal(liveKitRoomStatusLabel({ ...base, tokenIssued: true }), "Not connected", "a token by itself must never claim room connectivity");
 });
 
 test("requests authenticated LiveKit readiness and returns only sanitized setup names", async () => {
@@ -96,6 +121,19 @@ test("accepts only a configured ready response and rejects unauthenticated readi
   await assert.rejects(requestLiveKitReadiness({ apiBase: "", accessToken: "jwt", fetchImpl: async () => ({ status: 401, json: async () => ({}) }) }), /sign-in expired/);
 });
 
+test("turns malformed readiness JSON into a stable retry message", async () => {
+  await assert.rejects(requestLiveKitReadiness({
+    apiBase: "",
+    accessToken: "jwt",
+    fetchImpl: async () => ({ status: 200, json: async () => { throw new SyntaxError("raw parser detail"); } }),
+  }), /invalid response\. Retry the configuration check/);
+  await assert.rejects(requestLiveKitReadiness({
+    apiBase: "",
+    accessToken: "jwt",
+    fetchImpl: async () => ({ status: 200, json: async () => ["unexpected"] }),
+  }), /invalid response\. Retry the configuration check/);
+});
+
 test("requests a session-scoped token with the signed-in bearer and no client room name", async () => {
   let request;
   const result = await requestLiveKitJoinToken({
@@ -141,7 +179,45 @@ test("forwards an abort signal and validates the short-lived SDK credentials bef
       return { ok: true, json: async () => ({ serverUrl: "wss://voice.example.test", participantToken: "signed-token", roomName: "session-room", expiresInSeconds: 600 }) };
     },
   });
-  assert.equal(request.signal, controller.signal);
+  assert.ok(request.signal instanceof AbortSignal);
+  assert.notEqual(request.signal, controller.signal);
+});
+
+test("join-token request has a bounded timeout and clears the timer", async () => {
+  let fireTimeout;
+  let cleared = false;
+  const joining = requestLiveKitJoinToken({
+    apiBase: "",
+    accessToken: "jwt",
+    sessionId: "session",
+    timeoutMs: 10,
+    setTimer: (callback) => { fireTimeout = callback; return 8; },
+    clearTimer: (id) => { assert.equal(id, 8); cleared = true; },
+    fetchImpl: (_url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })),
+  });
+  fireTimeout();
+  await assert.rejects(joining, /token request timed out/);
+  assert.equal(cleared, true);
+});
+
+test("join-token timeout forwards caller cancellation to the in-flight request", async () => {
+  const caller = new AbortController();
+  let requestSignal;
+  const joining = requestLiveKitJoinToken({
+    apiBase: "",
+    accessToken: "jwt",
+    sessionId: "session",
+    signal: caller.signal,
+    setTimer: () => 1,
+    clearTimer() {},
+    fetchImpl: (_url, init) => {
+      requestSignal = init.signal;
+      return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+    },
+  });
+  caller.abort();
+  await assert.rejects(joining, /aborted/);
+  assert.equal(requestSignal.aborted, true);
 });
 
 test("rejects malformed, insecurely credentialed, or unexpectedly long-lived room payloads", async () => {
@@ -158,6 +234,15 @@ test("rejects malformed, insecurely credentialed, or unexpectedly long-lived roo
       fetchImpl: async () => ({ ok: true, json: async () => payload }),
     }), /invalid join response/);
   }
+});
+
+test("turns malformed join-token JSON into the standard invalid-response error", async () => {
+  await assert.rejects(requestLiveKitJoinToken({
+    apiBase: "",
+    accessToken: "jwt",
+    sessionId: "session",
+    fetchImpl: async () => ({ ok: true, json: async () => { throw new SyntaxError("raw parser detail"); } }),
+  }), /invalid join response/);
 });
 
 test("allows plain WebSocket only for local development servers", async () => {
@@ -202,6 +287,75 @@ test("cancels stale join token attempts without allowing them to finish a replac
   assert.equal(attempts.cancel(second.id), true);
   assert.equal(second.signal.aborted, true);
   assert.equal(attempts.finish(second.id), false);
+});
+
+test("connection deadline disconnects immediately and again if the room connects late", async () => {
+  let fireTimeout;
+  let resolveConnect;
+  let disconnects = 0;
+  const room = {
+    connect: () => new Promise((resolve) => { resolveConnect = resolve; }),
+    disconnect: async () => { disconnects += 1; },
+  };
+  const connecting = connectLiveKitRoomWithDeadline(room, "wss://voice.example.test", "short-lived-token", {
+    timeoutMs: 25,
+    setTimer: (callback) => { fireTimeout = callback; return 3; },
+    clearTimer: (id) => assert.equal(id, 3),
+  });
+  await Promise.resolve();
+  assert.equal(typeof resolveConnect, "function");
+  fireTimeout();
+  await assert.rejects(connecting, (error) => error.name === "TimeoutError");
+  assert.equal(disconnects, 1);
+
+  resolveConnect();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(disconnects, 2, "a late SDK connect is disconnected after the timeout cleanup");
+});
+
+test("connection cancellation disconnects a late SDK success", async () => {
+  const caller = new AbortController();
+  let resolveConnect;
+  let disconnects = 0;
+  const room = {
+    connect: () => new Promise((resolve) => { resolveConnect = resolve; }),
+    disconnect: async () => { disconnects += 1; },
+  };
+  const connecting = connectLiveKitRoomWithDeadline(room, "wss://voice.example.test", "short-lived-token", {
+    signal: caller.signal,
+    setTimer: () => 4,
+    clearTimer() {},
+  });
+  await Promise.resolve();
+  caller.abort();
+  await assert.rejects(connecting, (error) => error.name === "AbortError");
+  assert.equal(disconnects, 1);
+
+  resolveConnect();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(disconnects, 2);
+});
+
+test("successful room connection clears its deadline without disconnecting", async () => {
+  let cleared = false;
+  let connects = 0;
+  let disconnects = 0;
+  await connectLiveKitRoomWithDeadline({
+    connect: async (url, token) => {
+      connects += 1;
+      assert.equal(url, "wss://voice.example.test");
+      assert.equal(token, "short-lived-token");
+    },
+    disconnect: async () => { disconnects += 1; },
+  }, "wss://voice.example.test", "short-lived-token", {
+    setTimer: () => 5,
+    clearTimer: (id) => { assert.equal(id, 5); cleared = true; },
+  });
+  assert.equal(connects, 1);
+  assert.equal(disconnects, 0);
+  assert.equal(cleared, true);
 });
 
 test("safe room teardown absorbs SDK disconnect errors", async () => {

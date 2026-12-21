@@ -2,6 +2,8 @@ import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
 import { jsPDF } from "jspdf";
 import { formatResumeLines, sanitizeResumeExportText } from "./resumeDocumentExportModel.mjs";
 
+const MIN_READABLE_ONE_PAGE_SCALE = 0.88;
+
 /** @param {"pdf" | "docx"} format @param {string} draft @returns {Promise<Blob>} */
 export async function createResumeExport(format, draft, options = {}) {
   const cleanText = sanitizeResumeExportText(draft);
@@ -21,7 +23,7 @@ function createOnePagePdf(text) {
   let layout = [];
   let usedHeight = Number.POSITIVE_INFINITY;
 
-  for (; scale >= 0.62; scale = Math.round((scale - 0.04) * 100) / 100) {
+  for (; scale >= MIN_READABLE_ONE_PAGE_SCALE; scale = Math.round((scale - 0.04) * 100) / 100) {
     layout = [];
     usedHeight = 0;
     for (const item of formatResumeLines(text)) {
@@ -73,10 +75,15 @@ function createPdf(text) {
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const maxWidth = pageWidth - margin * 2;
+  const bottom = pageHeight - margin;
   let y = margin;
 
   for (const item of formatResumeLines(text)) {
     if (item.kind === "blank") {
+      if (y + 8 > bottom) {
+        pdf.addPage();
+        y = margin;
+      }
       y += 8;
     } else {
       const name = item.kind === "name";
@@ -89,16 +96,15 @@ function createPdf(text) {
       const x = margin + (bullet ? 12 : 0);
       const lines = pdf.splitTextToSize(prefix + item.text, maxWidth - (bullet ? 12 : 0));
       const lineHeight = fontSize * 1.45;
-      if (y + lines.length * lineHeight > pageHeight - margin) {
-        pdf.addPage();
-        y = margin;
+      for (const line of lines) {
+        if (y + lineHeight > bottom) {
+          pdf.addPage();
+          y = margin;
+        }
+        pdf.text(line, x, y, { baseline: "top" });
+        y += lineHeight;
       }
-      pdf.text(lines, x, y, { baseline: "top" });
-      y += lines.length * lineHeight + (section ? 5 : 2);
-    }
-    if (y > pageHeight - margin) {
-      pdf.addPage();
-      y = margin;
+      y += section ? 5 : 2;
     }
   }
   return pdf.output("blob");

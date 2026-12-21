@@ -1,4 +1,66 @@
-/** Finish AudioContext resume only while the component still owns the microphone stream. */
+/** Maximum time to wait for a browser device permission request. */
+export const DEVICE_MEDIA_REQUEST_TIMEOUT_MS = 30_000;
+
+function stopLateMediaStream(stream) {
+  try { stream?.getTracks?.().forEach((track) => { try { track.stop(); } catch { /* Ignore a track already stopping. */ } }); } catch { /* Ignore malformed or already released streams. */ }
+}
+
+/** Bound browser permission/device acquisition and stop a stream that arrives after cancel or timeout. */
+/**
+ * @param {(constraints: MediaStreamConstraints) => Promise<MediaStream>} getUserMedia
+ * @param {MediaStreamConstraints} constraints
+ * @param {{ signal?: AbortSignal, timeoutMs?: number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} [options]
+ * @returns {Promise<MediaStream>}
+ */
+export function acquireMediaStream(getUserMedia, constraints, {
+  signal,
+  timeoutMs = DEVICE_MEDIA_REQUEST_TIMEOUT_MS,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  if (typeof getUserMedia !== "function") return Promise.reject(new Error("Media device access is unavailable."));
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Media request canceled.", "AbortError"));
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timeout;
+    const cleanup = () => {
+      clearTimer(timeout);
+      signal?.removeEventListener("abort", abortRequest);
+    };
+    const abortRequest = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(signal?.reason ?? new DOMException("Media request canceled.", "AbortError"));
+    };
+    timeout = setTimer(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const error = new Error("The browser did not finish the device permission request.");
+      error.name = "TimeoutError";
+      reject(error);
+    }, Math.max(1, timeoutMs));
+    signal?.addEventListener("abort", abortRequest, { once: true });
+
+    Promise.resolve().then(() => getUserMedia(constraints)).then((stream) => {
+      if (settled) {
+        stopLateMediaStream(stream);
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(stream);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    });
+  });
+}
+
 export function createDeviceRequestGeneration() {
   let sequence = 0;
   let activeGeneration = null;
@@ -40,4 +102,10 @@ export async function resumeAudioContextWhileCurrent(context, stream, isCurrent)
   stream.getTracks().forEach((track) => track.stop());
   try { await context.close(); } catch { /* The owner may already have closed it during unmount. */ }
   return false;
+}
+
+/** Report an interrupted microphone setup only while its owning UI is still mounted/current. */
+export function audioResumeFailureNotice(isMounted, requestIsCurrent) {
+  if (!isMounted || !requestIsCurrent) return "";
+  return "The microphone stopped before setup finished. Check its connection or select another microphone, then retry.";
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createHistoryTranscriptGate, historyTranscriptStatus, readHistoryTranscript } from "./historyTranscriptModel.mjs";
+import { createHistoryPaginationGate, createHistoryTranscriptGate, filterHistorySessions, HISTORY_PAGE_SIZE, historyPageUrl, historyTranscriptStatus, mergeHistorySessions, readHistoryPage, readHistoryTranscript } from "./historyTranscriptModel.mjs";
 
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
@@ -30,8 +30,52 @@ test("transcript panel states distinguish unselected, loading, error, empty, and
 });
 
 test("history requests use the signed-in owner headers, abort signal, and latest request gate", () => {
-  assert.match(pageSource, /fetch\(`\$\{API_BASE\}\/api\/sessions\/\$\{session\.id\}\/turns`, \{ headers: authHeaders\(\), signal: controller\.signal \}\)/);
+  assert.match(pageSource, /requestAuthenticatedJson\(fetch, `\$\{API_BASE\}\/api\/sessions\/\$\{session\.id\}\/turns`, \{ headers: authHeaders\(\), signal: controller\.signal \}, sessionRejectedFor\(token\), 12_000\)/);
   assert.match(pageSource, /historyRequestGate\.current\.isCurrent\(request\)/);
   assert.match(pageSource, /historyRequestAbort\.current\?\.abort\(\)/);
   assert.match(pageSource, /Retry transcript/);
+});
+
+test("history filters loaded records by mode or role and status without mutating source", () => {
+  const sessions = [
+    { id: "a", mode: "Java interview", role: "Backend Engineer", status: "COMPLETED" },
+    { id: "b", mode: "Behavioral", role: "Product Manager", status: "ABANDONED" },
+    { id: "c", mode: "Java interview", role: "SRE", status: "IN_PROGRESS" },
+  ];
+  assert.deepEqual(filterHistorySessions(sessions, { query: " java ", status: "completed" }).map(({ id }) => id), ["a"]);
+  assert.deepEqual(filterHistorySessions(sessions, { query: "engineer" }).map(({ id }) => id), ["a"]);
+  assert.deepEqual(filterHistorySessions(sessions, { status: "in_progress" }).map(({ id }) => id), ["c"]);
+  assert.deepEqual(sessions.map(({ id }) => id), ["a", "b", "c"]);
+  assert.equal(filterHistorySessions(undefined).length, 0);
+});
+
+test("history pages validate a stable cursor and merge duplicate session IDs without gaps", () => {
+  const records = [
+    { id: "b", mode: "Java", role: "Engineer", status: "COMPLETED", created_at: "2026-12-20T10:00:00Z" },
+    { id: "a", mode: "Java", role: "Engineer", status: "COMPLETED", created_at: "2026-12-20T10:00:00Z" },
+  ];
+  const page = readHistoryPage({ items: records, hasMore: true, nextCursor: { id: "a", createdAt: records[1].created_at } });
+  assert.equal(page.nextCursor.id, "a");
+  assert.equal(HISTORY_PAGE_SIZE, 50);
+  assert.equal(mergeHistorySessions([records[0]], [records[1], { ...records[0], role: "Updated" }]).length, 2);
+  assert.equal(mergeHistorySessions([records[0]], [{ ...records[0], role: "Updated" }])[0].role, "Updated");
+  assert.match(historyPageUrl("https://api.test", page.nextCursor), /beforeId=a/);
+  assert.match(historyPageUrl("https://api.test", page.nextCursor), /beforeCreatedAt=/);
+  assert.throws(() => readHistoryPage({ items: records, hasMore: true, nextCursor: null }), /cursor is invalid/);
+});
+
+test("pagination gate prevents an earlier account response from appending sessions", () => {
+  const gate = createHistoryPaginationGate();
+  const accountA = gate.begin("token-a");
+  gate.invalidate();
+  const accountB = gate.begin("token-b");
+  assert.equal(gate.isCurrent(accountA, "token-a"), false);
+  assert.equal(gate.isCurrent(accountB, "token-b"), true);
+});
+
+test("History page requests cursor pages and exposes retryable load-more states", () => {
+  assert.match(pageSource, /historyPageUrl\(API_BASE, historyCursor/);
+  assert.match(pageSource, /Load more sessions/);
+  assert.match(pageSource, /historyPageError/);
+  assert.match(pageSource, /mergeHistorySessions/);
 });

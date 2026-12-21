@@ -2,9 +2,18 @@ export function isCompletedInsightSession(session) {
   return typeof session?.id === "string" && session.id.length > 0
     && String(session.status ?? "").trim().toUpperCase() === "COMPLETED";
 }
-
 export function hasNonEmptyTranscript(turns) {
   return Array.isArray(turns) && turns.some((turn) => typeof turn?.content === "string" && turn.content.trim().length > 0);
+}
+
+export function readInsightAnalysis(payload) {
+  if (!payload || typeof payload !== "object" || typeof payload.analysis !== "string") {
+    throw new Error("The insights service returned an invalid report. Retry the analysis.");
+  }
+  const analysis = payload.analysis.trim();
+  if (!analysis) throw new Error("The insights service returned an empty report. Retry the analysis.");
+  if (analysis.length > 40_000) throw new Error("The insights report was too large to display safely.");
+  return analysis;
 }
 
 /** Opaque, non-cryptographic UI request key; never used for authorization or persisted. */
@@ -56,3 +65,4 @@ export async function findEligibleInsightSessions({ sessions, apiBase, token, fe
   await Promise.all(Array.from({ length: workers }, () => checkNext()));
   return { eligibleIds: completed.map((session) => session.id).filter((id) => eligibleIds.has(id)), completedCount: completed.length, failedCount };
 }
+export const INSIGHT_ANALYSIS_TIMEOUT_MS = 75_000;

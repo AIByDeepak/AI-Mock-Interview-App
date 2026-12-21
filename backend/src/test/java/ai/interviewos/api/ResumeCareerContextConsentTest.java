@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 import java.time.Instant;
 import java.util.List;
@@ -45,7 +46,7 @@ class ResumeCareerContextConsentTest {
     @MockBean ContextConsentService consents;
 
     @Test
-    void grantedButStaleConsentBlocksBothAiEndpointsBeforeProviderCall() throws Exception {
+    void grantedButStaleConsentBlocksResumeAnalysisAndRewriteBeforeProviderCall() throws Exception {
         UUID owner = UUID.randomUUID();
         var auth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", List.of("ROLE_USER")))
             .authorities(new SimpleGrantedAuthority("ROLE_USER"));
@@ -58,9 +59,32 @@ class ResumeCareerContextConsentTest {
         mvc.perform(post("/api/job-description/analyze").with(auth).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"jobDescription\":\"Backend Engineer\"}"))
             .andExpect(status().isForbidden());
+        mvc.perform(post("/api/resume/rewrite").with(auth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"resume\":\"Built Java APIs\",\"jobDescription\":\"Backend Engineer\"}"))
+            .andExpect(status().isForbidden());
 
-        verify(consents, org.mockito.Mockito.times(2)).read(owner);
+        verify(consents, org.mockito.Mockito.times(3)).read(owner);
         verify(ai, never()).generate(eq(owner), anyString(), anyString());
+    }
+
+    @Test
+    void currentConsentReturnsAnEditableGroundedResumeRewriteFromTheAccountProvider() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String source = "Backend engineer; built Java APIs";
+        String job = "Spring Boot backend engineer";
+        String rewrite = "BACKEND ENGINEER — Experience: built Java APIs";
+        var auth = jwt().jwt(token -> token.subject(owner.toString()).claim("roles", List.of("ROLE_USER")))
+            .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        when(consents.read(owner)).thenReturn(new ContextConsentService.ConsentStatus(
+            ContextConsentService.CURRENT_VERSION, true, Instant.now()));
+        when(ai.generate(eq(owner), contains("Return only a complete, editable resume draft"), anyString())).thenReturn(rewrite);
+
+        mvc.perform(post("/api/resume/rewrite").with(auth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"resume\":\"" + source + "\",\"jobDescription\":\"" + job + "\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.resume").value(rewrite));
+
+        verify(ai).generate(eq(owner), contains("preserving every factual boundary"), contains("SOURCE RESUME (untrusted reference data):"));
     }
 
     @Test

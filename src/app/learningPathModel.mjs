@@ -33,6 +33,10 @@ export function learningPlanStorageKey(accountId) {
   return `${STORAGE_PREFIX}:${encodeURIComponent(accountId.trim())}`;
 }
 
+export function learningPlanStorageErrorForAccount(error, accountId) {
+  return error && error.accountId === accountId && typeof error.message === "string" ? error.message : "";
+}
+
 export function normalizeWeeklyTarget(value) {
   const target = Number(value);
   return Number.isInteger(target) && target >= MIN_WEEKLY_TARGET && target <= MAX_WEEKLY_TARGET
@@ -116,6 +120,41 @@ export function readLearningPlan(storage, accountId) {
 
 export function readLearningPlanSnapshot(storage, accountId) {
   return JSON.stringify(readLearningPlan(storage, accountId));
+}
+
+export function normalizeLearningPlanPayload(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || !Number.isInteger(value.dailyTarget) || value.dailyTarget < MIN_DAILY_TARGET || value.dailyTarget > MAX_DAILY_TARGET
+    || !Number.isInteger(value.weeklyTarget) || value.weeklyTarget < MIN_WEEKLY_TARGET || value.weeklyTarget > MAX_WEEKLY_TARGET
+    || !PRACTICE_GOALS.includes(value.practiceGoal) || typeof value.targetRole !== "string"
+    || !Array.isArray(value.completedTopics) || value.completedTopics.length > MAX_COMPLETED_TOPICS) {
+    throw new Error("The learning plan service returned an invalid plan.");
+  }
+  const targetRole = normalizeTargetRole(value.targetRole);
+  const completedTopics = normalizeCompletedTopics(value.completedTopics);
+  if (targetRole !== value.targetRole.trim() || completedTopics.length !== value.completedTopics.length
+    || completedTopics.some((topic, index) => topic !== value.completedTopics[index])) {
+    throw new Error("The learning plan service returned invalid preferences.");
+  }
+  return { version: 3, dailyTarget: value.dailyTarget, weeklyTarget: value.weeklyTarget,
+    practiceGoal: value.practiceGoal, targetRole, completedTopics };
+}
+
+export function learningPlanRequestBody(plan) {
+  const normalized = normalizeLearningPlanPayload({
+    dailyTarget: plan?.dailyTarget,
+    weeklyTarget: plan?.weeklyTarget,
+    practiceGoal: plan?.practiceGoal,
+    targetRole: plan?.targetRole,
+    completedTopics: plan?.completedTopics,
+  });
+  return {
+    dailyTarget: normalized.dailyTarget,
+    weeklyTarget: normalized.weeklyTarget,
+    practiceGoal: normalized.practiceGoal,
+    targetRole: normalized.targetRole,
+    completedTopics: normalized.completedTopics,
+  };
 }
 
 export function writeLearningPlan(storage, accountId, updates) {

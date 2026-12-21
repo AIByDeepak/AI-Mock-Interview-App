@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, HardDrive, RefreshCw, Server } from "lucide-react";
-import { createMonitoringRequestGate, formatMonitoringValue, MONITORING_REQUEST_TIMEOUT_MS, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus } from "./adminMonitoringModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
-type MetricValue = { name: string; value: number | null; unit: string };
+type MetricValue = { name: string; value: number | null; unit: string; unavailableReason?: string };
 type AdminSummary = { users: number; sessions: number; roles: Array<{ role: string; count: number }> };
 
 export default function AdminMonitoring({ token }: { token: string }) {
@@ -15,6 +15,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
   const [summaryError, setSummaryError] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [dataOwnerToken, setDataOwnerToken] = useState("");
   const requestGate = useRef(createMonitoringRequestGate());
   const activeController = useRef<AbortController | null>(null);
   const timeoutHandle = useRef<number | null>(null);
@@ -31,6 +32,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
       controller.abort("monitoring-timeout");
     }, MONITORING_REQUEST_TIMEOUT_MS);
     setLoading(true);
+    setHealth("Checking");
     setError("");
     setMetrics([]);
     setSummary(null);
@@ -55,6 +57,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
       if (!healthResponse.ok) throw new Error(monitoringError(healthResponse.status, "health"));
       const healthPayload = await healthResponse.json() as { status?: string };
       if (!requestGate.current.isCurrent(request)) return;
+      setDataOwnerToken(token);
       setHealth(readHealthStatus(healthPayload));
       if (summaryResponse.ok) {
         const summaryPayload = readAdminSummary(await summaryResponse.json());
@@ -69,13 +72,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
       if (!catalogResponse.ok) throw new Error(monitoringError(catalogResponse.status, "metrics"));
       const catalog = await catalogResponse.json() as { names?: string[] };
       if (!requestGate.current.isCurrent(request)) return;
-      const available = supportedMetricNames(catalog.names);
-      const resolved = await Promise.all(available.map(async (name) => {
-        const response = await fetch(`${API_BASE}/actuator/metrics/${encodeURIComponent(name)}`, { headers: auth, signal: controller.signal });
-        if (!response.ok) return { name, value: null, unit: "" };
-        const payload = await response.json() as { measurements?: { statistic: string; value: number }[]; baseUnit?: string };
-        return { name, ...readMetricValue(payload, name) };
-      }));
+      const resolved = await loadMonitoringMetrics(catalog.names, { apiBase: API_BASE, headers: auth, signal: controller.signal });
       if (requestGate.current.isCurrent(request)) setMetrics(resolved);
     } catch (cause) {
       if (requestGate.current.isCurrent(request)) setError(monitoringRequestFailure(cause, timedOut));
@@ -102,9 +99,12 @@ export default function AdminMonitoring({ token }: { token: string }) {
     };
   }, [refresh]);
 
-  const values = new Map(metrics.map((metric) => [metric.name, metric]));
+  const ownerMatches = monitoringDataBelongsTo(dataOwnerToken, token);
+  const visibleMetrics = ownerMatches ? metrics : [];
+  const visibleSummary = ownerMatches ? summary : null;
+  const values = new Map(visibleMetrics.map((metric) => [metric.name, metric]));
   const cards = [
-    { label: "Application health", value: health, icon: Server, tone: "green" },
+    { label: "Application health", value: ownerMatches ? health : "Checking", icon: Server, tone: "green" },
     { label: "Process uptime", value: formatMonitoringValue("process.uptime", values.get("process.uptime")?.value), icon: Activity, tone: "purple" },
     { label: "JVM memory in use", value: formatMonitoringValue("jvm.memory.used", values.get("jvm.memory.used")?.value), icon: HardDrive, tone: "blue" },
     { label: "System CPU load", value: formatMonitoringValue("system.cpu.usage", values.get("system.cpu.usage")?.value), icon: Cpu, tone: "orange" },
@@ -116,7 +116,7 @@ export default function AdminMonitoring({ token }: { token: string }) {
     {error && <p className="inline-notice" role="alert">{error}</p>}
     <div className="stats-grid">{cards.map(({ label, value, icon: Icon, tone }) => <article className="stat-card" key={label}><div className="stat-top"><span className={`stat-icon ${tone}`}><Icon size={16}/></span></div><div className="stat-value">{value}</div><div className="stat-label">{label}</div><div className="stat-foot">{label === "Application health" ? "Spring Actuator health check" : "Aggregated runtime metric"}</div></article>)}</div>
     {summaryError && <p className="inline-notice" role="alert">{summaryError}</p>}
-    {summary && <section aria-label="Aggregate account summary"><div className="section-head"><div><h2>Aggregate account summary</h2><p>Counts only; no account identifiers or user content are shown.</p></div></div><div className="stats-grid"><article className="stat-card"><div className="stat-value">{summary.users.toLocaleString()}</div><div className="stat-label">Registered accounts</div><div className="stat-foot">Aggregate count</div></article><article className="stat-card"><div className="stat-value">{summary.sessions.toLocaleString()}</div><div className="stat-label">Saved interview sessions</div><div className="stat-foot">Aggregate count</div></article><article className="stat-card"><div className="stat-value">{summary.roles.length}</div><div className="stat-label">Role groups</div><div className="stat-foot">{summary.roles.map(({ role, count }) => `${role}: ${count.toLocaleString()}`).join(" · ") || "No role counts returned"}</div></article></div></section>}
-    <section className="sessions-panel"><div className="section-head panel-head"><div><h2>Metric availability</h2><p>Only metrics exposed by the running backend are listed.</p></div></div><div className="sessions-list">{metrics.map((metric) => <div className="session-row" key={metric.name}><span className="session-avatar blue"><Activity size={15}/></span><span className="session-person"><b>{metric.name}</b><small>{metric.value == null ? "No measurement returned" : `${metric.value.toLocaleString()} ${metric.unit}`}</small></span><span className="session-mode">Spring Actuator</span></div>)}{!metrics.length&&!error&&<p className="empty-sessions">No supported runtime metrics were returned.</p>}</div></section>
+    {visibleSummary && <section aria-label="Aggregate account summary"><div className="section-head"><div><h2>Aggregate account summary</h2><p>Counts only; no account identifiers or user content are shown.</p></div></div><div className="stats-grid"><article className="stat-card"><div className="stat-value">{visibleSummary.users.toLocaleString()}</div><div className="stat-label">Registered accounts</div><div className="stat-foot">Aggregate count</div></article><article className="stat-card"><div className="stat-value">{visibleSummary.sessions.toLocaleString()}</div><div className="stat-label">Saved interview sessions</div><div className="stat-foot">Aggregate count</div></article><article className="stat-card"><div className="stat-value">{visibleSummary.roles.length}</div><div className="stat-label">Role groups</div><div className="stat-foot">{visibleSummary.roles.map(({ role, count }) => `${role}: ${count.toLocaleString()}`).join(" · ") || "No role counts returned"}</div></article></div></section>}
+    <section className="sessions-panel"><div className="section-head panel-head"><div><h2>Metric availability</h2><p>Only metrics exposed by the running backend are listed.</p></div></div><div className="sessions-list">{visibleMetrics.map((metric) => <div className="session-row" key={metric.name}><span className="session-avatar blue"><Activity size={15}/></span><span className="session-person"><b>{metric.name}</b><small>{metric.unavailableReason ?? (metric.value == null ? "No measurement returned" : `${metric.value.toLocaleString()} ${metric.unit}`)}</small></span><span className="session-mode">Spring Actuator</span></div>)}{!visibleMetrics.length&&!error&&<p className="empty-sessions">{loading ? "Loading supported runtime metrics…" : "No supported runtime metrics were returned."}</p>}</div></section>
   </div>;
 }

@@ -36,7 +36,8 @@ final class AiProviderErrors {
             || body.contains("insufficient credits")
             || body.contains("credit balance")
             || body.contains("insufficient_quota")
-            || (body.contains("billing") && body.contains("credit"));
+            || (body.contains("billing") && containsAny(body,
+                "credit", "limit", "payment", "disabled", "blocked", "past due", "quota"));
         boolean modelOrAuthFailure = upstreamStatus == 401 || upstreamStatus == 403 || upstreamStatus == 404
             || body.contains("authentication") || body.contains("unauthorized") || body.contains("api key")
             || body.contains("model not found") || body.contains("unknown model") || body.contains("invalid model");
@@ -44,7 +45,7 @@ final class AiProviderErrors {
             && ((billingFailure && (upstreamStatus == 400 || upstreamStatus == 402))
                 || (!billingFailure && (upstreamStatus == 429 || upstreamStatus >= 500)));
         if (billingFailure) {
-            reason = "Anthropic API billing is unavailable or has insufficient credits. Check the account's billing and credits, then retry.";
+            reason = "Anthropic API billing is unavailable or an account usage limit was reached. Check the account's billing and limits, then retry.";
         } else if (upstreamStatus == 401) {
             reason = "Anthropic rejected this API key. Replace it with a valid key for an account with API access.";
         } else if (upstreamStatus == 403) {
@@ -61,6 +62,11 @@ final class AiProviderErrors {
         LOGGER.log(System.Logger.Level.WARNING, "Anthropic request rejected: status={0}, type={1}", upstreamStatus, errorType);
         return new SanitizedProviderException(upstreamStatus == 429 ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.BAD_GATEWAY,
             reason, fallbackAllowed);
+    }
+
+    private static boolean containsAny(String value, String... markers) {
+        for (String marker : markers) if (value.contains(marker)) return true;
+        return false;
     }
 
     static boolean isSanitized(RuntimeException failure) {

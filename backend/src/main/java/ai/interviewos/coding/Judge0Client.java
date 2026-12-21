@@ -1,12 +1,23 @@
 package ai.interviewos.coding;
 
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Flow;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.Base64;
+import java.util.Locale;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -19,6 +30,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class Judge0Client {
     private static final int MAX_RESPONSE_BYTES = 256 * 1024;
+    private static final ScheduledExecutorService BODY_DEADLINES = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "judge0-response-deadline");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final HttpClient http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(2))
         .followRedirects(HttpClient.Redirect.NEVER)
@@ -46,41 +62,137 @@ public class Judge0Client {
             .POST(HttpRequest.BodyPublishers.ofString(body));
         if (apiKey != null && !apiKey.isBlank()) request.header("X-Auth-Token", apiKey);
 
-        HttpResponse<InputStream> response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream stream = response.body()) {
-            byte[] bytes = stream.readNBytes(MAX_RESPONSE_BYTES + 1);
-            if (bytes.length > MAX_RESPONSE_BYTES) {
+        HttpResponse<byte[]> response;
+        try {
+            response = http.send(request.build(), responseInfo ->
+                new BoundedBodySubscriber(MAX_RESPONSE_BYTES, Duration.ofSeconds(wallSeconds + 3L)));
+        } catch (IOException failure) {
+            if (containsMessage(failure, "Remote code runner response exceeded its size limit")) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner response exceeded its size limit");
             }
-            if (response.statusCode() == 429) {
-                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Remote code runner is rate limited");
+            if (containsMessage(failure, "Remote code runner response timed out")
+                || containsTimeout(failure)) {
+                throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "Remote code runner response timed out");
             }
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner rejected the execution request");
-            }
-            JsonNode payload;
-            try {
-                payload = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(bytes);
-            } catch (Exception ignored) {
-                throw invalidResponse();
-            }
-            if (payload == null || !payload.isObject() || !payload.path("status").isObject()) {
-                throw invalidResponse();
-            }
-            JsonNode status = payload.path("status");
-            return new RunResult(
-                decode(payload.path("stdout").asText(null)),
-                decode(payload.path("stderr").asText(null)),
-                decode(payload.path("compile_output").asText(null)),
-                status.path("description").asText("Unknown"),
-                payload.path("message").asText(""),
-                payload.path("exit_code").isInt() ? payload.path("exit_code").intValue() : null
-            );
+            throw failure;
         }
+        byte[] bytes = response.body();
+        if (response.statusCode() == 429) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Remote code runner is rate limited");
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner rejected the execution request");
+        }
+        JsonNode payload;
+        try {
+            payload = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(bytes);
+        } catch (Exception ignored) {
+            throw invalidResponse();
+        }
+        if (payload == null || !payload.isObject() || !payload.path("status").isObject()) {
+            throw invalidResponse();
+        }
+        JsonNode status = payload.path("status");
+        String description = status.path("description").asText("Unknown");
+        boolean completed = status.has("id") && status.path("id").canConvertToInt()
+            ? status.path("id").intValue() >= 3
+            : isFinalStatusDescription(description);
+        return new RunResult(
+            decode(payload.path("stdout").asText(null)),
+            decode(payload.path("stderr").asText(null)),
+            decode(payload.path("compile_output").asText(null)),
+            description,
+            payload.path("message").asText(""),
+            payload.path("exit_code").isInt() ? payload.path("exit_code").intValue() : null,
+            completed
+        );
+    }
+
+    private static boolean isFinalStatusDescription(String value) {
+        if (value == null || value.isBlank()) return false;
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        return !normalized.equals("unknown") && !normalized.equals("in queue") && !normalized.equals("processing");
     }
 
     private static ResponseStatusException invalidResponse() {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Remote code runner returned an invalid response");
+    }
+
+    private static boolean containsMessage(Throwable failure, String expected) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current.getMessage() != null && current.getMessage().contains(expected)) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsTimeout(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current instanceof java.net.http.HttpTimeoutException) return true;
+        }
+        return false;
+    }
+
+    /** Bounded subscriber keeps the response body deadline in HttpClient.send and caps retained bytes. */
+    private static final class BoundedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
+        private final int maximumBytes;
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final CompletableFuture<byte[]> body = new CompletableFuture<>();
+        private Flow.Subscription subscription;
+        private final Duration timeout;
+        private ScheduledFuture<?> deadline;
+
+        private BoundedBodySubscriber(int maximumBytes, Duration timeout) {
+            this.maximumBytes = maximumBytes;
+            this.timeout = timeout;
+        }
+
+        @Override public CompletionStage<byte[]> getBody() { return body; }
+
+        @Override public void onSubscribe(Flow.Subscription value) {
+            if (subscription != null) {
+                value.cancel();
+                return;
+            }
+            subscription = value;
+            deadline = BODY_DEADLINES.schedule(() -> {
+                Flow.Subscription current = subscription;
+                if (current != null) current.cancel();
+                body.completeExceptionally(new IOException("Remote code runner response timed out"));
+            }, timeout.toMillis(), TimeUnit.MILLISECONDS);
+            value.request(1);
+        }
+
+        @Override public void onNext(List<ByteBuffer> buffers) {
+            if (body.isDone()) return;
+            for (ByteBuffer buffer : buffers) {
+                int count = buffer.remaining();
+                if (count > maximumBytes - bytes.size()) {
+                    subscription.cancel();
+                    body.completeExceptionally(new IOException("Remote code runner response exceeded its size limit"));
+                    cancelDeadline();
+                    return;
+                }
+                byte[] chunk = new byte[count];
+                buffer.get(chunk);
+                bytes.writeBytes(chunk);
+            }
+            subscription.request(1);
+        }
+
+        @Override public void onError(Throwable failure) {
+            body.completeExceptionally(failure);
+            cancelDeadline();
+        }
+
+        @Override public void onComplete() {
+            body.complete(bytes.toByteArray());
+            cancelDeadline();
+        }
+
+        private void cancelDeadline() {
+            ScheduledFuture<?> task = deadline;
+            if (task != null) task.cancel(false);
+        }
     }
 
     private static String decode(String value) {
@@ -98,5 +210,10 @@ public class Judge0Client {
                               String compiler_options) {}
 
     public record RunResult(String stdout, String stderr, String compileOutput, String status,
-                            String message, Integer exitCode) {}
+                            String message, Integer exitCode, boolean completed) {
+        public RunResult(String stdout, String stderr, String compileOutput, String status,
+                         String message, Integer exitCode) {
+            this(stdout, stderr, compileOutput, status, message, exitCode, isFinalStatusDescription(status));
+        }
+    }
 }

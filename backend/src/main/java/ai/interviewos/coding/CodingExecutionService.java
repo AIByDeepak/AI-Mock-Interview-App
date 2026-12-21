@@ -31,7 +31,7 @@ public class CodingExecutionService {
         "java", new Language(62, ""),       // Java
         "python", new Language(71, ""),     // Python 3
         "go", new Language(60, ""),         // Go
-        "sql", new Language(43, ""),        // SQL (SQLite 3) in the standard Judge0 CE catalog
+        "sql", new Language(82, ""),        // SQL (SQLite 3.27.2) in the current Judge0 CE catalog
         "cpp17", new Language(54, "-std=c++17"),
         "cpp20", new Language(105, "-std=c++20")
     );
@@ -111,8 +111,8 @@ public class CodingExecutionService {
             response.put("compileOutput", safeOutput(result.compileOutput()));
             response.put("message", safeOutput(result.message()));
             response.put("exitCode", result.exitCode());
-            response.put("completed", result.exitCode() != null);
-            response.put("successful", result.exitCode() != null && result.exitCode() == 0
+            response.put("completed", result.completed());
+            response.put("successful", result.completed() && result.exitCode() != null && result.exitCode() == 0
                 && "Accepted".equalsIgnoreCase(result.status()));
             response.put("executedRemotely", true);
             return response;

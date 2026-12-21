@@ -1,12 +1,54 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, layoutSequenceDiagram, moveDiagramNode, panDiagramTransform, parseDiagram, parseDiagramImport, removeDiagramNode, zoomDiagramTransformAt, NODE_KINDS } from "./designDiagram.mjs";
+import { readFileSync } from "node:fs";
+import { autoLayoutDiagram, clampDiagramTransform, connectDiagram, createDebouncedDiagramWriter, createDiagramHistory, isDiagramImportFileWithinLimit, layoutSequenceDiagram, moveDiagramNode, normalizeUmlMembers, panDiagramTransform, parseDiagram, parseDiagramImport, releaseDiagramExportUrlAfterDownload, removeDiagramNode, zoomDiagramTransformAt, MAX_DIAGRAM_IMPORT_BYTES, MAX_UML_MEMBERS_PER_KIND, NODE_KINDS } from "./designDiagram.mjs";
 
 const nodes = [
   { id: "a", kind: "service", title: "API", detail: "Handles requests", x: 20, y: 30 },
   { id: "b", kind: "database", title: "DB", detail: "Stores records", x: 280, y: 30 },
 ];
 const emptyEdges = { nodes, edges: [] };
+
+test("export blob URLs are revoked on a later task after the download click", () => {
+  let scheduled;
+  const released = [];
+  const accepted = releaseDiagramExportUrlAfterDownload("blob:diagram", (url) => released.push(url), (callback, delay) => {
+    assert.equal(delay, 0);
+    scheduled = callback;
+    return 1;
+  });
+  assert.equal(accepted, true);
+  assert.deepEqual(released, [], "the browser gets the current task to start its download");
+  scheduled();
+  assert.deepEqual(released, ["blob:diagram"]);
+});
+
+test("UML class attributes and operations are normalized and survive safe JSON import/export", () => {
+  const umlNode = { id: "class-1", kind: "class", title: "Order", detail: "Order aggregate", x: 10, y: 20,
+    attributes: [" id: UUID ", "status: string", ...Array(20).fill("overflow"), 7],
+    methods: ["+ cancel(): void"] };
+  const parsed = parseDiagram({ nodes: [umlNode], edges: [] });
+  assert.deepEqual(parsed.nodes[0].attributes.slice(0, 2), ["id: UUID", "status: string"]);
+  assert.equal(parsed.nodes[0].attributes.length, MAX_UML_MEMBERS_PER_KIND);
+  assert.deepEqual(parsed.nodes[0].methods, ["+ cancel(): void"]);
+  const exported = JSON.stringify({ version: 1, mode: "LLD", ...parsed });
+  assert.deepEqual(parseDiagramImport(exported, "LLD"), parsed);
+});
+
+test("UML member editor bounds text and component exposes structured editing", () => {
+  assert.deepEqual(normalizeUmlMembers([" a ", "", "b".repeat(101)]), ["a", "b".repeat(100)]);
+  const component = readFileSync(new URL("./DesignWorkshop.tsx", import.meta.url), "utf8");
+  assert.match(component, /UML class attributes/);
+  assert.match(component, /UML class operations/);
+  assert.match(component, /updateClassMembers\("attributes"/);
+  assert.match(component, /updateClassMembers\("methods"/);
+});
+
+test("invalid export object URLs do not schedule revocation", () => {
+  let scheduled = false;
+  assert.equal(releaseDiagramExportUrlAfterDownload("", () => {}, () => { scheduled = true; }), false);
+  assert.equal(scheduled, false);
+});
 
 test("diagram restore accepts valid data and drops oversized text", () => {
   const parsed = parseDiagram({ nodes: [{ ...nodes[0], title: "x".repeat(90) }], edges: [] });
@@ -43,6 +85,14 @@ test("diagram import accepts only bounded, valid JSON exports for the active boa
   assert.throws(() => parseDiagramImport(encoded, "LLD"), /LLD diagram export/);
   assert.throws(() => parseDiagramImport(JSON.stringify({ version: 1, mode: "HLD", nodes: Array(101).fill(nodes[0]), edges: [] }), "HLD"), /invalid or oversized/);
   assert.throws(() => parseDiagramImport(" ".repeat(1_000_001), "HLD"), /smaller than 1 MB/);
+});
+
+test("diagram file size can be rejected before reading its contents", () => {
+  assert.equal(isDiagramImportFileWithinLimit(0), true);
+  assert.equal(isDiagramImportFileWithinLimit(MAX_DIAGRAM_IMPORT_BYTES), true);
+  assert.equal(isDiagramImportFileWithinLimit(MAX_DIAGRAM_IMPORT_BYTES + 1), false);
+  assert.equal(isDiagramImportFileWithinLimit(-1), false);
+  assert.equal(isDiagramImportFileWithinLimit(Number.POSITIVE_INFINITY), false);
 });
 
 test("connections are labeled, bounded, and reject duplicate or invalid endpoints", () => {

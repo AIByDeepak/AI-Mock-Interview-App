@@ -85,7 +85,39 @@ test("failed AI opening questions can be retried on the saved session", () => {
   assert.match(compact, /asyncfunctionretryOpeningQuestion\(\).*requestOpeningQuestion\(sessionId\)/);
   assert.ok(compact.includes('sessionId&&aiConfigured&&!aiReply&&notice'), "retry should appear only when a session has no opening reply");
   assert.ok(compact.includes('Retryopeningquestion'), "the interview room should expose a retry control");
-  assert.ok(compact.includes('fetch(`${API_BASE}/api/interview/start`'), "retry should use the idempotent opening endpoint");
+  assert.ok(compact.includes('requestAuthenticatedJson(fetch,`${API_BASE}/api/interview/start`'), "retry should use the bounded idempotent opening endpoint");
+});
+
+test("the interview room opens only after session creation and retains setup on create failure", () => {
+  const compact = sourceText.replaceAll(/\s+/g, "");
+  const start = compact.slice(compact.indexOf("asyncfunctionbegin("), compact.indexOf("asyncfunctionchangeInterviewLanguage("));
+  assert.ok(start.indexOf('requestAuthenticatedJson(fetch,`${API_BASE}/api/sessions`') < start.indexOf("requireCreatedInterviewSessionId(payload)"));
+  assert.ok(start.indexOf("requireCreatedInterviewSessionId(payload)") < start.indexOf("setStarted(true)"), "a validated server id must precede room entry");
+  assert.ok(start.indexOf("setSessionId(createdSessionId)") < start.indexOf("requestOpeningQuestion(createdSessionId"), "the saved session id is retained before requesting AI inference");
+  assert.ok(start.includes("setStarted(false);setDialog(true)"), "session creation failure returns the user to configured setup");
+  assert.ok(start.includes("signal:request.signal"), "the create request is canceled on navigation or account change");
+  assert.ok(compact.includes("asyncfunctionretryOpeningQuestion(){") && compact.includes("requestOpeningQuestion(sessionId)"), "opening retry reuses the saved session instead of creating another one");
+  assert.ok(compact.includes("onSessionRejected={handleSessionRejected}"), "Resume Studio handles rejected sessions consistently");
+});
+
+test("interview and history requests use explicit deadlines and auth rejection handling", () => {
+  const compact = sourceText.replaceAll(/\s+/g, "");
+  assert.ok(compact.includes("sessionRejectedFor(requestToken),75_000"), "opening question inference has a 75-second deadline");
+  assert.ok(compact.includes("sessionRejectedFor(requestToken),30_000"), "session creation has a 30-second deadline");
+  assert.ok(compact.includes("},onRejected,12_000)"), "candidate/interviewer saves and interview finish have 12-second deadlines");
+  assert.ok(compact.includes("},onRejected,75_000)"), "AI follow-up has a 75-second deadline");
+  assert.ok(compact.includes("sessionRejectedFor(accessToken),12_000"), "history pages have 12-second deadlines and expire rejected sessions");
+  assert.ok(compact.includes("sessionRejectedFor(token),12_000"), "transcript loading has a 12-second deadline and expires rejected sessions");
+  assert.ok(compact.includes("signal:request.signal"), "session creation keeps its navigation/account cancellation signal");
+  assert.ok(compact.includes("signal:controller.signal"), "history requests keep their external cancellation signals");
+});
+
+test("one-time bootstrap uses a latest callback ref for history loading without unstable effect dependencies", () => {
+  assert.match(sourceText, /loadInitialHistoryRef\.current = loadInitialHistory/);
+  assert.match(sourceText, /await loadInitialHistoryRef\.current\(savedToken\)/);
+  const bootstrap = sourceText.match(/useEffect\(\(\) => \{\s*let cancelled = false;\s*const preferenceController = new AbortController\(\);[\s\S]*?\n  \}, \[\]\);/);
+  assert.ok(bootstrap, "bootstrap should retain its one-time empty dependency list");
+  assert.doesNotMatch(bootstrap[0], /loadInitialHistory\(savedToken\)/);
 });
 
 test("AI Insights checks a selected transcript before analyzing it", () => {
@@ -103,7 +135,7 @@ test("provider credential and model access are not described as successful AI in
   assert.match(sourceText, /provider active · inference unverified/i);
   assert.match(providerSettingsText, /Credential · \{providerCredentialLabel\(current\)\}/);
   assert.match(providerSettingsText, /Inference · \{providerInferenceLabel\(current\)\}/);
-  assert.match(providerStatusModelText, /"Connected"/);
+  assert.match(providerStatusModelText, /"Credential saved"/);
   assert.match(providerStatusModelText, /"Untested"/);
   assert.match(providerStatusModelText, /"Verified for selected model"/);
   assert.match(providerSettingsText, /Credential storage, model discovery, and inference are separate checks/);

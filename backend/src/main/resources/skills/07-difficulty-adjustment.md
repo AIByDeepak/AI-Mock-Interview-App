@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"current_level":{"type":"string","enum":["introductory","intermediate","advanced"]},"recent_evidence":{"type":"string","maxLength":10000},"target_level":{"type":"string","maxLength":100}},"required":["current_level","recent_evidence"]}
+outputSchema: current_level, recommended_level, rationale
+outputJsonSchema: {"type":"object","properties":{"current_level":{"type":"string","maxLength":4000},"recommended_level":{"type":"string","maxLength":4000},"rationale":{"type":"string","maxLength":4000}},"required":["current_level","recommended_level","rationale"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

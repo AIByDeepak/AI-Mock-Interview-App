@@ -177,6 +177,33 @@ test("a camera play rejection remains visible while the owned stream is still at
   assert.equal(video.srcObject, null);
 });
 
+test("a failed preview can be retried and becomes ready only after a frame arrives", async () => {
+  const { video, stream } = fixture({ frameApi: true, readyState: 2 });
+  const messages = [];
+  const readiness = [];
+  video.play = () => Promise.reject(new DOMException("playback blocked", "NotAllowedError"));
+  const failedCleanup = attachCameraPreview(video, stream, (message) => messages.push(message), {
+    onReady: (ready) => readiness.push(ready),
+  });
+  await Promise.resolve();
+  assert.match(messages.at(-1), /preview could not start/i);
+  assert.deepEqual(readiness, [false]);
+  failedCleanup();
+  assert.equal(video.srcObject, null);
+
+  video.play = () => Promise.resolve();
+  const retryCleanup = attachCameraPreview(video, stream, (message) => messages.push(message), {
+    onReady: (ready) => readiness.push(ready),
+  });
+  assert.equal(video.srcObject, stream);
+  assert.deepEqual(readiness, [false], "dimensions alone do not mark a frame-callback preview ready");
+  video.produceFrame();
+  assert.deepEqual(readiness, [false, true]);
+  assert.equal(messages.at(-1), "");
+  retryCleanup();
+  assert.equal(video.srcObject, null);
+});
+
 test("does not clear a video stream replaced by a later owner", () => {
   const { video, stream } = fixture();
   const replacement = { marker: "replacement" };

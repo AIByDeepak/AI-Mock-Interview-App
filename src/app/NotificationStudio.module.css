@@ -1,0 +1,21 @@
+.root{max-width:960px;margin:0 auto;padding:20px 0 44px}
+.heading{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:18px}
+.heading h1{margin:7px 0 5px;font:800 28px Manrope,sans-serif;letter-spacing:-.8px}
+.heading p{margin:0;color:#85869b;font-size:12px}
+.eyebrow{color:#7967ec;font-size:9px;font-weight:800;letter-spacing:1.1px}
+.actions{display:flex;gap:8px;align-items:center}
+.actions button,.readButton{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 11px;border:1px solid #e9e7f1;border-radius:8px;background:#fff;color:#6355c6;font-size:10px;font-weight:700}
+.actions button:disabled,.readButton:disabled{opacity:.55;cursor:not-allowed}
+.count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 7px;border-radius:999px;background:#f0edff;color:#6754dc;font-size:10px;font-weight:800}
+.list{display:grid;gap:9px}
+.item{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:start;gap:12px;padding:15px;border:1px solid #ecebf2;border-radius:11px;background:#fff}
+.itemUnread{border-color:#dcd7fb;background:#fdfcff}
+.icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:#f0edff;color:#6958dd}
+.content h2{margin:1px 0 4px;font:700 13px Manrope,sans-serif;color:#282840}
+.content p{margin:0;color:#74758d;font-size:11px;line-height:1.5}
+.meta{display:flex;align-items:center;gap:8px;margin-top:7px;color:#9a9bad;font-size:9px}
+.unread{width:6px;height:6px;border-radius:50%;background:#7967ec}
+.readButton{min-height:30px;font-size:9px}
+.empty,.error{padding:22px;border:1px solid #ecebf2;border-radius:11px;background:#fff;color:#85869b;font-size:11px;line-height:1.5}
+.error{border-color:#f0d5da;background:#fff8f9;color:#ac5060}
+@media(max-width:600px){.root{padding-top:8px}.heading{align-items:start;flex-direction:column}.actions{width:100%;justify-content:space-between}.item{grid-template-columns:30px minmax(0,1fr)}.readButton{grid-column:2;justify-self:start}}

@@ -1,5 +1,5 @@
 export function providerCredentialLabel(provider) {
-  return provider?.configured || provider?.credentialState === "saved" ? "Connected" : "Not connected";
+  return provider?.configured || provider?.credentialState === "saved" ? "Credential saved" : "No saved credential";
 }
 
 export function providerInferenceLabel(provider) {

@@ -44,17 +44,21 @@ class AiProviderErrorsTest {
             "{\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"credit balance too low: private detail\"}}");
         var credit400 = AiProviderErrors.anthropic(400,
             "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Billing error: account has insufficient credits; private detail\"}}");
+        var hardLimit400 = AiProviderErrors.anthropic(400,
+            "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The billing hard limit has been reached; private detail\"}}");
         var modelError = AiProviderErrors.anthropic(404, "model not found");
         var credentialError = AiProviderErrors.anthropic(401, "invalid api key and billing credits");
         var permissionsError = AiProviderErrors.anthropic(403, "permission denied; billing credits unavailable");
 
         assertTrue(AiProviderErrors.allowsFallback((RuntimeException) credit402));
         assertTrue(AiProviderErrors.allowsFallback((RuntimeException) credit400));
+        assertTrue(AiProviderErrors.allowsFallback((RuntimeException) hardLimit400));
         assertFalse(AiProviderErrors.allowsFallback((RuntimeException) modelError));
         assertFalse(AiProviderErrors.allowsFallback((RuntimeException) credentialError));
         assertFalse(AiProviderErrors.allowsFallback((RuntimeException) permissionsError));
         assertTrue(credit400.getReason().contains("billing"));
         assertFalse(credit400.getReason().contains("private detail"));
+        assertFalse(hardLimit400.getReason().contains("private detail"));
     }
 
     private static JdbcTemplate mockJdbc() { return org.mockito.Mockito.mock(JdbcTemplate.class); }

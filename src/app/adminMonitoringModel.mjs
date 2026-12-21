@@ -9,6 +9,10 @@ export const MONITORED_METRICS = Object.freeze([
 ]);
 export const MONITORING_REQUEST_TIMEOUT_MS = 12_000;
 
+export function monitoringDataBelongsTo(ownerToken, currentToken) {
+  return Boolean(ownerToken && currentToken && ownerToken === currentToken);
+}
+
 export function createMonitoringRequestGate() {
   let generation = 0;
   return {
@@ -39,6 +43,22 @@ export function readMetricValue(payload, name = "") {
         : name === "http.server.requests" ? "requests"
           : "";
   return { value: measurement?.value ?? null, unit: typeof payload?.baseUnit === "string" ? payload.baseUnit : defaultUnit };
+}
+
+/** Loads the small approved metric set independently so one broken metric cannot hide the others. */
+export async function loadMonitoringMetrics(names, { apiBase, headers, signal, fetchImpl = fetch }) {
+  const supported = supportedMetricNames(names);
+  return Promise.all(supported.map(async (name) => {
+    try {
+      const response = await fetchImpl(`${apiBase}/actuator/metrics/${encodeURIComponent(name)}`, { headers, signal });
+      if (!response.ok) return { name, value: null, unit: "", unavailableReason: monitoringError(response.status, "metric") };
+      const payload = await response.json();
+      return { name, ...readMetricValue(payload, name) };
+    } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+      return { name, value: null, unit: "", unavailableReason: "Could not read this metric." };
+    }
+  }));
 }
 
 export function monitoringError(status, resource) {

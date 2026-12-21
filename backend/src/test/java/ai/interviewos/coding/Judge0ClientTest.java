@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,6 +64,55 @@ class Judge0ClientTest {
             assertEquals(false, request.path("enable_network").asBoolean());
             assertEquals("", request.path("compiler_options").asText());
             assertTrue(request.path("stdin").isTextual());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void marksTerminalCompilerFailuresCompleteWithoutInventingAnExitCode() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/submissions", exchange -> {
+            byte[] bytes = "{\"status\":{\"id\":6,\"description\":\"Compilation Error\"},\"compile_output\":\"YmFkIGNvZGU=\"}"
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(201, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            Judge0Client.RunResult result = new Judge0Client(new ObjectMapper()).execute(
+                "http://127.0.0.1:" + server.getAddress().getPort(), "", 54, "-std=c++17", "", "", 2, 5);
+
+            assertEquals("Compilation Error", result.status());
+            assertEquals("bad code", result.compileOutput());
+            assertEquals(null, result.exitCode());
+            assertTrue(result.completed());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void keepsQueuedRunnerStatusIncompleteEvenWhenAnExitCodeIsPresent() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/submissions", exchange -> {
+            byte[] bytes = "{\"status\":{\"id\":2,\"description\":\"Processing\"},\"exit_code\":0}"
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(201, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            Judge0Client.RunResult result = new Judge0Client(new ObjectMapper()).execute(
+                "http://127.0.0.1:" + server.getAddress().getPort(), "", 71, "", "", "", 2, 5);
+
+            assertEquals("Processing", result.status());
+            assertEquals(0, result.exitCode());
+            assertEquals(false, result.completed());
         } finally {
             server.stop(0);
         }
@@ -145,6 +195,60 @@ class Judge0ClientTest {
         } finally {
             configuredRunner.stop(0);
             redirectedTarget.stop(0);
+        }
+    }
+
+    @Test
+    void boundsRunnerResponseBodySizeBeforeParsing() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String oversized = "x".repeat(300 * 1024);
+        server.createContext("/submissions", exchange -> {
+            byte[] bytes = oversized.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            assertThrows(Exception.class, () -> new Judge0Client(new ObjectMapper()).execute(
+                "http://127.0.0.1:" + server.getAddress().getPort(), "", 71, "", "", "", 2, 5));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void requestDeadlineStillAppliesAfterResponseHeadersArrive() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "judge0-slow-test");
+            thread.setDaemon(true);
+            return thread;
+        }));
+        server.createContext("/submissions", exchange -> {
+            try {
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write("{".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                Thread.sleep(6_000);
+                exchange.getResponseBody().write("}".getBytes(StandardCharsets.UTF_8));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (java.io.IOException closedByClient) {
+                // Expected after the bounded request deadline expires.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        long started = System.nanoTime();
+        try {
+            assertThrows(Exception.class, () -> new Judge0Client(new ObjectMapper()).execute(
+                "http://127.0.0.1:" + server.getAddress().getPort(), "", 71, "", "", "", 1, 1));
+            assertTrue(Duration.ofNanos(System.nanoTime() - started).toMillis() < 5_500,
+                "response body reading must remain under the request timeout rather than waiting for the runner's delayed body");
+        } finally {
+            server.stop(0);
         }
     }
 }

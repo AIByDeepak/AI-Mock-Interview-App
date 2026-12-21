@@ -4,7 +4,7 @@ export const MAX_INTERVIEW_ROLE_LENGTH = 120;
 
 export function normalizeInterviewConfiguration(configuration) {
   const role = typeof configuration?.role === "string"
-    ? configuration.role.normalize("NFKC").trim().replace(/\s+/g, " ")
+    ? configuration.role.normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().replace(/\s+/gu, " ")
     : "";
   const experience = configuration?.experience;
   const difficulty = configuration?.difficulty;

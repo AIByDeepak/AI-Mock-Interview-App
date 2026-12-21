@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"interviewer_question":{"type":"string","maxLength":3000},"candidate_answer":{"type":"string","maxLength":8000}},"required":["interviewer_question","candidate_answer"]}
+outputSchema: follow_up_question, evidence_gap, rationale
+outputJsonSchema: {"type":"object","properties":{"follow_up_question":{"type":"string","maxLength":2000},"evidence_gap":{"type":"string","maxLength":4000},"rationale":{"type":"string","maxLength":4000}},"required":["follow_up_question","evidence_gap","rationale"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

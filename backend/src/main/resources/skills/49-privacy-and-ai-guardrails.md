@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"planned_data_use":{"type":"string","maxLength":4000},"data_categories":{"type":"string","maxLength":3000},"consent_state":{"type":"string","enum":["granted","not-granted","unknown"]}},"required":["planned_data_use","data_categories"]}
+outputSchema: sensitive_data_risks, safeguards, consent_requirements
+outputJsonSchema: {"type":"object","properties":{"sensitive_data_risks":{"type":"string","maxLength":4000},"safeguards":{"type":"string","maxLength":4000},"consent_requirements":{"type":"string","maxLength":4000}},"required":["sensitive_data_risks","safeguards","consent_requirements"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

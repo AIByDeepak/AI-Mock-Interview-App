@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPrivacyExportRequestGate, MAX_PRIVACY_EXPORT_BYTES, readPrivacyExport } from "./privacyExportModel.mjs";
+import { createPrivacyExportRequestGate, fetchPrivacyExport, MAX_PRIVACY_EXPORT_BYTES, PRIVACY_EXPORT_TIMEOUT_MS, readPrivacyExport } from "./privacyExportModel.mjs";
 
 test("account or component changes invalidate an in-flight export before it can be delivered", () => {
   const gate = createPrivacyExportRequestGate();
-  const previousAccountRequest = gate.begin();
+  const previousAccountRequest = gate.begin("account-a");
   assert.equal(gate.isCurrent(previousAccountRequest), true);
+  assert.equal(gate.isCurrent(previousAccountRequest, "account-b"), false);
 
   gate.invalidate(); // token changed or the privacy page unmounted
-  const nextAccountRequest = gate.begin();
-  assert.equal(gate.isCurrent(previousAccountRequest), false);
-  assert.equal(gate.isCurrent(nextAccountRequest), true);
+  const nextAccountRequest = gate.begin("account-b");
+  assert.equal(gate.isCurrent(previousAccountRequest, "account-a"), false);
+  assert.equal(gate.isCurrent(nextAccountRequest, "account-b"), true);
 });
 
 test("reads a valid account JSON export from a bounded stream", async () => {
@@ -49,4 +50,29 @@ test("returns generic authorization and service errors without reading response 
 test("rejects malformed JSON even when the response uses the expected MIME type", async () => {
   const response = new Response("<html>error</html>", { headers: { "content-type": "application/json" } });
   await assert.rejects(readPrivacyExport(response), /not valid JSON/);
+});
+
+test("authenticated export uses no-store, omits cookies, and invokes session rejection on 401", async () => {
+  let request;
+  const bytes = await fetchPrivacyExport({ url: "/api/privacy/export", token: "owner-token", fetchImpl: async (_url, init) => {
+    request = init;
+    return new Response("{}", { headers: { "content-type": "application/json" } });
+  } });
+  assert.equal(new TextDecoder().decode(bytes), "{}");
+  assert.equal(request.headers.Authorization, "Bearer owner-token");
+  assert.equal(request.credentials, "omit");
+  assert.equal(request.cache, "no-store");
+
+  let rejected = 0;
+  await assert.rejects(fetchPrivacyExport({ url: "/api/privacy/export", token: "expired", fetchImpl: async () => new Response("private detail", { status: 401 }), onSessionRejected: () => rejected++ }), /Sign in again/);
+  assert.equal(rejected, 1);
+  assert.equal(PRIVACY_EXPORT_TIMEOUT_MS, 30_000);
+});
+
+test("export timeout covers response body streaming and external cancellation", async () => {
+  await assert.rejects(fetchPrivacyExport({ url: "/api/privacy/export", token: "jwt", timeoutMs: 8, fetchImpl: async (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })) }), /timed out/);
+  const cancellation = new AbortController();
+  const pending = fetchPrivacyExport({ url: "/api/privacy/export", token: "jwt", signal: cancellation.signal, fetchImpl: async (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })) });
+  cancellation.abort();
+  await assert.rejects(pending, /cancelled/);
 });

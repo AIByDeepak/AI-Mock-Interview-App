@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+import { readFileSync } from "node:fs";
+import { beginVoiceTurn, browserSpeechInputFallback, canApplyVoiceResult, cancelSpeechOutput, collectNewFinalSpeechSegments, createHandsFreeOpeningGate, createPushToTalkController, createRecognitionRestartController, createSpeechOutputController, createVoiceMediaRequestController, createVoiceTurnLifecycle, hasBrowserSpeechRecognition, isExpectedSpeechCancellation, isTerminalSpeechError, keepCurrentVoiceStreamOrStop, recognitionActivityState, recognitionUnavailableAction, releaseSpeechRecognition, replyEffectAction, shouldAutoSubmitRecognizedTranscript, shouldOfferSpeechRetry, shouldRestartAfterSpeechError, shouldStopManualCaptureForReply, shouldStopVoiceForInputModeChange, speechReplyToggleAction, startSpeechRecognitionAfterBargeIn, stopSpeechRecognitionAndCollectFinalResult } from "./voiceLifecycle.mjs";
+
+const componentSource = readFileSync(new URL("./InterviewVoiceControls.tsx", import.meta.url), "utf8");
 
 test("permission and missing-device failures end a voice capture attempt", () => {
   for (const error of ["not-allowed", "service-not-allowed", "audio-capture"]) assert.equal(isTerminalSpeechError(error), true);
@@ -22,6 +25,8 @@ test("unsupported recognition stops hands-free mode while preserving manual fall
   assert.equal(hasBrowserSpeechRecognition({}), false);
   assert.equal(recognitionUnavailableAction(true), "stop-hands-free");
   assert.equal(recognitionUnavailableAction(false), "keep-manual-fallback");
+  assert.match(browserSpeechInputFallback(false), /type your answer.*Send response/i);
+  assert.equal(browserSpeechInputFallback(true), "");
 });
 
 test("barge-in cancels current speech synthesis", () => {
@@ -112,6 +117,23 @@ test("ending or replacing a voice turn makes late AI completions stale", () => {
   assert.equal(lifecycle.isCurrent(replacementTurn), true);
 });
 
+test("starting the AI turn cancels a queued hands-free microphone restart", () => {
+  let timer;
+  let restarted = false;
+  const restart = createRecognitionRestartController(
+    (callback) => { timer = callback; return 1; },
+    () => { timer = null; },
+  );
+  const lifecycle = createVoiceTurnLifecycle();
+  restart.schedule(() => true, () => { restarted = true; });
+
+  const turnId = beginVoiceTurn(restart, lifecycle);
+  timer?.();
+
+  assert.equal(lifecycle.isCurrent(turnId), true);
+  assert.equal(restarted, false);
+});
+
 test("push-to-talk starts once, tolerates repeated events, and stops after all hold sources release", () => {
   const ptt = createPushToTalkController();
   assert.equal(ptt.press("pointer"), "start");
@@ -180,6 +202,34 @@ test("a stale cloud microphone stream is stopped and a current stream remains ow
   assert.equal(stops, 2);
 });
 
+test("cloud transcription results are applied only to the mounted current capture", () => {
+  assert.equal(canApplyVoiceResult({ componentMounted: true, requestIsCurrent: true }), true);
+  assert.equal(canApplyVoiceResult({ componentMounted: false, requestIsCurrent: true }), false);
+  assert.equal(canApplyVoiceResult({ componentMounted: true, requestIsCurrent: false }), false);
+  assert.match(componentSource, /canApplyVoiceResult\(\{ componentMounted: componentMounted\.current, requestIsCurrent: cloudCaptureRequest\.current\.isCurrent\(requestId\) \}\)/);
+});
+
+test("session or account changes cancel recognition, pending silence submission, recording and stale turns", () => {
+  assert.match(componentSource, /const previous = voiceIdentity\.current/);
+  assert.match(componentSource, /previous\.accessToken === accessToken && previous\.sessionId === sessionId/);
+  assert.match(componentSource, /voiceTurnLifecycle\.current\.invalidate\(\)/);
+  assert.match(componentSource, /silenceSubmitter\.current\?\.cancel\(\)/);
+  assert.match(componentSource, /cloudCaptureRequest\.current\.invalidate\(\)/);
+  assert.match(componentSource, /microphoneStream\.current\?\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+});
+
+test("hands-free recognition starts after AI speech completes and auto-submits only final speech after silence", () => {
+  assert.match(componentSource, /collectNewFinalSpeechSegments\(event\.results, seenFinalIndexes\)/);
+  assert.match(componentSource, /shouldAutoSubmitRecognizedTranscript\(autoConversationRef\.current, pushToTalkRef\.current\.isActive\(\)\)/);
+  assert.match(componentSource, /silenceSubmitter\.current\?\.add\(transcript\)/);
+  assert.match(componentSource, /void speakAutoReply\(text\)\.then\(\(\) => \{[\s\S]*?scheduleHandsFreeListening\(\)/);
+  assert.match(componentSource, /await speakAutoReply\(interviewerReply\)/);
+  assert.match(componentSource, /restartController\.current\?\.schedule\(\(\) => autoConversationRef\.current/);
+  assert.match(componentSource, /onVoiceSubmit\?: \(transcript: string\) => Promise<string \| void>/);
+  assert.match(componentSource, /if \(enabled\) \{[\s\S]*?releaseSpeechRecognition\(current, "abort"\)[\s\S]*?continueHandsFreeAfterOpening\(openingReply\)/);
+  assert.match(componentSource, /disabled=\{!onVoiceSubmit \|\| \(!autoConversation && !canSpeak\)/);
+});
+
 test("recognition cleanup clears callbacks and aborts an errored capture", () => {
   const events = [];
   const recognition = { onresult() {}, onstart() {}, onerror() {}, onend() {}, stop: () => events.push("stop"), abort: () => events.push("abort") };
@@ -218,6 +268,10 @@ test("intentional speech cancellation is distinct from playback failure", () => 
   assert.equal(isExpectedSpeechCancellation("canceled"), true);
   assert.equal(isExpectedSpeechCancellation("interrupted"), true);
   assert.equal(isExpectedSpeechCancellation("audio-busy"), false);
+  assert.equal(shouldOfferSpeechRetry("canceled"), false);
+  assert.equal(shouldOfferSpeechRetry("interrupted"), false);
+  assert.equal(shouldOfferSpeechRetry("audio-busy"), true);
+  assert.equal(shouldOfferSpeechRetry("synthesis-failed"), true);
 });
 
 test("speech controller reports actual start/end and applies locale", async () => {
@@ -268,6 +322,32 @@ test("speech controller settles when browser TTS throws or reports an error", as
   const pending = controlled.speak("hello");
   utterance.onerror({ error: "audio-busy" });
   assert.deepEqual(await pending, { status: "error" });
+});
+
+test("speech watchdog settles a browser utterance that never sends end or error", async () => {
+  let utterance;
+  let fireTimeout;
+  let cleared = false;
+  let cancellations = 0;
+  const errors = [];
+  const controller = createSpeechOutputController({
+    speechSynthesis: { speak(value) { utterance = value; }, cancel() { cancellations += 1; } },
+    createUtterance: (text) => ({ text }),
+    timeoutMs: 5,
+    setTimer: (callback) => { fireTimeout = callback; return 4; },
+    clearTimer: (id) => { assert.equal(id, 4); cleared = true; },
+  });
+  const pending = controller.speak("Opening question", { onError: (event) => errors.push(event.error) });
+  fireTimeout();
+
+  assert.deepEqual(await pending, { status: "timeout" });
+  assert.deepEqual(errors, ["speech-timeout"]);
+  assert.equal(controller.hasPending(), false);
+  assert.equal(controller.isSpeaking(), false);
+  assert.equal(cancellations, 2, "the stalled native utterance is canceled after start-safe cleanup");
+  assert.equal(cleared, true);
+  utterance.onend();
+  assert.deepEqual(errors, ["speech-timeout"], "late end events do not schedule a duplicate recovery");
 });
 
 test("hands-free gate waits for a pending opening question and cannot reopen after stop", () => {

@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanStorageKey, learningTopicChecklist, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
+import { readFileSync } from "node:fs";
+import { accountScopeFromJwt, dailySessionProgress, DEFAULT_DAILY_TARGET, DEFAULT_PRACTICE_GOAL, DEFAULT_WEEKLY_TARGET, isLearningTopicComplete, learningPlanRequestBody, learningPlanStorageErrorForAccount, learningPlanStorageKey, learningTopicChecklist, MAX_COMPLETED_TOPICS, MAX_DAILY_TARGET, MAX_TARGET_ROLE_CHARS, MAX_TOPIC_NAME_CHARS, normalizeCompletedTopics, normalizeDailyTarget, normalizeLearningPlanPayload, normalizePracticeGoal, normalizeTargetRole, normalizeWeeklyTarget, practiceModePreferenceMatch, readLearningPlan, readWeeklyTarget, recommendPracticeModes, weeklySessionProgress, writeLearningPlan, writeWeeklyTarget } from "./learningPathModel.mjs";
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
+const studioSource = readFileSync(new URL("./LearningPathStudio.tsx", import.meta.url), "utf8");
 
 function memoryStorage() {
   const values = new Map();
@@ -131,6 +133,34 @@ test("learning plan persists bounded daily, weekly, and explicit topic choices p
   assert.equal(normalizePracticeGoal("send-everything-to-ai"), DEFAULT_PRACTICE_GOAL);
   assert.equal(writeLearningPlan(storage, accountA, { targetRole: "private-role", practiceGoal: "not-a-goal" }), true);
   assert.equal(readLearningPlan(storage, accountA).practiceGoal, DEFAULT_PRACTICE_GOAL);
+});
+
+test("server learning plans are validated and PUT payloads contain preferences only", () => {
+  const plan = normalizeLearningPlanPayload({ dailyTarget: 2, weeklyTarget: 5, practiceGoal: "coding", targetRole: "Backend Engineer", completedTopics: ["DSA", "System Design"] });
+  assert.deepEqual(plan, { version: 3, dailyTarget: 2, weeklyTarget: 5, practiceGoal: "coding", targetRole: "Backend Engineer", completedTopics: ["DSA", "System Design"] });
+  assert.deepEqual(learningPlanRequestBody(plan), { dailyTarget: 2, weeklyTarget: 5, practiceGoal: "coding", targetRole: "Backend Engineer", completedTopics: ["DSA", "System Design"] });
+  assert.throws(() => normalizeLearningPlanPayload({ ...plan, dailyTarget: 7 }), /invalid plan/);
+  assert.throws(() => normalizeLearningPlanPayload({ ...plan, completedTopics: ["DSA", "dsa"] }), /invalid preferences/);
+  assert.equal(Object.hasOwn(normalizeLearningPlanPayload({ ...plan, content: "resume text" }), "content"), false);
+  assert.equal(Object.hasOwn(learningPlanRequestBody(plan), "sessions"), false);
+});
+
+test("learning plan UI uses owner-authenticated timeout-protected sync with local retry fallback", () => {
+  assert.match(studioSource, /fetch\(`\$\{API_BASE\}\/api\/learning-plan`/);
+  assert.match(studioSource, /Authorization: `Bearer \$\{token\}`/);
+  assert.match(studioSource, /method: "PUT"/);
+  assert.match(studioSource, /8_000/);
+  assert.match(studioSource, /remoteReady\.current/);
+  assert.match(studioSource, /Retry account sync/);
+  assert.match(studioSource, /Changes remain saved in this browser/);
+  assert.doesNotMatch(studioSource, /resumeText|jobDescription|interview content/i);
+});
+
+test("storage errors are shown only for the account whose save failed", () => {
+  const error = { accountId: "account-a", message: "Browser storage is unavailable." };
+  assert.equal(learningPlanStorageErrorForAccount(error, "account-a"), error.message);
+  assert.equal(learningPlanStorageErrorForAccount(error, "account-b"), "");
+  assert.equal(learningPlanStorageErrorForAccount(null, "account-a"), "");
 });
 
 test("completed topics remain removable when the API mode catalog changes or casing differs", () => {

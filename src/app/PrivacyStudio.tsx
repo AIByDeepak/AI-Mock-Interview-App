@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, ShieldCheck } from "lucide-react";
-import { createPrivacyExportRequestGate, readPrivacyExport } from "./privacyExportModel.mjs";
+import { createPrivacyExportRequestGate, fetchPrivacyExport } from "./privacyExportModel.mjs";
 import styles from "./PrivacyStudio.module.css";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
 
-export default function PrivacyStudio({ token }: { token: string }) {
+export default function PrivacyStudio({ token, onSessionRejected = () => undefined }: { token: string; onSessionRejected?: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const requestGate = useRef(createPrivacyExportRequestGate());
   const mounted = useRef(false);
+  const tokenRef = useRef(token);
 
   useEffect(() => {
     const activeRequestGate = requestGate.current;
@@ -26,30 +27,26 @@ export default function PrivacyStudio({ token }: { token: string }) {
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    tokenRef.current = token;
     requestGate.current.invalidate();
     request.current?.abort();
+    request.current = null;
   }, [token]);
 
   async function downloadExport() {
     if (!token || busy) return;
     request.current?.abort();
     const controller = new AbortController();
-    const requestId = requestGate.current.begin();
+    const requestToken = token;
+    const requestId = requestGate.current.begin(requestToken);
     request.current = controller;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const response = await fetch(`${API_BASE}/api/privacy/export`, {
-        method: "GET",
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-        credentials: "omit",
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      const bytes = await readPrivacyExport(response);
-      if (!requestGate.current.isCurrent(requestId)) return;
+      const bytes = await fetchPrivacyExport({ url: `${API_BASE}/api/privacy/export`, token, signal: controller.signal, onSessionRejected: () => onSessionRejected("Your sign-in is no longer valid. Sign in again to download your account data.") });
+      if (!requestGate.current.isCurrent(requestId, tokenRef.current)) return;
       const ownedBuffer = new Uint8Array(bytes.byteLength);
       ownedBuffer.set(bytes);
       const objectUrl = URL.createObjectURL(new Blob([ownedBuffer.buffer], { type: "application/json" }));
@@ -63,7 +60,7 @@ export default function PrivacyStudio({ token }: { token: string }) {
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
       if (mounted.current) setMessage("Your account export has been downloaded to this device.");
     } catch (cause) {
-      if (!controller.signal.aborted && mounted.current && requestGate.current.isCurrent(requestId)) {
+      if (!controller.signal.aborted && mounted.current && requestGate.current.isCurrent(requestId, tokenRef.current)) {
         setError(cause instanceof Error ? cause.message : "The account export is temporarily unavailable. Please try again.");
       }
     } finally {

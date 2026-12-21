@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, isCompletedInsightSession } from "./aiInsightsModel.mjs";
+import { createInsightAnalysisGate, createInsightEligibilityKey, findEligibleInsightSessions, hasNonEmptyTranscript, INSIGHT_ANALYSIS_TIMEOUT_MS, isCompletedInsightSession, readInsightAnalysis } from "./aiInsightsModel.mjs";
 import { readFileSync } from "node:fs";
 
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
@@ -17,6 +17,14 @@ test("empty and whitespace-only turns do not make an interview eligible", () => 
   assert.equal(hasNonEmptyTranscript([]), false);
   assert.equal(hasNonEmptyTranscript([{ content: "  " }, { content: null }]), false);
   assert.equal(hasNonEmptyTranscript([{ content: " actual answer " }]), true);
+});
+
+test("insight reports must be non-empty bounded text before rendering", () => {
+  assert.equal(readInsightAnalysis({ analysis: "  Evidence-based report  " }), "Evidence-based report");
+  assert.throws(() => readInsightAnalysis(null), /invalid report/i);
+  assert.throws(() => readInsightAnalysis({ analysis: { text: "not a string" } }), /invalid report/i);
+  assert.throws(() => readInsightAnalysis({ analysis: "  " }), /empty report/i);
+  assert.throws(() => readInsightAnalysis({ analysis: "x".repeat(40_001) }), /too large/i);
 });
 
 test("eligibility request keys change with account, session list, or retry", () => {
@@ -39,11 +47,23 @@ test("insight analysis latest-request gate invalidates an older selection", () =
 });
 
 test("analysis aborts on selection change and guards stale result, error, and loading updates", () => {
-  assert.match(pageSource, /fetch\(`\$\{API_BASE\}\/api\/insights\/analyze`, \{[\s\S]*?sessionId: selectedInsightSessionId[\s\S]*?signal: controller\.signal \}\)/);
-  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) \{ setInsight\(payload\.analysis\);/);
-  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setNotice/);
+  assert.match(pageSource, /requestAuthenticatedJson\(fetch, `\$\{API_BASE\}\/api\/insights\/analyze`, \{[\s\S]*?sessionId: selectedInsightSessionId[\s\S]*?signal: controller\.signal[\s\S]*?sessionRejectedFor\(token\), INSIGHT_ANALYSIS_TIMEOUT_MS\)/);
+  assert.match(pageSource, /const analysis = readInsightAnalysis\(payload\);[\s\S]*?if \(insightAnalysisGate\.current\.isCurrent\(request\)\) \{ setInsight\(analysis\);/);
+  assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setInsightError/);
   assert.match(pageSource, /if \(insightAnalysisGate\.current\.isCurrent\(request\)\) setInsightLoading\(false\)/);
   assert.match(pageSource, /function selectInsightSession\(sessionId: string\)[\s\S]*?insightAnalysisAbort\.current\?\.abort\(\)/);
+});
+
+test("each manual insight request requires explicit provider-usage confirmation", () => {
+  assert.equal(INSIGHT_ANALYSIS_TIMEOUT_MS, 75_000);
+  assert.match(pageSource, /function requestInsightAnalysis\(\)[\s\S]*?setInsightConfirmOpen\(true\)/);
+  assert.match(pageSource, /function confirmInsightAnalysis\(\) \{ setInsightConfirmOpen\(false\); void analyzeInsight\(\); \}/);
+  assert.match(pageSource, /This will send the selected interview transcript to your active AI provider/);
+  assert.match(pageSource, /Provider usage may be metered and could incur charges/);
+  assert.match(pageSource, /onClick=\{requestInsightAnalysis\}/);
+  assert.match(pageSource, /onClick=\{confirmInsightAnalysis\}/);
+  assert.match(pageSource, /Retry analysis/);
+  assert.match(pageSource, /no scores are calculated by this page/);
 });
 
 test("checks only completed sessions and uses authenticated transcript requests", async () => {

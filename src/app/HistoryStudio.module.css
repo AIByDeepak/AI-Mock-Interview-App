@@ -1,0 +1,43 @@
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.filters :global(.mode-search) {
+  flex: 1;
+  min-width: 180px;
+  margin-bottom: 0;
+}
+
+.statusFilter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #898ba2;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.statusFilter select {
+  min-height: 38px;
+  border: 1px solid #edecf3;
+  border-radius: 8px;
+  background: #fff;
+  color: #20223a;
+  padding: 0 10px;
+  font: inherit;
+}
+
+@media (max-width: 520px) {
+  .filters {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .statusFilter {
+    justify-content: space-between;
+  }
+}

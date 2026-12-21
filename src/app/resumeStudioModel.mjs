@@ -32,6 +32,12 @@ export function validateJobDescriptionUpload(file) {
   return "";
 }
 
+export function validateJobDescriptionText(value) {
+  if (typeof value !== "string" || !value.trim()) return "Add a target job description first.";
+  if (value.length > MAX_JOB_DESCRIPTION_CHARS) return `Job description exceeds the ${MAX_JOB_DESCRIPTION_CHARS.toLocaleString()} character limit. Shorten it before analysis.`;
+  return "";
+}
+
 export function readParsedJobDescription(payload, fallbackFilename = "job-description") {
   if (!payload || typeof payload !== "object") throw new Error("The job description parser returned an invalid response.");
   if (typeof payload.text !== "string" || !payload.text.trim()) throw new Error("The parser returned no job description text. Try a text-based PDF, DOCX, or TXT file.");

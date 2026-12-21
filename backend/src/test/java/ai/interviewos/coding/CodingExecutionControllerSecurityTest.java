@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -60,5 +61,18 @@ class CodingExecutionControllerSecurityTest {
             .andExpect(jsonPath("$.executedRemotely").value(true));
 
         verify(execution).execute(eq(jwtOwner), eq(request));
+    }
+
+    @Test
+    void authenticatedTokenWithoutApplicationRoleCannotReadStatusOrExecute() throws Exception {
+        var authWithoutAppRole = jwt().jwt(token -> token.subject(UUID.randomUUID().toString()));
+        mvc.perform(get("/api/coding/execution/status").with(authWithoutAppRole))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/api/coding/execution").with(authWithoutAppRole)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"language\":\"cpp17\",\"source\":\"int main(){}\",\"stdin\":\"\"}"))
+            .andExpect(status().isForbidden());
+
+        verifyNoInteractions(execution);
     }
 }

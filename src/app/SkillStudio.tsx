@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, BrainCircuit, LoaderCircle, Search, Sparkles } from "lucide-react";
 import styles from "./SkillStudio.module.css";
 import { createSkillExecutionLifecycle } from "./skillExecutionLifecycle.mjs";
+import { buildSkillInputPayload, MAX_SKILL_INPUT_CHARS, normalizeSkillInputSchema } from "./skillInputModel.mjs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8080" : "");
-const MAX_INPUT_CHARS = 20_000;
-type Skill = { id: string; name: string };
+type Skill = { id: string; name: string; inputSchema?: unknown; outputSchema?: string };
 
 export default function SkillStudio({ token }: { token: string }) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [input, setInput] = useState("");
+  const [fieldValues, setFieldValues] = useState<Record<string, string | boolean>>({});
   const [result, setResult] = useState("");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
@@ -52,13 +53,15 @@ export default function SkillStudio({ token }: { token: string }) {
   }, []);
 
   const selected = skills.find((skill) => skill.id === selectedId);
+  const inputFields = normalizeSkillInputSchema(selected?.inputSchema);
   const filteredSkills = useMemo(() => skills.filter((skill) => `${skill.name} ${skill.id}`.toLowerCase().includes(search.toLowerCase())), [skills, search]);
 
-  const execute = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+  const execute = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!token) { setError("Sign in to run an AI skill."); return; }
     if (!selectedId) { setError("Choose a skill first."); return; }
-    if (!input.trim()) { setError("Add an interview scenario or candidate response first."); return; }
+    const preparedInput = buildSkillInputPayload(selected?.inputSchema, fieldValues, input);
+    if (!preparedInput.ok) { setError(preparedInput.error ?? "Check the required skill input fields."); return; }
     const request = lifecycle.begin();
     setLoading(true);
     setError("");
@@ -67,7 +70,7 @@ export default function SkillStudio({ token }: { token: string }) {
       const response = await fetch(`${API_BASE}/api/skills/${encodeURIComponent(selectedId)}/execute`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ input: input.trim() }),
+        body: JSON.stringify({ input: preparedInput.input }),
         signal: request.signal,
       });
       if (!lifecycle.isCurrent(request.generation)) return;
@@ -82,7 +85,7 @@ export default function SkillStudio({ token }: { token: string }) {
     } finally {
       if (lifecycle.finish(request.generation)) setLoading(false);
     }
-  }, [input, lifecycle, selectedId, token]);
+  };
 
   return <main className={styles.root}>
     <header className={styles.header}>
@@ -93,16 +96,28 @@ export default function SkillStudio({ token }: { token: string }) {
       <aside className={styles.catalog} aria-label="AI skill catalog">
         <label className={styles.search}><Search size={15}/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a skill" aria-label="Find a skill"/></label>
         {catalogLoading ? <p className={styles.empty}>Loading skill catalog…</p> : <div className={styles.list}>
-          {filteredSkills.map((skill) => <button key={skill.id} className={`${styles.skill} ${skill.id === selectedId ? styles.active : ""}`} onClick={() => { cancelExecution(); setSelectedId(skill.id); setResult(""); setError(""); }}><span className={styles.skillIcon}><BrainCircuit size={15}/></span><span><b>{skill.name}</b><small>{skill.id}</small></span><ArrowRight size={14}/></button>)}
+          {filteredSkills.map((skill) => <button key={skill.id} className={`${styles.skill} ${skill.id === selectedId ? styles.active : ""}`} onClick={() => { cancelExecution(); setSelectedId(skill.id); setFieldValues({}); setResult(""); setError(""); }}><span className={styles.skillIcon}><BrainCircuit size={15}/></span><span><b>{skill.name}</b><small>{skill.id}</small></span><ArrowRight size={14}/></button>)}
           {!filteredSkills.length && <p className={styles.empty}>No skills match that search.</p>}
         </div>}
       </aside>
       <section className={styles.panel}>
         <div className={styles.panelHead}><span className={styles.eyebrow}>SELECTED WORKFLOW</span><h2>{selected?.name ?? (catalogLoading ? "Loading…" : "No skill selected")}</h2><p>{selected ? `Skill ID: ${selected.id}` : "Choose a workflow from the catalog."}</p></div>
         <form onSubmit={execute} className={styles.form}>
-          <label htmlFor="skill-input">Interview scenario or candidate response</label>
-          <textarea id="skill-input" value={input} onChange={(event) => { cancelExecution(); setInput(event.target.value); setResult(""); }} maxLength={MAX_INPUT_CHARS} placeholder="Paste a response, question, or scenario for this skill to review…" />
-          <div className={styles.formMeta}><small>Private to this account · sent to your active provider only when you run it</small><small>{input.length.toLocaleString()} / {MAX_INPUT_CHARS.toLocaleString()}</small></div>
+          {inputFields ? <>
+            <p className={styles.schemaNotice}>Inputs follow this skill’s published schema. The request is sent only after you run it.</p>
+            {inputFields.map((field) => <label key={field.name} htmlFor={`skill-field-${field.name}`}>
+              {field.label}{field.required ? " *" : ""}
+              {field.type === "boolean" ? <input id={`skill-field-${field.name}`} type="checkbox" checked={fieldValues[field.name] === true} onChange={(event) => { cancelExecution(); setFieldValues((current) => ({ ...current, [field.name]: event.target.checked })); setResult(""); }} />
+                : field.options.length ? <select id={`skill-field-${field.name}`} value={String(fieldValues[field.name] ?? "")} onChange={(event) => { cancelExecution(); setFieldValues((current) => ({ ...current, [field.name]: event.target.value })); setResult(""); }}><option value="">Select…</option>{field.options.map((option: string) => <option key={option} value={option}>{option}</option>)}</select>
+                  : field.type === "number" ? <input id={`skill-field-${field.name}`} type="number" value={String(fieldValues[field.name] ?? "")} onChange={(event) => { cancelExecution(); setFieldValues((current) => ({ ...current, [field.name]: event.target.value })); setResult(""); }} />
+                    : <textarea id={`skill-field-${field.name}`} value={String(fieldValues[field.name] ?? "")} onChange={(event) => { cancelExecution(); setFieldValues((current) => ({ ...current, [field.name]: event.target.value.slice(0, field.maxLength) })); setResult(""); }} maxLength={field.maxLength} />}
+            </label>)}
+          </> : <>
+            <label htmlFor="skill-input">Interview scenario or candidate response</label>
+            <textarea id="skill-input" value={input} onChange={(event) => { cancelExecution(); setInput(event.target.value); setResult(""); }} maxLength={MAX_SKILL_INPUT_CHARS} placeholder="Paste a response, question, or scenario for this skill to review…" />
+            <p className={styles.schemaNotice}>This catalog entry declares only a generic object input, so use a freeform scenario or response.</p>
+          </>}
+          <div className={styles.formMeta}><small>Private to this account · sent to your active provider only when you run it</small><small>{inputFields ? "Schema fields validated before send" : `${input.length.toLocaleString()} / ${MAX_SKILL_INPUT_CHARS.toLocaleString()}`}</small></div>
           <button className={styles.run} type="submit" disabled={loading || catalogLoading || !selectedId}>{loading ? <><LoaderCircle className={styles.spin} size={15}/> Running skill…</> : <>Run {selected?.name ?? "skill"}<ArrowRight size={15}/></>}</button>
         </form>
         {error && <p className={styles.error} role="alert">{error}</p>}

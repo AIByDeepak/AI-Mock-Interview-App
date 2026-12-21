@@ -1,16 +1,14 @@
 # InterviewOS AI build status
 
-Updated: 2026-12-20 (Asia/Kolkata)
+Updated: 2026-12-21 (Asia/Kolkata)
 
-## Authoritative current status (reconciled 2026-12-20)
+## Authoritative current status (reconciled 2026-12-21)
 
-- Requirement ledger `MASTER_TASK_CHECKLIST.md`: **227 total; 3 verified; 59 not started; 32 in progress; 133 partial; 0 in explicit implemented-but-untested status; 0 tracker-blocked; 0 skipped.** Full acceptance is **1.32% (3/227)**; **224** requirements are not fully verified. Current page-by-page acceptance is **0/32 complete**; focused tests do not pass a page-level acceptance gate.
-- New explicit requirement RQ-227 covers the single-page ATS resume builder. A structured form and one-page PDF export are implemented locally; focused tests pass, while public browser and deployed acceptance remain pending.
-- Authenticated Render dashboard: Live deploy `dep-dcjua649v7es73avg5o0`, exact source `24481d4dd55ba30d4e2f5714b80c4985c6352898`. Authenticated Netlify dashboard: Published deploy `6b26d4025b111ba9d36da447`, source `784f80c09d0458cee68ab913ad3264c1b8293ce5`. The live services do not match commits. Public browser inspection shows the Overview dashboard, with a saved-session request returning HTTP 401 while the top bar reports API connected. Render free service may spin down; latest logged application startup took **172.194 seconds** to Spring Boot readiness.
-- **104** rows have no automated-test evidence entry. **64** rows have no verified deployment evidence: 61 fields are blank and three are marked pending. The ledger has no separate `UNTESTED` or `NOT DEPLOYED` state, so these are missing-acceptance-evidence counts rather than proof that features were never tested or deployed.
-- One overlapping external blocker diagnostic is RQ-196 (previous Anthropic billing/credits failure). No billable retry was made. No authorized Groq/Gemini key, LiveKit configuration or Judge0 URL was available for live acceptance; physical camera/microphone acceptance requires browser permission and hardware access.
-- Fresh current-tree checks: frontend Node suite **224/224**, Java 21 Docker Maven suite **267/267**, `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `git diff --check` pass. All changes remain local/uncommitted and are not deployed. No feature was promoted based on a focused test alone.
-- This status supersedes older deployment and count statements below; those older entries remain as historical records.
+- Checklist: **227 total; 3 verified; 134 partial; 32 in progress; 58 not started; 0 implemented-but-untested tracker statuses; 0 tracker-blocked; 0 skipped.** Verified **3/227 (1.32%)**; **224 incomplete**. Grouped pending = **90** (32 in progress + 58 not started). One external blocker diagnostic, RQ-196 (observed Anthropic billing/credits rejection), overlaps the incomplete set.
+- Page acceptance: **0/32**. The current feature work is a local uncommitted batch, so none of these edits has been deployed. The tracker does not define a separate `NOT DEPLOYED` state.
+- Evidence gaps: **104** blank/dash test fields, **107** blank/dash browser-verification fields, **61** blank/dash deployment fields, and **31** deployment fields that mention pending acceptance. These are field counts, not additional requirement statuses.
+- Production baseline remains source SHA `e246596d715f11bbad5e9723999f70a05e67e9fc`, with Netlify Published deployment `6b27fb44f26389da70d6ac02` and Render Live deployment `dep-dcjvmh0n74is739gclo0`. Public health previously showed `status=UP`, `database=UP`, `aiProvider=none`. Render free-instance startup previously measured 160.302 seconds to Spring readiness and 172.275 seconds to deployment live.
+- Current integrated source verification: frontend **336/336** tests, Java 21 Maven **332/332** tests, ESLint, TypeScript and Next production build pass. Focused slices include account preferences backend **13/13** and frontend **9/9**, skill schemas **15/15**, UML **20/20**, provider settings **6/6**, and voice lifecycle **35/35**. The public release still runs the old baseline. Tests do not change composite page acceptance.
 
 ## Historical production deployment and interview authorization snapshot (`e8523a3`, 2026-12-18)
 

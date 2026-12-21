@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, getCodingRunnerState, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, serializeCodingDraft, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
+import { codingExecutionOutputSections, CODING_LANGUAGES, createCodingRequestLifecycle, EXECUTABLE_CODING_LANGUAGES, getCodingRunnerState, MAX_CODING_OUTPUT_CHARS, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, STARTER_SOURCE, normalizeCodingExecutionResult, parseCodingDraft, requestCodingRunnerStatus, serializeCodingDraft, validateCodingExecutionInput, validateCodingReviewSource } from "./codingDraft.mjs";
 
 test("coding request lifecycle aborts superseded requests and ignores stale completion", () => {
   const requests = createCodingRequestLifecycle();
@@ -67,12 +67,42 @@ test("Go and SQL drafts are supported for sandbox execution", () => {
 
 test("runner status is language-specific and never claims unavailable execution is ready", () => {
   assert.equal(getCodingRunnerState({ statusReady: false }).kind, "checking");
+  assert.equal(getCodingRunnerState({ statusReady: true, statusError: "Backend did not respond." }).kind, "error");
   assert.equal(getCodingRunnerState({ statusReady: true, available: false, languages: [], language: "cpp17" }).kind, "unavailable");
   const missingLanguage = getCodingRunnerState({ statusReady: true, available: true, languages: ["python", "cpp20"], language: "cpp17" });
   assert.equal(missingLanguage.kind, "unsupported-language");
   assert.match(missingLanguage.detail, /cpp17/);
   assert.equal(getCodingRunnerState({ statusReady: true, available: true, languages: [], language: "java" }).kind, "unsupported-language");
   assert.equal(getCodingRunnerState({ statusReady: true, available: true, languages: ["cpp17"], language: "cpp17" }).kind, "ready");
+});
+
+test("runner status request is authenticated, bounded, and normalizes advertised languages", async () => {
+  let request;
+  const status = await requestCodingRunnerStatus(async (url, options) => {
+    request = { url, options };
+    return { ok: true, json: async () => ({ available: true, languages: ["python", 9, "cpp17"] }) };
+  }, { url: "/api/coding/execution/status", token: "test-token", timeoutMs: 500 });
+  assert.equal(request.url, "/api/coding/execution/status");
+  assert.equal(request.options.headers.Authorization, "Bearer test-token");
+  assert.equal(request.options.cache, "no-store");
+  assert.deepEqual(status, { available: true, languages: ["python", "cpp17"] });
+});
+
+test("runner status timeout aborts the request and returns actionable retry guidance", async () => {
+  await assert.rejects(() => requestCodingRunnerStatus((_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+  }), { url: "/api/coding/execution/status", timeoutMs: 5 }), /timed out.*retry in a moment/i);
+});
+
+test("runner status preserves caller cancellation and reports invalid or failed responses", async () => {
+  const controller = new AbortController();
+  const pending = requestCodingRunnerStatus((_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+  }), { url: "/api/coding/execution/status", signal: controller.signal, timeoutMs: 500 });
+  controller.abort();
+  await assert.rejects(() => pending, (error) => error.name === "AbortError");
+  await assert.rejects(() => requestCodingRunnerStatus(async () => ({ ok: true, json: async () => ({ languages: [] }) }), { url: "/status" }), /invalid status response/);
+  await assert.rejects(() => requestCodingRunnerStatus(async () => ({ ok: false, status: 503 }), { url: "/status" }), /HTTP 503/);
 });
 
 test("execution preflight rejects unsupported, empty, or oversized content", () => {
@@ -111,8 +141,8 @@ test("runner response normalization bounds output and never trusts inconsistent 
   assert.equal(result.stdout.length, MAX_CODING_OUTPUT_CHARS + "\n[output truncated]".length);
   assert.equal(result.stderr, "error");
   assert.equal(result.compileOutput, "");
-  assert.equal(result.completed, true);
-  assert.equal(result.successful, true);
+  assert.equal(result.completed, false, "a contradictory queued state is not changed into a finished run by exit code alone");
+  assert.equal(result.successful, false, "a non-final runner state cannot be considered successful");
   assert.equal(result.executedRemotely, true);
 
   const fakeSuccess = normalizeCodingExecutionResult({
@@ -122,10 +152,34 @@ test("runner response normalization bounds output and never trusts inconsistent 
   assert.equal(normalizeCodingExecutionResult({ status: "Accepted", exitCode: 1, executedRemotely: true }).successful, false);
 });
 
+test("execution result keeps stdout, stderr, compiler output, and runner messages separately visible", () => {
+  const sections = codingExecutionOutputSections({
+    stdout: "partial output", stderr: "runtime warning", compileOutput: "compiler diagnostic", message: "time limit",
+  });
+  assert.deepEqual(sections, [
+    { label: "Standard output", value: "partial output" },
+    { label: "Standard error", value: "runtime warning" },
+    { label: "Compiler output", value: "compiler diagnostic" },
+    { label: "Runner message", value: "time limit" },
+  ]);
+  assert.deepEqual(codingExecutionOutputSections({ stdout: "", stderr: "", compileOutput: "", message: "" }), []);
+  assert.deepEqual(codingExecutionOutputSections(null), []);
+});
+
 test("runner response normalization rejects invalid payloads and caps status text", () => {
   assert.throws(() => normalizeCodingExecutionResult(null), /invalid result/);
   const result = normalizeCodingExecutionResult({ status: "s".repeat(1000), exitCode: null, executedRemotely: true });
   assert.equal(result.status.length, 80);
   assert.equal(result.completed, false);
   assert.equal(result.successful, false);
+});
+
+test("terminal compiler and time-limit results are complete even without an exit code", () => {
+  for (const status of ["Compilation Error", "Time Limit Exceeded", "Runtime Error"]) {
+    const result = normalizeCodingExecutionResult({ status, exitCode: null, completed: true, executedRemotely: true });
+    assert.equal(result.completed, true, status);
+    assert.equal(result.successful, false, status);
+  }
+  const queued = normalizeCodingExecutionResult({ status: "In Queue", exitCode: null, completed: false, executedRemotely: true });
+  assert.equal(queued.completed, false);
 });

@@ -72,7 +72,14 @@ public class KnowledgeRetrievalService {
     static List<InterviewKnowledgeService.Match> rerank(String query,
         List<InterviewKnowledgeService.Match> candidates, Map<String, Double> rrfScores, int limit) {
         List<String> queryTerms = tokens(query);
-        if (candidates.isEmpty() || queryTerms.isEmpty()) return candidates.stream().limit(limit).toList();
+        if (candidates.isEmpty()) return List.of();
+        // A query can normalize to no searchable terms (for example punctuation or
+        // single-character tokens). Keep this path stable too: merge() is backed by
+        // a hash map, so preserving its iteration order makes citations vary between
+        // otherwise identical requests.
+        if (queryTerms.isEmpty()) return candidates.stream()
+            .sorted(Comparator.comparing(InterviewKnowledgeService.Match::id))
+            .limit(limit).toList();
 
         Map<String, Map<String, Integer>> frequencies = new HashMap<>();
         Map<String, Integer> lengths = new HashMap<>();

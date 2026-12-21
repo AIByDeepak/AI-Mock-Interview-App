@@ -34,6 +34,13 @@ export function moveSearchActiveIndex(index, resultCount, direction) {
   return (current + step + resultCount) % resultCount;
 }
 
+/** Restores keyboard focus only while the original trigger is still mounted. */
+export function restoreWorkspaceTriggerFocus(target) {
+  if (!target || target.isConnected !== true || typeof target.focus !== "function") return false;
+  target.focus();
+  return true;
+}
+
 export function recentSessionActivity(sessions, limit = MAX_RECENT_ACTIVITY) {
   if (!Array.isArray(sessions) || !Number.isSafeInteger(limit) || limit <= 0) return [];
   return sessions.filter((session) => session && typeof session.id === "string" && session.id.trim()
@@ -41,4 +48,41 @@ export function recentSessionActivity(sessions, limit = MAX_RECENT_ACTIVITY) {
     && typeof session.status === "string" && session.status.trim() && typeof session.created_at === "string"
     && Number.isFinite(Date.parse(session.created_at)))
     .slice(0, Math.min(limit, MAX_RECENT_ACTIVITY));
+}
+
+/** Derives a local-calendar practice streak from saved sessions, without inventing activity. */
+export function summarizePracticeStreak(sessions, now) {
+  const fallback = { currentStreak: 0, week: [] };
+  if (!Array.isArray(sessions) || !(now instanceof Date) || !Number.isFinite(now.getTime())) return fallback;
+
+  const localDateKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const practicedDates = new Set();
+  for (const session of sessions) {
+    if (!session || typeof session.created_at !== "string") continue;
+    const timestamp = Date.parse(session.created_at);
+    if (!Number.isFinite(timestamp) || timestamp > now.getTime()) continue;
+    practicedDates.add(localDateKey(new Date(timestamp)));
+  }
+
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = localDateKey(today);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const start = practicedDates.has(todayKey) ? today : practicedDates.has(localDateKey(yesterday)) ? yesterday : null;
+  let currentStreak = 0;
+  if (start) {
+    for (let offset = 0; ; offset += 1) {
+      const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() - offset);
+      if (!practicedDates.has(localDateKey(date))) break;
+      currentStreak += 1;
+    }
+  }
+
+  const mondayOffset = (today.getDay() + 6) % 7;
+  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - mondayOffset);
+  const labels = ["M", "T", "W", "T", "F", "S", "S"];
+  const week = labels.map((label, index) => {
+    const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index);
+    return { label, dateKey: localDateKey(date), practiced: practicedDates.has(localDateKey(date)) };
+  });
+  return { currentStreak, week };
 }

@@ -87,7 +87,7 @@ class AiRuntimeServiceTest {
 
         assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
         org.junit.jupiter.api.Assertions.assertFalse(error.getReason().contains(secret));
-        verify(providers).activeProvider(owner);
+        verify(providers, org.mockito.Mockito.times(2)).activeProvider(owner);
         verify(providers).decrypt(stored, owner);
         verify(clients, never()).getIfAvailable();
         verify(quota).reserve(owner);

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.UUID;
 
@@ -46,5 +47,14 @@ class VoiceTranscriptionAuthorizationTest {
                     .authorities(new SimpleGrantedAuthority("ROLE_USER"))))
             .andExpect(status().isOk());
         verify(transcriptions).transcribe(org.mockito.ArgumentMatchers.eq(owner), org.mockito.ArgumentMatchers.eq(session), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void rejectsAuthenticatedPrincipalsWithoutUserOrAdminRole() throws Exception {
+        mvc.perform(multipart("/api/voice/sessions/{sessionId}/transcription", UUID.randomUUID())
+                .file(new MockMultipartFile("audio", "voice.webm", "audio/webm", new byte[]{1}))
+                .with(jwt().jwt(token -> token.subject(UUID.randomUUID().toString()))))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(transcriptions);
     }
 }

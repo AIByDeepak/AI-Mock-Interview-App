@@ -1,4 +1,24 @@
 export const NODE_KINDS = ["client", "service", "database", "queue", "class", "load-balancer", "api-gateway", "cache", "cdn", "object-storage", "kubernetes", "interface", "participant"];
+export const MAX_DIAGRAM_IMPORT_BYTES = 1_000_000;
+export const MAX_UML_MEMBERS_PER_KIND = 12;
+export const MAX_UML_MEMBER_CHARS = 100;
+
+export function normalizeUmlMembers(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item) => typeof item === "string").map((item) => item.trim().slice(0, MAX_UML_MEMBER_CHARS))
+    .filter(Boolean).slice(0, MAX_UML_MEMBERS_PER_KIND);
+}
+
+export function isDiagramImportFileWithinLimit(fileSize) {
+  return Number.isSafeInteger(fileSize) && fileSize >= 0 && fileSize <= MAX_DIAGRAM_IMPORT_BYTES;
+}
+
+/** Let the browser begin consuming an exported blob URL before revoking it. */
+export function releaseDiagramExportUrlAfterDownload(url, revoke = URL.revokeObjectURL.bind(URL), setTimer = setTimeout) {
+  if (typeof url !== "string" || !url || typeof revoke !== "function" || typeof setTimer !== "function") return false;
+  setTimer(() => revoke(url), 0);
+  return true;
+}
 
 /** Coalesce frequent drag updates into one storage write and flush the last draft on teardown. */
 export function createDebouncedDiagramWriter(write, delayMs = 250, setTimer = setTimeout, clearTimer = clearTimeout) {
@@ -50,12 +70,12 @@ export function parseDiagram(value) {
   });
   if (ids.size !== nodes.length) return null;
   if (nodes.length !== candidate.nodes.length || edges.length !== candidate.edges.length) return null;
-  return { nodes: nodes.map((node) => ({ ...node, title: node.title.slice(0, 60), detail: node.detail.slice(0, 140) })), edges: edges.map((edge) => ({ ...edge, label: edge.label.slice(0, 60) })) };
+  return { nodes: nodes.map((node) => ({ ...node, title: node.title.slice(0, 60), detail: node.detail.slice(0, 140), ...(node.kind === "class" ? { attributes: normalizeUmlMembers(node.attributes), methods: normalizeUmlMembers(node.methods) } : {}) })), edges: edges.map((edge) => ({ ...edge, label: edge.label.slice(0, 60) })) };
 }
 
 /** Parse the bounded, versioned JSON envelope produced by the board export action. */
 export function parseDiagramImport(text, expectedMode) {
-  if (typeof text !== "string" || new TextEncoder().encode(text).byteLength > 1_000_000) {
+  if (typeof text !== "string" || new TextEncoder().encode(text).byteLength > MAX_DIAGRAM_IMPORT_BYTES) {
     throw new Error("Diagram files must be smaller than 1 MB.");
   }
   let value;

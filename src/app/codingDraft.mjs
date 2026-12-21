@@ -54,9 +54,49 @@ export function validateCodingExecutionInput({ language, source, stdin, sourceEx
   return "";
 }
 
+/** Bounded authenticated configuration probe; does not submit source code to Judge0.
+ * @param {typeof fetch} fetchImpl
+ * @param {{url?: string, token?: string, signal?: AbortSignal, timeoutMs?: number}} [options]
+ */
+export async function requestCodingRunnerStatus(fetchImpl, { url, token = "", signal, timeoutMs = 12_000 } = {}) {
+  if (typeof fetchImpl !== "function") throw new Error("Sandbox status is unavailable in this browser.");
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", abortFromParent, { once: true });
+  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  try {
+    const response = await fetchImpl(url, {
+      signal: controller.signal,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(response.status === 401 || response.status === 403
+      ? "Sign in again to check sandbox access."
+      : `Sandbox status check failed (HTTP ${response.status}).`);
+    const status = await response.json();
+    if (!status || typeof status !== "object" || typeof status.available !== "boolean") {
+      throw new Error("The sandbox returned an invalid status response.");
+    }
+    return {
+      available: status.available,
+      languages: Array.isArray(status.languages) ? status.languages.filter((language) => typeof language === "string") : [],
+    };
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException("Sandbox status check was cancelled.", "AbortError");
+    if (controller.signal.aborted) throw new Error("Sandbox status check timed out. The backend may be waking up; retry in a moment.");
+    throw error instanceof Error ? error : new Error("Sandbox status is unavailable.");
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abortFromParent);
+  }
+}
+
 /** Keep sandbox status and the Run control honest for the selected language. */
-export function getCodingRunnerState({ statusReady, available, languages, language } = {}) {
+/** @param {{statusReady?: boolean, available?: boolean, languages?: string[], language?: string, statusError?: string}} [input] */
+export function getCodingRunnerState({ statusReady, available, languages, language, statusError = "" } = {}) {
   if (!statusReady) return { kind: "checking", heading: "Checking sandbox availability…", detail: "Execution remains disabled until the backend confirms support." };
+  if (statusError) return { kind: "error", heading: "Could not check sandbox availability.", detail: statusError };
   if (!available) return { kind: "unavailable", heading: "Execution is not configured or unavailable.", detail: "The editor, local drafts, and AI review remain available. Configure JUDGE0_BASE_URL on the backend to enable safe remote execution." };
   if (!EXECUTABLE_CODING_LANGUAGES.includes(language) || !Array.isArray(languages) || !languages.includes(language)) {
     return { kind: "unsupported-language", heading: "This language is not enabled in the remote sandbox.", detail: `The runner did not advertise ${String(language || "selected language")}. Choose a supported language or configure the runner to enable it.` };
@@ -78,7 +118,10 @@ export function normalizeCodingExecutionResult(payload) {
   const status = typeof payload.status === "string"
     ? payload.status.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, MAX_CODING_STATUS_CHARS) || "Unknown"
     : "Unknown";
-  const completed = exitCode !== null;
+  // Judge0 can finish with Compilation Error, Time Limit Exceeded, etc. Those
+  // terminal results intentionally have no exit code; the backend's bounded
+  // completion flag distinguishes them from queued or processing submissions.
+  const completed = executedRemotely && (payload.completed === true || (payload.completed !== false && exitCode !== null));
   return {
     status,
     stdout: boundedOutput(payload.stdout),
@@ -90,6 +133,18 @@ export function normalizeCodingExecutionResult(payload) {
     executedRemotely,
     successful: executedRemotely && completed && exitCode === 0 && status === "Accepted",
   };
+}
+
+/** Keep each runner output channel visible; compiler/runtime diagnostics must not be hidden by stdout. */
+export function codingExecutionOutputSections(result) {
+  if (!result || typeof result !== "object") return [];
+  return [
+    ["Standard output", result.stdout],
+    ["Standard error", result.stderr],
+    ["Compiler output", result.compileOutput],
+    ["Runner message", result.message],
+  ].filter(([, value]) => typeof value === "string" && value.length > 0)
+    .map(([label, value]) => ({ label, value }));
 }
 
 export function parseCodingDraft(serialized) {

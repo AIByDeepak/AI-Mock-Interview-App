@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_JOB_DESCRIPTION_CHARS, MAX_RESUME_UPLOAD_BYTES, canLoadCareerContextConsent, canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
+import { readFileSync } from "node:fs";
+import { MAX_JOB_DESCRIPTION_CHARS, MAX_RESUME_UPLOAD_BYTES, canLoadCareerContextConsent, canShareCareerContext, careerContextBlockReason, readDroppedResumeFile, readParsedJobDescription, readResumeAnalysis, validateJobDescriptionText, validateJobDescriptionUpload, validateResumeUpload } from "./resumeStudioModel.mjs";
+
+const componentSource = readFileSync(new URL("./ResumeStudio.tsx", import.meta.url), "utf8");
 
 test("consent lookup waits for a validated signed-in identity", () => {
   assert.equal(canLoadCareerContextConsent({ token: "cached-token", authRole: "" }), false);
@@ -68,4 +71,24 @@ test("parsed job description is validated and remains editable bounded text", ()
   assert.throws(() => readParsedJobDescription(null), /invalid response/);
   assert.throws(() => readParsedJobDescription({ text: "  " }), /no job description text/);
   assert.throws(() => readParsedJobDescription({ text: "x".repeat(MAX_JOB_DESCRIPTION_CHARS + 1) }), /20,000 character limit/);
+});
+
+test("JD analysis rejects empty or oversized live text before a request is sent", () => {
+  assert.match(validateJobDescriptionText("  "), /Add a target job description/);
+  assert.equal(validateJobDescriptionText("  Backend Engineer  "), "");
+  assert.match(validateJobDescriptionText("x".repeat(MAX_JOB_DESCRIPTION_CHARS + 1)), /20,000 character limit/);
+});
+
+test("resume and JD actions require a separate per-request provider confirmation", () => {
+  assert.match(componentSource, /onClick=\{\(\) => requestProviderAction\("jd-analysis"\)\}/);
+  assert.match(componentSource, /onClick=\{\(\) => requestProviderAction\("resume-analysis"\)\}/);
+  assert.match(componentSource, /onClick=\{\(\) => requestProviderAction\("rewrite"\)\}/);
+  assert.match(componentSource, /function requestProviderAction\(action: ProviderAction\) \{ setNotice\(""\); setProviderConfirmAction\(action\); \}/);
+  assert.match(componentSource, /function confirmProviderAction\(\)[\s\S]*?if \(action === "jd-analysis"\) void analyzeJobDescription\(\);[\s\S]*?else if \(action === "resume-analysis"\) void optimizeResume\(\);[\s\S]*?else void rewriteResume\(\);/);
+  assert.match(componentSource, /onClick=\{\(\) => setProviderConfirmAction\(null\)\}/);
+  assert.doesNotMatch(componentSource.match(/onClick=\{\(\) => setProviderConfirmAction\(null\)\}[^>]*\}/)?.[0] ?? "", /fetch\(|analyzeJobDescription|optimizeResume|rewriteResume/);
+  assert.match(componentSource, /Provider usage may be metered and could incur charges/);
+  assert.match(componentSource, /Your separate versioned career-context consent remains required/);
+  assert.match(componentSource, /Retry with provider \(confirmation required\)/);
+  assert.match(componentSource, /Apply only suggestions supported by the source/);
 });

@@ -4,11 +4,15 @@ import { readFileSync } from "node:fs";
 
 const source = readFileSync(new URL("./ResumeStudio.tsx", import.meta.url), "utf8");
 
-test("resume parsing and both analysis requests pass abort signals to fetch", () => {
-  const fetchCalls = source.match(/await fetch\(/g) ?? [];
+test("resume parsing, analysis, and rewrite requests pass abort signals through authenticated JSON", () => {
+  const apiJsonCalls = source.match(/await readApiJson</g) ?? [];
   const abortSignals = source.match(/signal: controller\.signal/g) ?? [];
-  assert.equal(fetchCalls.length, 4, "expected resume/JD parse, JD analysis, and resume analysis fetches");
-  assert.equal(abortSignals.length, fetchCalls.length, "parse, JD analysis, and resume analysis should all be abortable");
+  assert.equal(apiJsonCalls.length, 5, "expected resume/JD parse, JD analysis, resume analysis, and resume rewrite API calls");
+  assert.equal(abortSignals.length, apiJsonCalls.length, "parse and analysis requests should pass their abort signals to the authenticated request helper");
+  assert.match(source, /requestAuthenticatedJson\(fetch, url, init, \(\) => onSessionRejected\(SESSION_REJECTED_MESSAGE\), timeoutMs\)/);
+  assert.match(source, /onSessionRejected: \(message: string\) => void/);
+  assert.match(source, /\/api\/resume\/rewrite/);
+  assert.match(source, /rewriteGate\.current\.invalidate\(\)/);
 });
 
 test("token changes and unmount invalidate stale results and abort each pending request", () => {

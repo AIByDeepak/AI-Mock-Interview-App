@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"session_evidence":{"type":"string","maxLength":12000},"report_audience":{"type":"string","enum":["candidate","coach","private-self-review"]},"include_limitations":{"type":"boolean"}},"required":["session_evidence","report_audience"]}
+outputSchema: summary, evidence_highlights, limitations
+outputJsonSchema: {"type":"object","properties":{"summary":{"type":"string","maxLength":4000},"evidence_highlights":{"type":"string","maxLength":4000},"limitations":{"type":"string","maxLength":4000}},"required":["summary","evidence_highlights","limitations"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

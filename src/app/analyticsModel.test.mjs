@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { formatTrackedPracticeDuration, summarizeSavedSessions } from "./analyticsModel.mjs";
+
+const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
 const NOW = Date.parse("2026-12-18T10:00:00.000Z");
 
@@ -68,4 +71,11 @@ test("analytics flags totals when the API history reaches its 100-session respon
   const capped = summarizeSavedSessions(Array.from({ length: 100 }, (_, index) => record(index)), NOW);
   assert.equal(capped.total, 100);
   assert.equal(capped.historyMayBeTruncated, true);
+});
+
+test("analytics has an authenticated workspace destination wired to the real saved sessions", () => {
+  assert.match(pageSource, /type Page =[^;]*"Analytics"/);
+  assert.match(pageSource, /label:"Analytics",icon:Activity/);
+  assert.match(pageSource, /quickSearchPages[^\n]*"Analytics"/);
+  assert.match(pageSource, /page==="Analytics"[^\n]*<AnalyticsStudio sessions=\{savedSessions\}\/>/);
 });

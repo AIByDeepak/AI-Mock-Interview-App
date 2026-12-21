@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"objective":{"type":"string","maxLength":2000},"available_evidence":{"type":"string","maxLength":12000}},"required":["objective","available_evidence"]}
+outputSchema: objective, evidence, next_action
+outputJsonSchema: {"type":"object","properties":{"objective":{"type":"string","maxLength":4000},"evidence":{"type":"string","maxLength":4000},"next_action":{"type":"string","maxLength":4000}},"required":["objective","evidence","next_action"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

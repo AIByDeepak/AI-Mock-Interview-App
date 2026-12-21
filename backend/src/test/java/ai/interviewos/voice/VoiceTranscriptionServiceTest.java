@@ -65,6 +65,23 @@ class VoiceTranscriptionServiceTest {
     }
 
     @Test
+    void rejectsEmptyOrUnsupportedAudioBeforeProviderOrQuota() {
+        ResponseStatusException empty = assertThrows(ResponseStatusException.class,
+            () -> service.transcribe(ownerId, sessionId, audio("empty.webm", "audio/webm", new byte[0])));
+        assertEquals(400, empty.getStatusCode().value());
+
+        ResponseStatusException extension = assertThrows(ResponseStatusException.class,
+            () -> service.transcribe(ownerId, sessionId, audio("answer.txt", "text/plain", new byte[]{1})));
+        assertEquals(415, extension.getStatusCode().value());
+
+        ResponseStatusException contentType = assertThrows(ResponseStatusException.class,
+            () -> service.transcribe(ownerId, sessionId, audio("answer.webm", "application/pdf", new byte[]{1})));
+        assertEquals(415, contentType.getStatusCode().value());
+        verifyNoInteractions(providers, quota);
+        server.verify();
+    }
+
+    @Test
     void providerFailureIsSanitizedAndQuotaWasReservedBeforeNetworkCall() {
         when(providers.activeProvider(ownerId)).thenReturn(new AiProviderService.StoredProvider("groq", "llama", true, "cipher"));
         when(providers.decrypt(any(), eq(ownerId))).thenReturn("never-return-this-key");

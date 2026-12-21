@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMonitoringRequestGate, formatMonitoringValue, MONITORING_REQUEST_TIMEOUT_MS, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
+import { createMonitoringRequestGate, formatMonitoringValue, loadMonitoringMetrics, MONITORING_REQUEST_TIMEOUT_MS, monitoringDataBelongsTo, monitoringError, monitoringRequestFailure, readAdminSummary, readHealthStatus, readMetricValue, supportedMetricNames } from "./adminMonitoringModel.mjs";
 
 test("exposes only the small approved metric set from the actuator catalog", () => {
   assert.deepEqual(supportedMetricNames(["jvm.memory.used", "user.email", "system.cpu.usage", "custom.secret", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]), ["jvm.memory.used", "system.cpu.usage", "interviewos.admin.summary.requests", "interviewos.admin.summary.duration"]);
@@ -42,6 +42,12 @@ test("a newer refresh or token change invalidates earlier dashboard requests", (
   assert.equal(gate.isCurrent(nextAccountRequest), false);
 });
 
+test("monitoring values are hidden until they belong to the current authenticated account", () => {
+  assert.equal(monitoringDataBelongsTo("token-a", "token-a"), true);
+  assert.equal(monitoringDataBelongsTo("token-a", "token-b"), false);
+  assert.equal(monitoringDataBelongsTo("", "token-a"), false);
+});
+
 test("monitoring requests have a bounded deadline and actionable timeout/cancel states", () => {
   assert.equal(MONITORING_REQUEST_TIMEOUT_MS, 12_000);
   assert.match(monitoringRequestFailure(new Error("network down"), true), /within 12 seconds.*Retry/);
@@ -68,4 +74,21 @@ test("validates aggregate admin summary fields and rejects malformed counts", ()
     users: 1, sessions: 2, roles: [{ role: "USER", count: 1 }],
   });
   assert.match(monitoringError(403, "summary"), /Administrator access is required/);
+});
+
+test("one failed or malformed metric does not hide successful metrics in the same refresh", async () => {
+  const rows = await loadMonitoringMetrics(["process.uptime", "jvm.memory.used", "user.email"], {
+    apiBase: "https://api.example.test",
+    headers: { Authorization: "Bearer test-token" },
+    fetchImpl: async (url) => {
+      if (url.endsWith("process.uptime")) return { ok: true, json: async () => ({ measurements: [{ statistic: "VALUE", value: 120 }] }) };
+      if (url.endsWith("jvm.memory.used")) return { ok: true, json: async () => { throw new Error("bad json"); } };
+      throw new Error("unapproved metric should not be requested");
+    },
+  });
+
+  assert.deepEqual(rows, [
+    { name: "process.uptime", value: 120, unit: "" },
+    { name: "jvm.memory.used", value: null, unit: "", unavailableReason: "Could not read this metric." },
+  ]);
 });

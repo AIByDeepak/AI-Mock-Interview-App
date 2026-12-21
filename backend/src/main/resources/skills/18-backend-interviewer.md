@@ -5,8 +5,9 @@ version: 1.0.0
 timeoutSeconds: 20
 permissions: read-interview-context
 tools: []
-inputSchema: object
-outputSchema: object
+inputSchema: {"type":"object","properties":{"backend_topic":{"type":"string","maxLength":500},"candidate_answer":{"type":"string","maxLength":10000},"seniority":{"type":"string","enum":["junior","mid","senior"]}},"required":["backend_topic","candidate_answer"]}
+outputSchema: backend_question, expected_signals, follow_up
+outputJsonSchema: {"type":"object","properties":{"backend_question":{"type":"string","maxLength":2000},"expected_signals":{"type":"string","maxLength":4000},"follow_up":{"type":"string","maxLength":4000}},"required":["backend_question","expected_signals","follow_up"],"additionalProperties":false}
 failurePolicy: fail-closed
 evaluation: groundedness, relevance, schema-validity
 ---

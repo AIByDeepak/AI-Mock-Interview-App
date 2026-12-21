@@ -70,6 +70,7 @@ class AiProviderAuthorizationTest {
             "id", "anthropic", "configured", true, "active", true,
             "credentialState", "saved", "selectionState", "active",
             "inferenceState", "billing_blocked", "inferenceVerified", false,
+            "inferenceTestedModel", "claude-haiku-4-5-20251001",
             "inferenceTestedAt", "2026-12-19T00:00:00Z")));
         when(circuitBreaker.status(AiProviderCircuitBreaker.accountKey(owner, "anthropic"))).thenReturn("open");
 
@@ -78,6 +79,8 @@ class AiProviderAuthorizationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[0].credentialState").value("saved"))
             .andExpect(jsonPath("$[0].selectionState").value("active"))
+            .andExpect(jsonPath("$[0].inferenceTestedModel").value("claude-haiku-4-5-20251001"))
+            .andExpect(jsonPath("$[0].inferenceVerified").value(false))
             .andExpect(jsonPath("$[0].inferenceState").value("billing_blocked"))
             .andExpect(jsonPath("$[0].circuitState").value("open"));
     }

@@ -13,6 +13,8 @@ test("normalizes a role and preserves selected experience and difficulty", () =>
 
 test("rejects blank, oversized, or unsupported interview configuration values", () => {
   assert.throws(() => normalizeInterviewConfiguration({ role: "   ", experience: "Entry level", difficulty: "Beginner" }), /Enter the role/);
+  assert.throws(() => normalizeInterviewConfiguration({ role: "\u200B\uFEFF", experience: "Entry level", difficulty: "Beginner" }), /Enter the role/);
+  assert.equal(normalizeInterviewConfiguration({ role: "Senior\u0000Engineer", experience: "Senior", difficulty: "Advanced" }).role, "Senior Engineer");
   assert.throws(() => normalizeInterviewConfiguration({ role: "x".repeat(MAX_INTERVIEW_ROLE_LENGTH + 1), experience: "Senior", difficulty: "Advanced" }), /120 characters/);
   assert.throws(() => normalizeInterviewConfiguration({ role: "Engineer", experience: "Executive", difficulty: "Advanced" }), /experience level/);
   assert.throws(() => normalizeInterviewConfiguration({ role: "Engineer", experience: "Senior", difficulty: "Impossible" }), /difficulty/);
